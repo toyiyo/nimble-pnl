@@ -1,7 +1,7 @@
 -- A stored bank line follows its Stripe transaction.
 -- Design: docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md. Invented data only.
 BEGIN;
-SELECT plan(121);
+SELECT plan(128);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -249,6 +249,7 @@ SELECT is(pg_temp.err($$SELECT pg_temp.dismiss('0206')$$), 'no error', 'the user
 SELECT is(pg_temp.review('0206'), NULL, 'the row leaves the list');
 SELECT categorize_bank_transaction(pg_temp.id('0206'), pg_temp.id('ac06'));
 SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -30, 3)), '{"unchanged":1}', 'the sync keeps the choice, also after the blocker is gone');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0206')$$), 'LG042', 'an old screen cannot accept a change that a person keeps as it is');
 SELECT is(pg_temp.state('0206'), 'pending -25.00 entry -25.00,25.00', 'the line has the old amount');
 SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -30, 6)), '{"unchanged":1}', 'a new version of the same change keeps the choice');
 SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -32, 5)), '{"stale":1}', 'a slow run cannot replace the change with an older one');
@@ -262,6 +263,18 @@ SELECT pg_temp.dismiss('0206', true);
 SELECT is(pg_temp.review('0206')->>'can_accept', 'true', 'the undo puts the row back');
 SELECT pg_temp.dismiss('0206');
 SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -31, 10)), '{"reposted":1}', 'a different amount ends the choice');
+
+-- Stripe gives a new ID to a line that waits. The sync writes the ID first, and the values after it.
+SELECT pg_temp.line('0208', -40);
+SELECT split_bank_transaction(pg_temp.id('0208'), jsonb_build_array(
+  jsonb_build_object('category_id', pg_temp.id('ac06'), 'amount', 30), jsonb_build_object('category_id', pg_temp.id('ac07'), 'amount', 10)));
+SELECT is(pg_temp.sync(pg_temp.stripe('0208', 'void', -40, 2)), '{"review":1}', 'the cancel of the first ID waits');
+UPDATE bank_transactions SET stripe_transaction_id = 'fctxn_84f_0208b' WHERE id = pg_temp.id('0208');
+SELECT is(pg_temp.review('0208'), NULL, 'the list does not show a change of the first ID');
+SELECT is(pg_temp.err($$SELECT pg_temp.accept('0208')$$) || pg_temp.err($$SELECT pg_temp.dismiss('0208')$$), 'LG042LG042', 'no person can accept or keep a change of the first ID');
+SELECT is(pg_temp.state('0208'), 'pending -40.00 entry -40.00,10.00,30.00', 'the line stays in the books');
+SELECT is(pg_temp.sync(pg_temp.stripe('0208b', 'posted', -40, 1)), '{"updated":1}', 'the copy of the new ID then applies');
+SELECT is(pg_temp.reason('0208'), NULL, 'the change of the first ID goes away');
 
 -- Stripe returns to the first amount
 SELECT is(pg_temp.reason('0202'), 'reconciled', 'the reconciled line waits');

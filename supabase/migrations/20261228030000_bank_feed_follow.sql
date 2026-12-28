@@ -436,7 +436,6 @@ END $$;
 -- 5. The review list
 -- ---------------------------------------------------------------------------
 
--- The reason is the reason of now. NULL means that the change is ready.
 -- The version of a split. Each new split makes new rows. NULL when the line has no split.
 CREATE FUNCTION public.bank_feed_split_key(p_bank_transaction_id uuid)
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -445,6 +444,9 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', '
   FROM bank_transactions t WHERE t.id = p_bank_transaction_id AND t.is_split;
 $$;
 
+-- The reason is the reason of now. NULL means that the change is ready.
+-- After a re-key, the change of the previous Stripe ID is not a change of this
+-- line. It stays out until the sync brings the values of the new ID.
 CREATE FUNCTION public.get_bank_feed_changes(p_restaurant_id uuid, p_limit integer DEFAULT 100)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -456,6 +458,7 @@ BEGIN
     SELECT c.bank_transaction_id, t.transaction_date, bank_feed_step(t, c.new_status, c.new_amount) AS step
     FROM bank_feed_changes c JOIN bank_transactions t ON t.id = c.bank_transaction_id
     WHERE c.restaurant_id = p_restaurant_id AND c.reason <> 'older_line' AND c.dismissed_at IS NULL
+      AND c.stripe_data->>'id' = t.stripe_transaction_id
       AND bank_feed_step(t, c.new_status, c.new_amount) IN ('void', 'amount', 'returned')
   ), picked AS MATERIALIZED (
     SELECT * FROM open ORDER BY transaction_date DESC, bank_transaction_id LIMIT least(greatest(p_limit, 1), 500)
@@ -483,9 +486,10 @@ CREATE FUNCTION public.bank_feed_assert_review(p_bank_transaction_id uuid, p_new
 RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_restaurant uuid;
+  v_stripe_id  text;
   v_change     bank_feed_changes%ROWTYPE;
 BEGIN
-  SELECT restaurant_id INTO v_restaurant FROM bank_transactions WHERE id = p_bank_transaction_id;
+  SELECT restaurant_id, stripe_transaction_id INTO v_restaurant, v_stripe_id FROM bank_transactions WHERE id = p_bank_transaction_id;
   PERFORM ledger_assert_access(v_restaurant);
   SELECT * INTO v_change FROM bank_feed_changes WHERE bank_transaction_id = p_bank_transaction_id;
   IF v_change.reason IS NULL THEN
@@ -494,7 +498,8 @@ BEGIN
   IF v_change.reason = 'older_line' THEN
     RAISE EXCEPTION 'The owner must approve the changes of older transactions together' USING ERRCODE = 'LG042';
   END IF;
-  IF (v_change.new_status::text, v_change.new_amount) IS DISTINCT FROM (p_new_status, p_new_amount) THEN
+  IF (v_change.new_status::text, v_change.new_amount, v_change.stripe_data->>'id')
+     IS DISTINCT FROM (p_new_status, p_new_amount, v_stripe_id) THEN
     RAISE EXCEPTION 'The bank changed this transaction again. Refresh the list' USING ERRCODE = 'LG042';
   END IF;
   RETURN v_restaurant;
@@ -518,7 +523,11 @@ BEGIN
   PERFORM ledger_lock_bank_lines(ARRAY[p_bank_transaction_id]);
   -- A sync can change the row before the lock.
   PERFORM bank_feed_assert_review(p_bank_transaction_id, p_new_status, p_new_amount);
-  SELECT stripe_data INTO v_stripe FROM bank_feed_changes WHERE bank_transaction_id = p_bank_transaction_id;
+  SELECT stripe_data INTO v_stripe FROM bank_feed_changes
+  WHERE bank_transaction_id = p_bank_transaction_id AND dismissed_at IS NULL;
+  IF v_stripe IS NULL THEN
+    RAISE EXCEPTION 'A user keeps this transaction as it is. Refresh the list' USING ERRCODE = 'LG042';
+  END IF;
   SELECT * INTO v_line FROM bank_transactions WHERE id = p_bank_transaction_id;
   IF v_line.is_split AND p_split_key IS DISTINCT FROM bank_feed_split_key(p_bank_transaction_id)
      AND bank_feed_step(v_line, p_new_status::transaction_status_enum, p_new_amount) IN ('void', 'amount') THEN
@@ -584,7 +593,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     SELECT t.id, bank_txn_entry_day(t.transaction_date, r.timezone), t.description, bank_row_label(b), t.amount,
            CASE WHEN c.new_status = 'void' THEN t.amount ELSE c.new_amount END AS new_amount, t.status::text AS old_status,
            c.new_status::text AS new_status, CASE WHEN x.reason IS NOT NULL THEN 'review' ELSE s.step END AS result, x.reason) v
-  WHERE c.restaurant_id = p_restaurant_id AND c.reason = 'older_line' AND s.step <> 'none';
+  WHERE c.restaurant_id = p_restaurant_id AND c.reason = 'older_line' AND s.step <> 'none'
+    AND c.stripe_data->>'id' = t.stripe_transaction_id;
 $$;
 
 -- The token changes with each line, value or reason of the preview.
@@ -632,6 +642,7 @@ BEGIN
   v_ids := ARRAY(SELECT c.bank_transaction_id FROM bank_feed_changes c JOIN bank_transactions t ON t.id = c.bank_transaction_id
                  WHERE c.restaurant_id = p_restaurant_id AND c.reason = 'older_line'
                    AND bank_feed_step(t, c.new_status, c.new_amount) <> 'none'
+                   AND c.stripe_data->>'id' = t.stripe_transaction_id
                  ORDER BY 1 LIMIT least(greatest(p_limit, 1), 200));
   PERFORM ledger_lock_bank_lines(v_ids);
   -- The check comes after the locks, so these lines are the lines of the preview.
@@ -668,8 +679,8 @@ END $$;
 -- ---------------------------------------------------------------------------
 
 -- Read only. NULL gives all restaurants, for the service role only.
--- held_count: lines with a row in bank_feed_changes that are older lines, or that the
--- bank posted or canceled. A dismissed row counts too. They are not in line_count.
+-- held_count: lines with a row in bank_feed_changes for their Stripe ID that are older
+-- lines, or that the bank posted or canceled. A dismissed row counts too. They are not in line_count.
 CREATE FUNCTION public.get_old_pending_bank_lines(p_restaurant_id uuid DEFAULT NULL, p_days integer DEFAULT 14)
 RETURNS TABLE (restaurant_id uuid, restaurant_name text, connected_bank_id uuid, bank_name text,
                line_count integer, held_count integer, total_amount numeric, oldest_date date, newest_date date)
@@ -690,7 +701,8 @@ BEGIN
   JOIN restaurants r ON r.id = t.restaurant_id
   JOIN connected_banks b ON b.id = t.connected_bank_id
   LEFT JOIN LATERAL (SELECT c.bank_transaction_id AS held FROM bank_feed_changes c
-                     WHERE c.bank_transaction_id = t.id AND (c.reason = 'older_line' OR c.new_status <> 'pending')) h ON true
+                     WHERE c.bank_transaction_id = t.id AND c.stripe_data->>'id' = t.stripe_transaction_id
+                       AND (c.reason = 'older_line' OR c.new_status <> 'pending')) h ON true
   WHERE t.status = 'pending' AND t.excluded_reason IS NULL
     AND t.transaction_date < now() - make_interval(days => greatest(p_days, 0))
     AND (p_restaurant_id IS NULL OR t.restaurant_id = p_restaurant_id)

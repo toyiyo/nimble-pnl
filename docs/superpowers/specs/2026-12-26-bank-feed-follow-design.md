@@ -149,7 +149,8 @@ change now".
 Accept and Keep as is send the new status and the new amount that the screen showed. The function
 compares them with the review row before the lock and again after it. If the bank changed the line
 again, the function refuses with LG042. Accept also refuses a split that the person did not confirm,
-or that is newer than the confirm. An undo ends only the choice of the same user.
+or that is newer than the confirm. It also refuses a change that a different screen kept with "Keep
+as is". An undo ends only the choice of the same user.
 
 **Keep as is** stops the change. The sync skips a change with the same status and amount, also after
 the blocker is gone. The row comes back only when Stripe reports a different status or amount. The
@@ -281,7 +282,9 @@ this trigger, one click puts a canceled hold back in the books. An old line can 
   5. A `void` copy and a `posted` row never join, and a `posted` copy and a `void` row never join.
 - `rekey_row` changes only `stripe_transaction_id`. The same transaction then goes to
   `apply_bank_feed_updates`. If the run stops between the two steps, the stored `raw_data` still has
-  the old ID. The next run sees the difference and completes the work.
+  the old ID. The next run sees the difference and completes the work. Until then, a review row of the
+  old ID stays out of the list, of Accept, of Keep as is and of the owner repair. Without this, a
+  cancel of the old ID can exclude the line of the new ID.
 - The update batches run one after the other, 200 at a time.
 - If a batch fails, the run does not set `last_sync_at`, the same as for a failed re-key
   (`index.ts:386-392`).

@@ -1,7 +1,7 @@
 -- The owner approves the changes of older lines, and the report of old pending lines.
 -- Design: docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md. Invented data only.
 BEGIN;
-SELECT plan(35);
+SELECT plan(41);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -170,6 +170,19 @@ SELECT is((SELECT count(*)::int FROM chart_of_accounts c WHERE c.id IN (pg_temp.
 SELECT is(pg_temp.repair() - 'next_token', '{"moved":0,"applied":0,"sent_to_review":0,"remaining":0}', 'a new run does nothing');
 SELECT is(pg_temp.sync(pg_temp.old(pg_temp.stripe('0104', 'posted', -120, 2))), '{"review":1}', 'the next sync does not hold the approved line again');
 SELECT is(pg_temp.accept('0104')->>'action', 'reposted', 'the user can accept it now');
+
+-- Stripe gives a new ID to a held line, and the sync stops before the new values
+SELECT pg_temp.line('0114', -24);
+UPDATE bank_transactions SET created_at = now() - interval '30 days' WHERE id = pg_temp.id('0114');
+SELECT pg_temp.sync(pg_temp.old(pg_temp.stripe('0114', 'void', -24, 2)));
+CREATE TEMP TABLE old_token AS SELECT pg_temp.token() AS t;
+UPDATE bank_transactions SET stripe_transaction_id = 'fctxn_84f_0114b' WHERE id = pg_temp.id('0114');
+SELECT is(preview_bank_feed_repair(pg_temp.id('a1'))->>'total', '0', 'the preview has no change of the first ID');
+SELECT is(pg_temp.err($$SELECT apply_bank_feed_repair(pg_temp.id('a1'), (SELECT t FROM old_token), true)$$), 'LG043', 'a preview from before the new ID fails');
+SELECT is((SELECT jsonb_build_array(line_count, held_count) FROM get_old_pending_bank_lines(pg_temp.id('a1'))), '[1,0]', 'the report shows the line as pending');
+SELECT is(pg_temp.sync(pg_temp.old(pg_temp.stripe('0114b', 'posted', -24, 1))), '{"held":1}', 'the copy of the new ID waits for the owner');
+SELECT is(pg_temp.repair() - 'next_token', '{"moved":1,"applied":1,"sent_to_review":0,"remaining":0}', 'the owner approves the new copy');
+SELECT is(pg_temp.state('0114'), 'posted -24.00', 'the line stays in the books');
 
 -- The report
 SELECT pg_temp.line('0201', -5);

@@ -125,7 +125,7 @@ The owner wants to say "this account is for this brand", with no category.
 | `ledger_segment_changes(restaurant, start, end)` | Closed to clients. The bank entries that change, each `open`, `closed` or `blocked`. `retag_ledger_segments` now uses it, so the preview and the change agree. |
 | `sales_day_segment_changes(restaurant, start, end)` | Closed to clients. The same for posted register days. |
 | `retag_sales_days(restaurant, start, end, confirm, limit)` | The same contract as `retag_ledger_segments`: a preview by default, and a write only with `p_confirm => true`. It needs `edit:transactions`. |
-| `preview_ledger_segments(restaurant, start, end)` | Reads only. For one month: the counts, and the sales and the costs of each column, now and after. It needs `view:financial_statements`. |
+| `preview_ledger_segments(restaurant, start, end)` | Reads only. For one month: the counts, and the sales and the costs of each column, now and after. It needs `view:financial_statements` and `edit:chart_of_accounts`. |
 
 A register day is `open` only when the brand is the only difference. The function compares all lines by kind and account.
 If something else also changed, the day is `blocked`. Sales Posting posts such a day from its queue, or **Post now** posts it. Both use the new brands.
@@ -161,7 +161,7 @@ Only an owner or a manager can change a rule (the policy of `categorization_rule
 
 The two new tables have RLS. A payee comes from the bank lines, so `ledger_segment_bank_sources` needs `view:transactions` for a read, and also `edit:chart_of_accounts` for a write.
 `ledger_segment_setup` needs `view:financial_statements` for a read and `edit:chart_of_accounts` for a write.
-Both get the restrictive tax preparer policies (`supabase/migrations/20261226110500_tax_preparer_limits.sql:36`). Anonymous callers have no rights.
+The tax preparer cannot read or write them, and cannot call the preview (`supabase/migrations/20261226110500_tax_preparer_limits.sql:36`). Anonymous callers have no rights.
 Each link uses the pair `(id, restaurant_id)`, so a bank account or a brand of a different restaurant cannot enter.
 
 ## TLA+ check

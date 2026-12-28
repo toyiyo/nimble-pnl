@@ -90,8 +90,8 @@ hides it from the lists for a new choice.
 |---|---|
 | `set_transaction_segment`, `retag_ledger_segments`, `retag_sales_days` | `edit:transactions` |
 | `get_transaction_segments` | `view:transactions` |
-| `get_segment_registers`, `get_segment_register_items`, `get_segment_bank_accounts`, `get_segment_cost_candidates` | `edit:chart_of_accounts` |
-| `get_income_statement_by_segment`, `get_segment_export`, `preview_ledger_segments` | `view:financial_statements` |
+| `get_segment_registers`, `get_segment_register_items`, `get_segment_bank_accounts`, `get_segment_cost_candidates`, `preview_ledger_segments` | `edit:chart_of_accounts` |
+| `get_income_statement_by_segment`, `get_segment_export` | `view:financial_statements` |
 | `resolve_segment`, `ledger_repost_segments`, `ledger_segment_changes`, `sales_day_segment_changes` | closed to clients |
 
 ### Decided trade-offs

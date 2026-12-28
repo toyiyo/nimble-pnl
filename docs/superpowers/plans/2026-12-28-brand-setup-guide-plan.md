@@ -13,4 +13,4 @@ Design: `docs/superpowers/specs/2026-12-28-brand-setup-guide-design.md`.
 9. [x] Plain words in the settings, the report and the transaction field.
 10. [x] The help article, `09-brand.md` and `CONTRACTS.md`.
 11. [x] `tests/e2e/brand-setup.spec.ts`.
-12. [ ] Reviews, the full verify, QA with screenshots.
+12. [x] Reviews, the full verify, QA with screenshots.

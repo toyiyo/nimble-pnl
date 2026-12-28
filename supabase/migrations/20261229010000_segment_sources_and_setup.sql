@@ -78,9 +78,8 @@ BEGIN
     USING (public.user_has_capability(restaurant_id, 'edit:chart_of_accounts'))
     WITH CHECK (public.user_has_capability(restaurant_id, 'edit:chart_of_accounts'));
   FOREACH t IN ARRAY ARRAY['ledger_segment_bank_sources', 'ledger_segment_setup'] LOOP
-    EXECUTE format('CREATE POLICY tax_preparer_no_insert ON public.%I AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (%s)', t, v_preparer);
-    EXECUTE format('CREATE POLICY tax_preparer_no_update ON public.%I AS RESTRICTIVE FOR UPDATE TO authenticated USING (%s)', t, v_preparer);
-    EXECUTE format('CREATE POLICY tax_preparer_no_delete ON public.%I AS RESTRICTIVE FOR DELETE TO authenticated USING (%s)', t, v_preparer);
+    -- The guide is not for the tax preparer, also not for a read.
+    EXECUTE format('CREATE POLICY tax_preparer_no_access ON public.%I AS RESTRICTIVE FOR ALL TO authenticated USING (%s)', t, v_preparer);
     EXECUTE format('REVOKE ALL ON public.%I FROM anon', t);
     EXECUTE format('REVOKE TRUNCATE ON public.%I FROM authenticated', t);
   END LOOP;
@@ -409,6 +408,7 @@ CREATE FUNCTION public.preview_ledger_segments(p_restaurant_id uuid, p_start dat
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'view:financial_statements');
+  PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
   IF p_start IS NULL OR p_end IS NULL OR p_end < p_start OR p_end >= p_start + interval '1 month' THEN
     RAISE EXCEPTION 'Choose a maximum of one month' USING ERRCODE = '22023';
   END IF;

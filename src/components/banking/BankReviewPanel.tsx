@@ -25,7 +25,7 @@ interface BankReviewPanelProps {
 }
 
 /** Suggestions above the review list. Nothing changes until the user accepts. */
-export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false }: BankReviewPanelProps) {
+export function BankReviewPanel({ restaurantId, isOwner = false, canEdit = false }: Readonly<BankReviewPanelProps>) {
   const suggestions = useTransferSuggestions(restaurantId);
   const openTransfers = useOpenBankTransfers(restaurantId);
   const duplicates = usePossibleDuplicates(restaurantId);

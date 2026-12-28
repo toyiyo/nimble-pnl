@@ -14,7 +14,7 @@ export const BANK_ROW_MATCH_SELECT =
 
 /** Projection for the page read of `bank_feed_changes`. The row ID is the ID of the bank row. */
 export const REVIEW_ROW_SELECT =
-  'id:bank_transaction_id, reason, dismissed_at, ta:stripe_data->>transacted_at, amt:stripe_data->>amount, descr:stripe_data->>description, rid:stripe_data->>id, st:stripe_data->>status, pat:stripe_data->status_transitions->>posted_at, vat:stripe_data->status_transitions->>void_at';
+  'id:bank_transaction_id, reason, dismissed_at, ta:stripe_data->>transacted_at, amt:stripe_data->>amount, descr:stripe_data->>description, rid:stripe_data->>id, st:stripe_data->>status, upd:stripe_data->>updated, pat:stripe_data->status_transitions->>posted_at, vat:stripe_data->status_transitions->>void_at';
 
 /** Maximum re-keys (rows and tombstones together) for one run. */
 export const MAX_REKEYS_PER_RUN = 500;
@@ -41,6 +41,7 @@ interface StoredFacts {
   descr: string | null;
   rid: string | null;
   st: string | null;
+  upd: string | number | null;
   pat: string | number | null;
   vat: string | number | null;
 }
@@ -50,7 +51,6 @@ export interface BankRowMatch extends StoredFacts {
   stripe_transaction_id: string;
   created_at: string;
   acct: string | null;
-  upd: string | number | null;
   excluded_reason: string | null;
 }
 
@@ -155,7 +155,15 @@ function hasSameFacts(stored: StoredFacts, txn: StripeTxn): boolean {
   );
 }
 
-/** True when the stored row must go to `apply_bank_feed_updates`. A new `updated` alone is not a change. */
+/** True when the copy is newer than the stored one. A copy with no `updated` is never newer. */
+function isNewer(stored: StoredFacts, txn: StripeTxn): boolean {
+  return (txn.updated ?? 0) > (toNumber(stored.upd) ?? 0);
+}
+
+/**
+ * True when the stored row must go to `apply_bank_feed_updates`. A newer `updated` alone is not a change
+ * of the line, but the database keeps it. Without it, a slow run can bring an older copy.
+ */
 export function rowNeedsUpdate(row: BankRowMatch, txn: StripeTxn, review?: ReviewRowMatch): boolean {
   if (review) {
     // The same copy cannot end the wait for the owner, or the choice of a person. All other reviews
@@ -163,13 +171,13 @@ export function rowNeedsUpdate(row: BankRowMatch, txn: StripeTxn, review?: Revie
     // line after "Keep as is", the database can store the copy, because the books do not change.
     const keptByPerson = review.dismissed_at !== null && (row.excluded_reason === null || review.reason === 'returned');
     const waits = review.reason === 'older_line' || keptByPerson;
-    return !(waits && hasSameFacts(review, txn));
+    return !(waits && hasSameFacts(review, txn)) || isNewer(review, txn);
   }
   // An older version of the sync stored canceled transactions as normal rows.
   if (txn.status === 'void' && row.excluded_reason === null) return true;
   const storedUpdated = toNumber(row.upd);
   if (row.rid === txn.id && storedUpdated !== null && (txn.updated ?? storedUpdated) < storedUpdated) return false;
-  return !hasSameFacts(row, txn);
+  return !hasSameFacts(row, txn) || isNewer(row, txn);
 }
 
 /**

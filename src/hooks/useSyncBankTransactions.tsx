@@ -16,6 +16,8 @@ interface SyncBankTransactionsResult {
     synced?: number;
     updated?: number;
     needsReview?: number;
+    /** The sync did not store all transactions. The next sync tries again. */
+    updateFailed?: boolean;
     message?: string;
   };
   balance: {
@@ -59,6 +61,8 @@ export function useSyncBankTransactions() {
       const syncData = data.sync;
       const balanceData = data.balance;
       const { synced = 0, updated = 0, needsReview = 0 } = syncData ?? {};
+      const hasChanges = synced + updated + needsReview > 0;
+      const counts = `${synced} new, ${updated} updated, ${needsReview} need your review.`;
       const needsReauth: unknown[] = syncData?.needsReauth ?? [];
 
       // A bank that needs reauth never gets to claim success, even when
@@ -71,10 +75,16 @@ export function useSyncBankTransactions() {
           description: `${variables.institutionName} needs to be reconnected before it can sync. Reconnect to resume.`,
           variant: "destructive",
         });
-      } else if (synced + updated + needsReview > 0) {
+      } else if (syncData?.updateFailed) {
+        toast({
+          title: "Sync not complete",
+          description: hasChanges ? `${syncData.message} ${counts}` : syncData.message,
+          variant: "destructive",
+        });
+      } else if (hasChanges) {
         toast({
           title: "Sync complete",
-          description: `${synced} new, ${updated} updated, ${needsReview} need your review.`,
+          description: counts,
         });
       } else {
         // Nothing is new, changed or in review, and nothing needs reauth —

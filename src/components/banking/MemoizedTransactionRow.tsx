@@ -402,6 +402,7 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
     prevProps.transaction.is_split === nextProps.transaction.is_split &&
     prevProps.transaction.is_transfer === nextProps.transaction.is_transfer &&
     prevProps.transaction.status === nextProps.transaction.status &&
+    prevProps.transaction.stripe_status === nextProps.transaction.stripe_status &&
     prevProps.transaction.excluded_reason === nextProps.transaction.excluded_reason &&
     prevProps.isSelected === nextProps.isSelected &&
     prevProps.isSelectionMode === nextProps.isSelectionMode &&

@@ -1,9 +1,7 @@
-import { readFileSync } from 'fs';
-import { resolve } from 'path';
 import { describe, expect, it } from 'vitest';
 
 import type { BankFeedChange } from '@/hooks/useBankFeed';
-import { changeText, isCanceledByBank, nextStep, VOID_REASON } from '@/lib/bankFeedText';
+import { changeText, isCanceledByBank, nextStep } from '@/lib/bankFeedText';
 
 import { bankFeedChange as change } from '../helpers/bankFeedChange';
 
@@ -47,13 +45,16 @@ describe('changeText', () => {
 });
 
 describe('isCanceledByBank', () => {
-  it('reads the status, or the reason of the database', () => {
-    expect(isCanceledByBank({ status: 'void', excluded_reason: 'Personal' })).toBe(true);
-    expect(isCanceledByBank({ status: 'reconciled', excluded_reason: VOID_REASON })).toBe(true);
-    expect(isCanceledByBank({ status: 'posted', excluded_reason: 'Personal' })).toBe(false);
-    // The bank canceled it, and then posted it. A person can put it back.
-    expect(isCanceledByBank({ status: 'posted', excluded_reason: VOID_REASON })).toBe(false);
-    const sql = readFileSync(resolve(__dirname, '../../supabase/migrations/20261228030000_bank_feed_follow.sql'), 'utf-8');
-    expect(sql).toContain(`SELECT '${VOID_REASON}'::text`);
+  const line = { status: 'posted', stripe_transaction_id: 'fctxn_1', stripe_status: 'posted' };
+  it('is true for a canceled line, also when the line keeps the status reconciled', () => {
+    expect(isCanceledByBank({ ...line, status: 'void' })).toBe(true);
+    expect(isCanceledByBank({ ...line, status: 'reconciled', stripe_status: 'void' })).toBe(true);
+  });
+  it('is false when the bank posted the line, also after a cancel', () => {
+    expect(isCanceledByBank(line)).toBe(false);
+    expect(isCanceledByBank({ ...line, status: 'reconciled' })).toBe(false);
+  });
+  it('does not read the status column of an imported file', () => {
+    expect(isCanceledByBank({ ...line, stripe_transaction_id: 'csv_1', stripe_status: 'void' })).toBe(false);
   });
 });

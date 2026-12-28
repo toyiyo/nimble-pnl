@@ -25,7 +25,7 @@ const setChanges = (...rows: BankFeedChange[]) => {
 function show(props: { isOwner?: boolean; canEdit?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const panel: ReactNode = <BankReviewPanel restaurantId="r1" isOwner canEdit {...props} />;
-  return render(<QueryClientProvider client={client}>{panel}</QueryClientProvider>);
+  return { client, ...render(<QueryClientProvider client={client}>{panel}</QueryClientProvider>) };
 }
 const preview = {
   token: 'p1', total: 6, amount_count: 2, void_count: 1, status_count: 0, review_count: 3,
@@ -78,6 +78,31 @@ describe('Changes from the bank', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(document.activeElement).toBe(accept));
     expect(rpc).not.toHaveBeenCalledWith('accept_bank_feed_change', expect.anything());
+  });
+
+  it('closes the split dialog when its change goes away, and it stays closed', async () => {
+    setChanges(change({ reason: 'split' }));
+    const { client } = show();
+    fireEvent.click(await screen.findByRole('button', { name: /^Accept/ }));
+    await screen.findByRole('dialog');
+    setChanges();
+    await client.refetchQueries({ queryKey: ['bank-feed-changes'] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    setChanges(change({ reason: 'split' }), change({ bank_transaction_id: 't2', description: 'Second line' }));
+    await client.refetchQueries({ queryKey: ['bank-feed-changes'] });
+    await screen.findByRole('region', { name: 'Changes from the bank' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each(['Accept', 'Keep as is'])('keeps the focus after %s on the last change', async (action) => {
+    setChanges(change());
+    show();
+    const button = await screen.findByRole('button', { name: new RegExp(`^${action}`) });
+    setChanges();
+    button.focus();
+    fireEvent.click(button);
+    const done = await screen.findByText('No change from the bank waits for you now.');
+    await waitFor(() => expect(document.activeElement).toBe(done));
   });
 
   it('has no Accept while a step stays, and keeps the line with an undo', async () => {

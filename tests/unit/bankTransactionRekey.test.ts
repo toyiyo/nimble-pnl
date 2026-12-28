@@ -344,7 +344,7 @@ describe('planTransactionStore: an existing row follows Stripe', () => {
     planTransactionStore({ txns: [t], rows: [r], tombstones: [], bankId: 'bank1', reviews })[0].kind;
   const review = (o: Partial<ReviewRowMatch> = {}): ReviewRowMatch => ({
     id: 'r1', reason: 'split', dismissed_at: null, ta: String(T0), amt: '-1250', descr: 'Acme Foods', rid: 'a',
-    st: 'posted', pat: String(T0), vat: null, ...o,
+    st: 'posted', upd: String(T0), pat: String(T0), vat: null, ...o,
   });
 
   it.each([
@@ -359,9 +359,10 @@ describe('planTransactionStore: an existing row follows Stripe', () => {
     expect(kind(t, r)).toBe('update_existing');
   });
 
-  it('skips an equal copy, also when only `updated` is new', () => {
+  it('skips the same copy, and sends a newer version so that the row keeps it', () => {
     expect(kind(txn('a'), row('r1', 'a'))).toBe('skip_existing');
-    expect(kind(txn('a', { updated: T0 + 100 }), row('r1', 'a'))).toBe('skip_existing');
+    expect(kind(txn('a', { updated: T0 + 100 }), row('r1', 'a'))).toBe('update_existing');
+    expect(kind(txn('a', { updated: undefined }), row('r1', 'a', { upd: null }))).toBe('skip_existing');
   });
   it('skips an older copy', () => {
     expect(kind(txn('a', { amount: -1400, updated: T0 - 1 }), row('r1', 'a'))).toBe('skip_existing');
@@ -377,6 +378,7 @@ describe('planTransactionStore: an existing row follows Stripe', () => {
     const stored = row('r1', 'a', pending);
     expect(kind(txn('a'), stored, [review(o)])).toBe('skip_existing');
     expect(kind(txn('a', { amount: -1400 }), stored, [review(o)])).toBe('update_existing');
+    expect(kind(txn('a', { updated: T0 + 100 }), stored, [review(o)])).toBe('update_existing');
   });
   it('sends a dismissed change again after a person excludes the line', () => {
     const dismissed = { dismissed_at: '2026-03-05T00:00:00Z' };

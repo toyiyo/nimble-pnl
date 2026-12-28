@@ -3,15 +3,16 @@ import type { BankFeedChange } from '@/hooks/useBankFeed';
 import { formatDateOnly } from '@/lib/dateOnly';
 import { formatCurrency } from '@/utils/pdfExport';
 
-/** `bank_feed_void_reason()` in SQL has the same text. */
-export const VOID_REASON = 'The bank canceled this transaction (Stripe status: void)';
-
 /**
  * A transaction that the bank canceled cannot return to the books. After a cancel the bank can still
- * post it: then the status is `posted`, and a person can put it back.
+ * post it, and then a person can put it back. A line can keep the status `reconciled`, so this also reads
+ * the status of Stripe. The trigger `bank_transactions_keep_void_out` has the same rule.
  */
-export function isCanceledByBank(transaction: { status: string; excluded_reason: string | null }): boolean {
-  return transaction.status === 'void' || (transaction.status === 'reconciled' && transaction.excluded_reason === VOID_REASON);
+export function isCanceledByBank(
+  transaction: { status: string; stripe_transaction_id?: string | null; stripe_status?: string | null },
+): boolean {
+  return transaction.status === 'void'
+    || (transaction.stripe_status === 'void' && !!transaction.stripe_transaction_id?.startsWith('fctxn_'));
 }
 
 const RECONCILED_STEP: Record<string, string> = {

@@ -84,7 +84,7 @@ describe('isNewForUser', () => {
 });
 
 describe('syncMessage', () => {
-  const none = { synced: 0, feed: { updated: 0, needsReview: 0, held: 0, failed: false }, subscribing: false, needsReauth: false };
+  const none = { synced: 0, feed: { updated: 0, needsReview: 0, held: 0, failed: false }, subscribing: false, needsReauth: false, stored: true };
   it('explains a run with no change', () => {
     expect(syncMessage({ ...none, subscribing: true, needsReauth: true })).toContain('Transaction sync initiated');
     expect(syncMessage({ ...none, needsReauth: true })).toContain('need to be reconnected');
@@ -95,6 +95,11 @@ describe('syncMessage', () => {
     expect(syncMessage({ ...busy, synced: 1 })).toBeUndefined();
     expect(syncMessage({ ...busy, feed: { ...none.feed, updated: 1 } })).toBeUndefined();
     expect(syncMessage({ ...busy, feed: { ...none.feed, needsReview: 1 } })).toBeUndefined();
+  });
+  it('says first that some changes were not saved', () => {
+    const failed = { ...none, subscribing: true, needsReauth: true, stored: false };
+    expect(syncMessage(failed)).toContain('were not saved');
+    expect(syncMessage({ ...failed, synced: 3 })).toContain('were not saved');
   });
 });
 

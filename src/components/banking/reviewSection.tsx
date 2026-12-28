@@ -10,7 +10,7 @@ export const ROW_CLASS =
   'flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-lg border border-border/40 bg-background';
 export const SMALL_BUTTON_CLASS = 'h-8 px-3 rounded-lg text-[13px] font-medium';
 
-export function SectionTitle({ icon: Icon, title, count }: { icon: LucideIcon; title: string; count: number }) {
+export function SectionTitle({ icon: Icon, title, count }: Readonly<{ icon: LucideIcon; title: string; count: number }>) {
   return (
     <div className="px-4 py-3 border-b border-border/40 bg-muted/50 flex items-center gap-2">
       <Icon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
@@ -20,7 +20,7 @@ export function SectionTitle({ icon: Icon, title, count }: { icon: LucideIcon; t
   );
 }
 
-export function ShowMore({ total, shown, onClick }: { total: number; shown: number; onClick: () => void }) {
+export function ShowMore({ total, shown, onClick }: Readonly<{ total: number; shown: number; onClick: () => void }>) {
   if (total <= shown) return null;
   return (
     <Button variant="ghost" className={SMALL_BUTTON_CLASS} onClick={onClick}>

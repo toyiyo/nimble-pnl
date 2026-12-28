@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -21,12 +21,29 @@ interface BankFeedChangesSectionProps {
 }
 
 /** Changes from the bank that the sync does not apply alone. */
-export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: BankFeedChangesSectionProps) {
+export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: Readonly<BankFeedChangesSectionProps>) {
   const { data, isLoading, error, refetch } = useBankFeedChanges(restaurantId);
   const { accept, dismiss } = useBankFeedMutations();
   const [shown, setShown] = useState(REVIEW_PAGE);
   const [splitToAccept, setSplitToAccept] = useState<BankFeedChange | null>(null);
+  // The restaurant where this user finished a change. Its last row needs a place for the focus.
+  const [finishedFor, setFinishedFor] = useState<typeof restaurantId>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  const doneRef = useRef<HTMLOutputElement>(null);
+
+  // A confirm is for the change that the user saw. When that change goes away, the dialog closes and stays closed.
+  const isSplitListed = !error && !!splitToAccept && !!data?.rows?.some((row) =>
+    row.bank_transaction_id === splitToAccept.bank_transaction_id
+    && row.new_status === splitToAccept.new_status && row.new_amount === splitToAccept.new_amount);
+  useEffect(() => {
+    if (!isSplitListed) setSplitToAccept(null);
+  }, [isSplitListed]);
+
+  const isDone = !!finishedFor && finishedFor === restaurantId && !!data && !data.rows?.length;
+  useEffect(() => {
+    // Do not take the focus from a control that the user went to.
+    if (isDone && document.activeElement === document.body) doneRef.current?.focus();
+  }, [isDone]);
 
   if (isLoading) return <Skeleton className="h-16 rounded-xl" aria-label="The changes from the bank load" />;
   if (error) {
@@ -37,11 +54,23 @@ export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: BankF
       </div>
     );
   }
+  if (isDone) {
+    return (
+      <output ref={doneRef} tabIndex={-1} className="block text-[13px] text-muted-foreground focus:outline-none">
+        No change from the bank waits for you now.
+      </output>
+    );
+  }
   if (!data?.rows?.length) return null;
 
   const isPending = accept.isPending || dismiss.isPending;
   // The row and its buttons go away, so the focus needs a place that stays.
-  const options = { onSuccess: () => sectionRef.current?.focus() };
+  const options = {
+    onSuccess: () => {
+      setFinishedFor(restaurantId);
+      sectionRef.current?.focus();
+    },
+  };
   const handleAccept = (row: BankFeedChange) => {
     if (row.reason === 'split') setSplitToAccept(row);
     else accept.mutate(row, options);

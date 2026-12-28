@@ -81,13 +81,16 @@ export function isNewForUser(txn: StripeTxn): boolean {
   return txn.status !== 'void';
 }
 
-/** The reason why a run has no new, changed or review transaction. The screen has its own text for other runs. */
+/** A failed store step, or the reason why a run has no new, changed or review transaction. The screen has its own text for other runs. */
 export function syncMessage(run: {
   synced: number;
   feed: BankFeedTotals;
   subscribing: boolean;
   needsReauth: boolean;
+  /** The result of `storeSucceeded`. */
+  stored: boolean;
 }): string | undefined {
+  if (!run.stored) return 'Some changes from the bank were not saved. Sync again.';
   if (run.synced + run.feed.updated + run.feed.needsReview > 0) return undefined;
   if (run.subscribing) {
     return "Transaction sync initiated for one or more accounts. This will take a few minutes as we fetch your transaction history from the bank. You'll see transactions appear automatically once the sync completes.";

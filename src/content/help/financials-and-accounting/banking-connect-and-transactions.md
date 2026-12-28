@@ -70,7 +70,7 @@ Some transactions need your decision first, for example a split, a transfer, a r
 
 1. Read the change and the next step on the row.
 2. If the row tells you to undo something first, do that step.
-3. Click **Accept** to use the values of the bank, or **Keep as is** to keep the transaction. For a split, **Accept** deletes the split, and you split the new amount again.
+3. Click **Accept** to use the values of the bank, or **Keep as is** to keep the transaction. For a split with a new amount, **Accept** deletes the split, and you split the new amount again. For a canceled split, **Accept** excludes the full transaction.
 
 If older transactions differ from the bank, the owner sees a **Check** button in the same tab. It opens a report. Nothing changes until the owner confirms the report.
 

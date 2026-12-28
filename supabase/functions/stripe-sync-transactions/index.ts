@@ -396,9 +396,10 @@ serve(async (req) => {
     // actually fetched this run, now that their real synced counts are known.
     // When the store step was skipped, or a re-key or an update failed, report these accounts as failed
     // so last_sync_at does not advance.
+    const stored = storeSucceeded({ readOk, rekeyFailed, feed });
     for (const { accountId, refreshStatus } of pendingFetchAccounts) {
       accountResults.push(
-        storeSucceeded({ readOk, rekeyFailed, feed })
+        stored
           ? resultForRefresh(accountId, refreshStatus, syncedByAccount.get(accountId) ?? 0)
           : resultForFetchFailed(accountId),
       );
@@ -550,6 +551,7 @@ serve(async (req) => {
       feed,
       subscribing: stillSubscribing,
       needsReauth: needsReauth.length > 0,
+      stored,
     });
 
     return new Response(
@@ -558,6 +560,7 @@ serve(async (req) => {
         synced: syncedCount,
         updated: feed.updated,
         needsReview: feed.needsReview,
+        updateFailed: !stored,
         skipped: skippedCount,
         rekeyed: rekeyedCount,
         deferred: deferredCount,

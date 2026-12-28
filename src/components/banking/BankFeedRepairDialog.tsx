@@ -29,7 +29,7 @@ interface BankFeedRepairDialogProps {
 }
 
 /** Only the owner sees this. Nothing changes before the confirm. */
-export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClose }: BankFeedRepairDialogProps) {
+export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClose }: Readonly<BankFeedRepairDialogProps>) {
   // The confirm is for one preview. A new token needs a new confirm.
   const [confirmedToken, setConfirmedToken] = useState<string | null>(null);
   const confirmed = confirmedToken === preview.token;
@@ -40,6 +40,8 @@ export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClos
     [preview.status_count, 'Get only a new status'],
     [preview.review_count, 'Go to the list "Changes from the bank"'],
   ] as const;
+
+  const countText = `${preview.total} ${preview.total === 1 ? 'transaction' : 'transactions'}`;
 
   const handleConfirm = () => {
     setConfirmedToken(null);
@@ -58,16 +60,16 @@ export function BankFeedRepairDialog({ restaurantId, preview, isFetching, onClos
           <Button variant="ghost" className={GHOST_BUTTON_CLASS} onClick={onClose}>Close</Button>
           {preview.total > 0 && (
             <Button className={PRIMARY_BUTTON_CLASS} disabled={!confirmed || repair.isPending || isFetching} onClick={handleConfirm}>
-              {repair.isPending ? 'Working...' : `Change ${preview.total} ${preview.total === 1 ? 'transaction' : 'transactions'}`}
+              {repair.isPending ? 'Working...' : `Change ${countText}`}
             </Button>
           )}
         </>
       }
     >
       {repair.data && (
-        <p role="status" className="text-[14px] font-medium text-foreground">
+        <output className="block text-[14px] font-medium text-foreground">
           {repair.data.changed} changed. {repair.data.sentToReview} need your review.
-        </p>
+        </output>
       )}
       {preview.total === 0 ? (
         <p className="text-[14px] text-foreground">No older transaction differs from the bank now.</p>

@@ -42,6 +42,8 @@ export interface BankTransaction {
   expense_invoice_upload_id: string | null;
   /** The status of the bank, not the tab of the list. */
   status: Database['public']['Enums']['transaction_status_enum'];
+  /** The status in the Stripe copy. An imported line can have a different value here. */
+  stripe_status?: string | null;
   is_categorized: boolean;
   is_reconciled: boolean;
   is_split: boolean;
@@ -106,66 +108,71 @@ const SORT_COLUMN_MAP: Record<BankTransactionSort, string> = {
 };
 
 // Optimized query: explicit columns instead of *, removed heavy joins
-// - Excludes raw_data (large JSON blob only needed for debugging)
+// - Excludes raw_data (large JSON blob only needed for debugging), but reads its status
 // - Excludes bank_account_balances nested join (fetch on-demand if needed)
 // - Excludes supplier join (~5% of transactions have suppliers, fetch on-demand)
 // - Includes linked_outflows + expense_invoice_upload (lightweight joins for linked-info display)
+// The type is string, because this list is too long for the type parser of supabase-js (TS2589).
+const BANK_TRANSACTION_SELECT: string = `
+  id,
+  restaurant_id,
+  connected_bank_id,
+  transaction_date,
+  posted_date,
+  amount,
+  description,
+  merchant_name,
+  normalized_payee,
+  category_id,
+  suggested_category_id,
+  suggested_payee,
+  supplier_id,
+  expense_invoice_upload_id,
+  status,
+  stripe_transaction_id,
+  stripe_status:raw_data->>status,
+  is_categorized,
+  is_reconciled,
+  is_split,
+  is_transfer,
+  transfer_pair_id,
+  excluded_reason,
+  ai_confidence,
+  ai_reasoning,
+  notes,
+  created_at,
+  updated_at,
+  connected_bank:connected_banks(
+    id,
+    institution_name
+  ),
+  chart_account:chart_of_accounts!category_id(
+    id,
+    account_name,
+    account_type
+  ),
+  linked_outflows:pending_outflows!linked_bank_transaction_id(
+    vendor_name,
+    notes,
+    reference_number,
+    payment_method,
+    status,
+    created_at
+  ),
+  expense_invoice_upload:expense_invoice_uploads!expense_invoice_upload_id(
+    vendor_name,
+    invoice_number
+  ),
+  proposals:bank_transaction_proposals(
+    id, source, action, status, account_id, split_lines, confidence,
+    agree_count, total_count, reason, similar_ids, candidate_kind
+  )
+`;
+
 const buildBaseQuery = (restaurantId: string) =>
   supabase
     .from('bank_transactions')
-    .select(`
-      id,
-      restaurant_id,
-      connected_bank_id,
-      transaction_date,
-      posted_date,
-      amount,
-      description,
-      merchant_name,
-      normalized_payee,
-      category_id,
-      suggested_category_id,
-      suggested_payee,
-      supplier_id,
-      expense_invoice_upload_id,
-      status,
-      is_categorized,
-      is_reconciled,
-      is_split,
-      is_transfer,
-      transfer_pair_id,
-      excluded_reason,
-      ai_confidence,
-      ai_reasoning,
-      notes,
-      created_at,
-      updated_at,
-      connected_bank:connected_banks(
-        id,
-        institution_name
-      ),
-      chart_account:chart_of_accounts!category_id(
-        id,
-        account_name,
-        account_type
-      ),
-      linked_outflows:pending_outflows!linked_bank_transaction_id(
-        vendor_name,
-        notes,
-        reference_number,
-        payment_method,
-        status,
-        created_at
-      ),
-      expense_invoice_upload:expense_invoice_uploads!expense_invoice_upload_id(
-        vendor_name,
-        invoice_number
-      ),
-      proposals:bank_transaction_proposals(
-        id, source, action, status, account_id, split_lines, confidence,
-        agree_count, total_count, reason, similar_ids, candidate_kind
-      )
-    `, { count: 'exact' })
+    .select(BANK_TRANSACTION_SELECT, { count: 'exact' })
     .eq('restaurant_id', restaurantId)
     // This filters the joined rows. It does not filter the transactions.
     .or('status.in.(pending,posted)', { referencedTable: 'proposals' });
@@ -307,7 +314,7 @@ export function useBankTransactions(
     const hasMore = typeof count === 'number' ? count > nextPage : received === pageSize;
 
     return {
-      transactions: (data || []) as BankTransaction[],
+      transactions: (data || []) as unknown as BankTransaction[],
       totalCount,
       hasMore,
       nextPage: hasMore ? nextPage : undefined,

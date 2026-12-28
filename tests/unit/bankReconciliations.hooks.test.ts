@@ -38,6 +38,7 @@ describe('reconciliation hooks', () => {
   });
 
   it('shows the server totals after a clear mark', async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
     mocks.rpc.mockImplementation((fn: string) => Promise.resolve({
       error: null,
       data: fn === 'get_bank_reconciliation'
@@ -51,6 +52,9 @@ describe('reconciliation hooks', () => {
     await act(() => result.current.mutations.setCleared.mutateAsync({ id: 'rec-1', lineIds: ['l1'], cleared: true }));
     await waitFor(() => expect(result.current.detail.data?.difference).toBe(0));
     expect(result.current.detail.data?.lines[0].state).toBe('cleared');
+    // A mark can stop a change from the bank, so the list of these changes loads again.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['bank-feed-changes', 'r1'] });
+    invalidate.mockRestore();
   });
 
   it('waits for the new lines after a change of the statement details', async () => {

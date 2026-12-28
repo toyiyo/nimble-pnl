@@ -79,8 +79,8 @@ amount, the line keeps its category, or it is open and the jobs read the new amo
 ### 3.1 What counts as a change
 
 The planner and the SQL compare the Stripe ID, `status`, `amount`, `status_transitions`,
-`description` and `transacted_at` with `raw_data`. A change of `updated` alone is not a change.
-Two more cases need work, also when the copy is equal to `raw_data`:
+`description` and `transacted_at` with `raw_data`. A change of `updated` alone is not a change
+of the line, but the sync stores the newer copy. Two more cases need work, also when the copy is equal to `raw_data`:
 
 - The line has a review row. If the newest copy equals the line, the sync deletes the row. The planner
   does not send the same copy again for an `older_line` row. This is also true for a dismissed row,
@@ -95,8 +95,8 @@ A copy is **stale** when one of these is true:
 
 A stale copy changes nothing.
 
-Known limit: the sync does not store a change of `updated` alone. If the bank changes a value and then changes
-it back, a slow run can bring the middle copy. The line then has the middle value until the next sync.
+The bank can change a value and then change it back. The sync stores the newer `updated` of the equal copy,
+in the line and in the review list. Thus a slow run cannot bring the middle copy. The result is `unchanged`.
 
 ### 3.2 What the sync does with a change
 
@@ -245,7 +245,10 @@ migration revokes `PUBLIC`.
 This is the lock order of the kernel: all bank rows, then the period, then the entry, then the
 accounts. The planner's result is only a hint. The decision under the lock is the rule.
 
-A second run with the same data finds equal facts and writes nothing.
+A second run with the same data finds equal facts and an equal `updated`, and it writes nothing.
+
+A new amount or a cancel also ends each pending suggestion that uses the line. The suggestion has the old
+values, so nobody can accept it.
 
 ### 4.4 Undo of an exclude
 

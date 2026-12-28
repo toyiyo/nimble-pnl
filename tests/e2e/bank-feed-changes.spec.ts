@@ -56,9 +56,20 @@ async function setUp(page: Page) {
   const split = async (id: string, shares: Record<string, number>) => ok(await admin.rpc('split_bank_transaction', {
     p_transaction_id: id, p_splits: Object.entries(shares).map(([code, amount]) => ({ category_id: account(code), amount })),
   } as never));
+  const exclude = async (id: string, status: string) =>
+    ok(await admin.from('bank_transactions').update({ excluded_reason: 'Personal', status } as never).eq('id', id).select('id'));
   const becomeManager = async () =>
     ok(await admin.from('user_restaurants').update({ role: 'manager' }).eq('restaurant_id', restaurantId).select('id'));
-  return { stripe, addLine, bankSends, line, split, becomeManager };
+  return { stripe, addLine, bankSends, line, split, exclude, becomeManager };
+}
+
+/** The menu of an excluded line. */
+async function expectUndo(page: Page, name: string, visible: boolean) {
+  await page.locator('[data-index]').filter({ hasText: name }).getByRole('button', { name: 'Transaction actions' }).click();
+  await expect(page.getByRole('menuitem', { name: 'View Details' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Undo Exclude' })).toHaveCount(visible ? 1 : 0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem')).toHaveCount(0);
 }
 
 test('a user accepts one change of the bank and keeps a different line', async ({ page }) => {
@@ -121,7 +132,7 @@ test('only the owner changes the older lines, after the report', async ({ page }
   // A canceled line cannot return to the books.
   await page.getByRole('tab', { name: /Excluded/ }).click();
   await expect(page.getByText('Old hold').first()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Undo Exclude' })).toHaveCount(0);
+  await expectUndo(page, 'Old hold', false);
 
   // A manager does not see the report.
   await books.addLine('Old second', -11, { old: true });
@@ -130,4 +141,19 @@ test('only the owner changes the older lines, after the report', async ({ page }
   await page.goto('/banking');
   await expect(page.getByText('Old second').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Check the older transactions' })).toHaveCount(0);
+});
+
+test('a line that a user excluded has no undo after the bank cancels it', async ({ page }) => {
+  const books = await setUp(page);
+  // An old line can have the status 'reconciled'. The sync keeps that status.
+  const canceled = await books.addLine('Canceled later', -40);
+  await books.exclude(canceled, 'reconciled');
+  await books.exclude(await books.addLine('Still pending', -41), 'reconciled');
+  expect(await books.bankSends(books.stripe('Canceled later', 'void', -40, now(), 2))).toMatchObject({ updated: 1 });
+  expect(await books.line(canceled)).toMatchObject({ status: 'reconciled', excluded_reason: 'Personal' });
+
+  await page.goto('/banking');
+  await page.getByRole('tab', { name: /Excluded/ }).click({ timeout: 15_000 });
+  await expectUndo(page, 'Still pending', true);
+  await expectUndo(page, 'Canceled later', false);
 });

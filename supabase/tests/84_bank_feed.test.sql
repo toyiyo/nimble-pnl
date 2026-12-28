@@ -1,7 +1,7 @@
 -- A stored bank line follows its Stripe transaction.
 -- Design: docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md. Invented data only.
 BEGIN;
-SELECT plan(105);
+SELECT plan(115);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -105,11 +105,13 @@ SELECT is(pg_temp.sync(pg_temp.stripe('0101', 'posted', -70, 2)), '{"updated":1}
 SELECT is(pg_temp.state('0101'), 'posted -70.00', 'the line is posted with the same amount');
 SELECT is((SELECT posted_date FROM bank_transactions WHERE id = pg_temp.id('0101')), date_trunc('second', now()), 'the line has the date from status_transitions');
 SELECT is((SELECT raw_data->>'updated' FROM bank_transactions WHERE id = pg_temp.id('0101')), '2', 'raw_data is the newest copy');
-CREATE TEMP TABLE snap AS SELECT pg_temp.snapshot() AS s;
 SELECT is(pg_temp.sync(pg_temp.stripe('0101', 'posted', -70, 9)), '{"unchanged":1}', 'a new "updated" alone is no change');
+SELECT is((SELECT raw_data->>'updated' FROM bank_transactions WHERE id = pg_temp.id('0101')), '9', 'the line keeps the newest version of an equal copy');
+CREATE TEMP TABLE snap AS SELECT pg_temp.snapshot() AS s;
+SELECT is(pg_temp.sync(pg_temp.stripe('0101', 'posted', -70, 9)), '{"unchanged":1}', 'the same version again is no change');
 SELECT is(pg_temp.snapshot(), (SELECT s FROM snap), 'a second run writes nothing');
 SELECT is(pg_temp.sync(pg_temp.stripe('0101', 'pending', -70, 10)), '{"stale":1}', 'pending cannot replace posted');
-SELECT is(pg_temp.sync(pg_temp.stripe('0101', 'posted', -99, 1)), '{"stale":1}', 'an older copy changes nothing');
+SELECT is(pg_temp.sync(pg_temp.stripe('0101', 'posted', -99, 8)), '{"stale":1}', 'a slow run cannot bring a copy from between two equal copies');
 SELECT is(pg_temp.state('0101'), 'posted -70.00', 'the line stays the same after the old copies');
 
 -- A new amount
@@ -241,10 +243,15 @@ SELECT is(pg_temp.review('0206'), NULL, 'the row leaves the list');
 SELECT categorize_bank_transaction(pg_temp.id('0206'), pg_temp.id('ac06'));
 SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -30, 3)), '{"unchanged":1}', 'the sync keeps the choice, also after the blocker is gone');
 SELECT is(pg_temp.state('0206'), 'pending -25.00 entry -25.00,25.00', 'the line has the old amount');
+SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -30, 6)), '{"unchanged":1}', 'a new version of the same change keeps the choice');
+SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -32, 5)), '{"stale":1}', 'a slow run cannot replace the change with an older one');
+SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -30, 9) || '{"description":"New text"}'), '{"unchanged":1}', 'a new text keeps the choice');
+SELECT is((SELECT stripe_data->>'updated' FROM bank_feed_changes WHERE bank_transaction_id = pg_temp.id('0206')), '9', 'the kept change has the newest copy');
+SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -32, 8)), '{"stale":1}', 'a slow run cannot end the choice after a new text');
 SELECT pg_temp.dismiss('0206', true);
 SELECT is(pg_temp.review('0206')->>'can_accept', 'true', 'the undo puts the row back');
 SELECT pg_temp.dismiss('0206');
-SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -31, 4)), '{"reposted":1}', 'a different amount ends the choice');
+SELECT is(pg_temp.sync(pg_temp.stripe('0206', 'posted', -31, 10)), '{"reposted":1}', 'a different amount ends the choice');
 
 -- Stripe returns to the first amount
 SELECT is(pg_temp.reason('0202'), 'reconciled', 'the reconciled line waits');
@@ -355,6 +362,29 @@ SELECT post_bank_transaction_entry(pg_temp.id('0308'), jsonb_build_array(jsonb_b
   'account_id', pg_temp.id('ac06'), 'debit', 17, 'credit', 0, 'segment_id', pg_temp.id('d1'))), 'x');
 SELECT pg_temp.sync(pg_temp.stripe('0308', 'posted', -18, 2));
 SELECT is(undo_bank_automation(pg_temp.id('e2'))->>'success', 'true', 'the undo follows the replaced entry');
+
+-- A suggestion for the old amount
+SELECT pg_temp.line('0309', -19);
+INSERT INTO bank_transaction_proposals (id, restaurant_id, transaction_id, source, action, account_id, confidence, fingerprint, direction, status)
+SELECT pg_temp.id('e3'), t.restaurant_id, t.id, 'ai', 'categorize', pg_temp.id('ac06'), 'high', bank_txn_fingerprint(t), 'debit', 'pending'
+FROM bank_transactions t WHERE t.id = pg_temp.id('0309');
+SELECT pg_temp.sync(pg_temp.stripe('0309', 'posted', -19, 2));
+SELECT is((SELECT status FROM bank_transaction_proposals WHERE id = pg_temp.id('e3')), 'pending', 'a new status keeps the suggestion');
+SELECT pg_temp.sync(pg_temp.stripe('0309', 'posted', -20, 3));
+SELECT is((SELECT status FROM bank_transaction_proposals WHERE id = pg_temp.id('e3')), 'superseded', 'a new amount ends the suggestion, because nobody can accept it');
+
+-- A transfer suggestion on the other line has the old amount too
+SELECT pg_temp.line('0320', -61);
+SELECT pg_temp.line('0321', 61, NULL, '2026-03-05', 'posted', 'c2');
+SELECT pg_temp.line('0322', -62);
+SELECT pg_temp.line('0323', 62, NULL, '2026-03-05', 'posted', 'c2');
+INSERT INTO bank_transaction_proposals (id, restaurant_id, transaction_id, source, action, candidate_id, confidence, fingerprint, candidate_fingerprint, direction, status)
+SELECT pg_temp.id(v.p), t.restaurant_id, t.id, 'ai', 'transfer', o.id, 'high', bank_txn_fingerprint(t), bank_txn_fingerprint(o), 'credit', 'pending'
+FROM (VALUES ('e4', '0321', '0320'), ('e5', '0323', '0322')) v(p, line, other)
+JOIN bank_transactions t ON t.id = pg_temp.id(v.line) JOIN bank_transactions o ON o.id = pg_temp.id(v.other);
+SELECT pg_temp.sync(pg_temp.stripe('0320', 'posted', -60, 2), pg_temp.stripe('0322', 'void', -62, 2));
+SELECT is((SELECT string_agg(status, ' ') FROM bank_transaction_proposals WHERE id IN (pg_temp.id('e4'), pg_temp.id('e5'))), 'superseded superseded',
+  'a new amount and a cancel end the transfer suggestion of the other line');
 
 -- Rights
 SELECT is(has_function_privilege('authenticated', 'apply_bank_feed_updates(uuid,uuid,jsonb)', 'execute')

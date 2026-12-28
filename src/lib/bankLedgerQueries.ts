@@ -20,6 +20,8 @@ export const BANK_LEDGER_QUERY_KEYS = [
   'income-statement',
   'balance-sheet',
   'trial-balance',
+  'journal-entries',
+  'cash-flow-metrics',
   'connected-banks',
   'connectedBanks',
   'shared-statement-uploads',

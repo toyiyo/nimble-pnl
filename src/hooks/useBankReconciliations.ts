@@ -146,10 +146,11 @@ export function useBankPostingRoles(restaurantId: string | undefined) {
 
 export function useReconciliationMutations(restaurantId: string | undefined) {
   const queryClient = useQueryClient();
+  // A mark can stop a change from the bank.
+  const refreshBankFeed = () => { void queryClient.invalidateQueries({ queryKey: ['bank-feed-changes', restaurantId] }); };
   const refresh = (id?: string) => {
     KEYS.forEach((key) => queryClient.invalidateQueries({ queryKey: [key, restaurantId] }));
-    // A mark can stop a change from the bank.
-    void queryClient.invalidateQueries({ queryKey: ['bank-feed-changes', restaurantId] });
+    refreshBankFeed();
     return id ? queryClient.invalidateQueries({ queryKey: ['reconciliation', id] }) : undefined;
   };
   const onError = (error: Error) => { toast.error(error.message); };
@@ -186,6 +187,7 @@ export function useReconciliationMutations(restaurantId: string | undefined) {
         ...old, ...totals,
         lines: old.lines.map((l) => (changed.has(l.line_id) ? { ...l, state: cleared ? 'cleared' : 'uncleared' } : l)),
       });
+      refreshBankFeed();
     },
     onError: (error: Error, { id }) => {
       onError(error);

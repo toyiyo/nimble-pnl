@@ -55,7 +55,7 @@ RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
   SELECT 'The bank canceled this transaction (Stripe status: void)'::text;
 $$;
 
--- The fields that count as a change. A new "updated" alone is not a change.
+-- The fields that count as a change. A new "updated" alone is not a change, but the line keeps it.
 -- bankTransactionRekey.ts compares the same fields.
 CREATE FUNCTION public.bank_feed_facts(p_stripe jsonb)
 RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
@@ -219,6 +219,17 @@ BEGIN
     RETURN 'stale';
   END IF;
 
+  -- An equal copy with a newer version changes no value, but keep the version.
+  -- Without it, a slow run can bring a copy from between the two.
+  IF bank_feed_facts(v_line.raw_data) = bank_feed_facts(p_stripe)
+     AND (p_stripe->>'updated')::bigint > COALESCE((v_line.raw_data->>'updated')::bigint, 0) THEN
+    UPDATE bank_transactions SET raw_data = p_stripe WHERE id = p_line_id;
+  END IF;
+  IF bank_feed_facts(v_change.stripe_data) = bank_feed_facts(p_stripe)
+     AND (p_stripe->>'updated')::bigint > COALESCE((v_change.stripe_data->>'updated')::bigint, 0) THEN
+    UPDATE bank_feed_changes SET stripe_data = p_stripe WHERE bank_transaction_id = p_line_id;
+  END IF;
+
   v_step := bank_feed_step(v_line, v_status, v_amount);
 
   -- An old difference waits for the owner. A null time also waits. A reason
@@ -239,6 +250,9 @@ BEGIN
   IF p_mode = 'sync' AND v_change.dismissed_at IS NOT NULL
      AND (v_change.new_status, v_change.new_amount) IS NOT DISTINCT FROM (v_status, v_amount)
      AND v_step IN ('void', 'amount', 'returned') THEN
+    -- The person keeps the line. A new text or date is not a new choice, but keep the newest copy.
+    UPDATE bank_feed_changes SET stripe_data = p_stripe
+    WHERE bank_transaction_id = p_line_id AND stripe_data IS DISTINCT FROM p_stripe;
     RETURN 'unchanged';
   END IF;
 
@@ -288,11 +302,17 @@ BEGIN
     -- This also keeps a month close out until the commit, for a line with no entry.
     PERFORM ledger_assert_open_date(v_line.restaurant_id, v_day);
 
+    -- Nobody can accept a suggestion for the old values, also when this line is the other side
+    -- of a transfer. The next run of the suggestions makes a new one.
+    UPDATE bank_transaction_proposals SET status = 'superseded', decided_at = now()
+    WHERE restaurant_id = v_line.restaurant_id AND status = 'pending'
+      AND (transaction_id = p_line_id OR (action = 'transfer' AND candidate_id = p_line_id));
+
     IF v_step = 'void' THEN
       PERFORM ledger_reverse_bank_lines(ARRAY[p_line_id], bank_feed_void_reason(), v_source, true);
       -- A cancel by the bank is not a correction of the suggestion by a person.
       UPDATE bank_transaction_proposals SET status = 'superseded', decided_at = now()
-      WHERE transaction_id = p_line_id AND status IN ('pending', 'posted');
+      WHERE transaction_id = p_line_id AND status = 'posted';
       UPDATE bank_transactions
       SET status = v_new.status, posted_date = v_new.posted_date, raw_data = v_new.raw_data,
           excluded_reason = bank_feed_void_reason(), updated_at = now()

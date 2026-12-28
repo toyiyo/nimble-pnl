@@ -67,6 +67,20 @@ the choice in a list is "Shared by all brands", and the report has the sentence
 "Shared holds the amounts for all brands, such as rent."
 No screen says "segment", "retag" or "account default".
 
+### A month that is not divided
+
+The old text was "Not divided, because net sales are not positive". An owner read it as an error. There are two causes, and the page separates them (`undividedCauses`).
+
+| Cause | What the page shows |
+|---|---|
+| The month has sales, but no sale has a brand | A note with no warning color: when the names started, that the total is correct, and a button to the next action. For a month from before the names, the button opens the check of the past entries. For a later month, it opens the registers. |
+| The sales of the brands are zero or less | A warning with the plain reason |
+
+- The day comes from the first `ledger_segments.created_at`, in the time zone of the restaurant.
+- The page and the Excel file show the name of the month.
+- The check step says from which day the names count.
+- The check step warns when bank entries get a new brand and the period starts before Sales Posting. Bank deposits can stand for sales there, and a deposit follows its bank account.
+
 ## Data
 
 ### A full register

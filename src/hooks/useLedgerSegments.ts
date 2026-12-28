@@ -16,6 +16,7 @@ export interface LedgerSegment {
   name: string;
   sort_order: number;
   is_active: boolean;
+  created_at: string;
 }
 
 export interface SegmentCandidate {
@@ -110,7 +111,7 @@ export function useLedgerSegments(restaurantId: string | null | undefined): UseQ
     queryFn: async () => {
       const { data, error } = await supabase
         .from('ledger_segments')
-        .select('id, kind, name, sort_order, is_active')
+        .select('id, kind, name, sort_order, is_active, created_at')
         .eq('restaurant_id', restaurantId!)
         .order('sort_order')
         .order('name');

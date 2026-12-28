@@ -74,13 +74,16 @@ You need the owner role or the accountant role. The guide has four or five short
 
 Your answers apply to new entries at once. Past entries change only when you click the button in step 6. The app then reverses each entry and posts it again with the brand. The total of each account stays the same. An entry in a closed month does not change.
 
+> **Note:** Did you use bank deposits as sales before you started Sales Posting? Then the past split follows the bank account. If one register sells items of more than one brand, that split can be wrong.
+
 ### Read the report
 
 1. Click the **By brand** tab. The name is **By location** or **By department** if you chose that.
 2. The rows at the top show the share of each brand in the sales of each month.
 3. **Shared** holds the amounts for all brands, such as rent. With the switch **Divide Shared amounts by net sales** on, the report divides them by sales, and this column is zero.
-4. To change the brand of one transaction, open it on the **Banks** page. Your choice there always wins.
-5. Click **Setup guide** to answer the questions again. **All settings** has each list, and the layout of the Excel file.
+4. A month from before the setup can say that its sales have no brand yet. This is not an error, and the total is correct. Choose a later month, or click **Apply the brands to past entries**.
+5. To change the brand of one transaction, open it on the **Banks** page. Your choice there always wins.
+6. Click **Setup guide** to answer the questions again. **All settings** has each list, and the layout of the Excel file.
 
 > **Note:** The report needs register sales in your books. If a register is not in the books, the guide tells you and links to **Sales Posting**.
 

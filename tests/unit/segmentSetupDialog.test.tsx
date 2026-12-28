@@ -4,19 +4,21 @@ import { MemoryRouter } from 'react-router-dom';
 
 import { SegmentSetupDialog } from '@/components/ledger-segments/SegmentSetupDialog';
 import type { LedgerSegment } from '@/hooks/useLedgerSegments';
+import type { SetupStepId } from '@/lib/accounting/segmentSetup';
 
 const guid = '{"guid":"00000000-0000-4000-8000-000000000001"}';
 const state = vi.hoisted(() => ({
   setup: null as unknown, setupError: null as Error | null, banks: [] as unknown[], registers: [] as unknown[], items: [] as unknown[],
   costs: [] as unknown[], months: [] as unknown[], canPost: true, apply: {} as Record<string, unknown>,
-  banksState: {} as Record<string, unknown>,
+  banksState: {} as Record<string, unknown>, posting: null as unknown,
 }));
 const mutate = vi.hoisted(() => ({
   setup: vi.fn(), register: vi.fn(), item: vi.fn(), bank: vi.fn(), cost: vi.fn(), apply: vi.fn(), segment: vi.fn(), remove: vi.fn(),
 }));
 
 vi.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({ hasCapability: () => state.canPost }) }));
-vi.mock('@/hooks/useRestaurantClock', () => ({ useRestaurantClock: () => ({ today: '2026-05-14' }) }));
+vi.mock('@/hooks/useRestaurantClock', () => ({ useRestaurantClock: () => ({ today: '2026-05-14', toBusinessDay: (value: string) => value.slice(0, 10) }) }));
+vi.mock('@/hooks/useSalesPosting', () => ({ useSalesPostingSettings: () => ({ data: state.posting }) }));
 vi.mock('@/hooks/useSegmentSetup', async (original) => {
   const list = (key: 'banks' | 'registers' | 'costs' | 'months') => () => ({ data: state[key], isLoading: false, isFetched: true, isFetching: false, error: null, refetch: vi.fn() });
   const save = (key: keyof typeof mutate) => () => ({ mutate: mutate[key], isPending: false, isSuccess: false, error: null });
@@ -39,16 +41,16 @@ vi.mock('@/hooks/useLedgerSegments', async (original) => {
   };
 });
 
-const noodle: LedgerSegment = { id: 's1', kind: 'brand', name: 'Noodle Example', sort_order: 1, is_active: true };
-const pretzel: LedgerSegment = { id: 's2', kind: 'brand', name: 'Pretzel Example', sort_order: 2, is_active: true };
+const noodle: LedgerSegment = { id: 's1', kind: 'brand', name: 'Noodle Example', sort_order: 1, is_active: true, created_at: '2026-04-20T18:00:00Z' };
+const pretzel: LedgerSegment = { id: 's2', kind: 'brand', name: 'Pretzel Example', sort_order: 2, is_active: true, created_at: '2026-04-21T18:00:00Z' };
 const toast = { pos_system: 'toast', sale_count: 40, category_count: 3, exception_count: 0, is_set: false, segment_id: null, is_in_books: true };
 const onFinish = vi.fn();
 const onOpenChange = vi.fn();
 
-function show(segments: LedgerSegment[] = [noodle, pretzel], canEdit = true) {
-  const props = { open: true, onOpenChange, restaurantId: 'r1', canEdit, onFinish, focusAfterClose: () => null };
+function show(segments: LedgerSegment[] = [noodle, pretzel], canEdit = true, openAt: SetupStepId | null = null) {
+  const props = { open: true, openAt, onOpenChange, restaurantId: 'r1', canEdit, onFinish, focusAfterClose: () => null };
   const view = render(<MemoryRouter><SegmentSetupDialog {...props} segments={segments} /></MemoryRouter>);
-  return { rerender: (next: LedgerSegment[]) => view.rerender(<MemoryRouter><SegmentSetupDialog {...props} segments={next} /></MemoryRouter>) };
+  return { unmount: view.unmount, rerender: (next: LedgerSegment[]) => view.rerender(<MemoryRouter><SegmentSetupDialog {...props} segments={next} /></MemoryRouter>) };
 }
 const title = () => screen.getByRole('dialog').querySelector('h2')!;
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
@@ -64,7 +66,7 @@ describe('the setup guide', () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.assign(state, { setup: null, setupError: null, banks: [], registers: [toast], items: [], costs: [], months: [], canPost: true, apply: {}, banksState: {} });
+    Object.assign(state, { setup: null, setupError: null, banks: [], registers: [toast], items: [], costs: [], months: [], canPost: true, apply: {}, banksState: {}, posting: { start_date: '2025-01-01' } });
   });
 
   it('starts with the explanation, and stays open when the first name saves', () => {
@@ -131,6 +133,12 @@ describe('the setup guide', () => {
     rerender([noodle, pretzel]);
     expect(screen.getByText(/^Step 3 of 5/)).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Could not load: no banks');
+  });
+
+  it('opens at the step that the report asks for', () => {
+    state.setup = { step: 'names', finished_at: '2026-05-01' };
+    show([noodle, pretzel], true, 'check');
+    expect(title()).toHaveTextContent('Is the result correct?');
   });
 
   it('one answer covers a full register', () => {
@@ -217,6 +225,24 @@ describe('the setup guide', () => {
       expect(mutate.apply).not.toHaveBeenCalled();
       press('Change 23 past entries');
       expect(mutate.apply).toHaveBeenCalledWith(expect.objectContaining({ start: '2026-03-01', end: '2026-05-14' }));
+    });
+
+    it('says from which day the brands count', () => {
+      show();
+      expect(screen.getByText(/You added the brands on April 20, 2026\. An entry that posted before that day has no brand/)).toBeInTheDocument();
+    });
+
+    it('warns about a split by bank account when the register sales are not in the books', () => {
+      const started = show();
+      expect(screen.queryByText(/that split can be wrong/)).not.toBeInTheDocument();
+      started.unmount();
+      state.posting = { start_date: '2026-04-15' };
+      const later = show();
+      expect(screen.getByText(/^Before April 15, 2026, your register sales are not in the books\..*more than one brand, that split can be wrong/)).toBeInTheDocument();
+      later.unmount();
+      state.posting = null;
+      show();
+      expect(screen.getByText(/^Your register sales are not in the books\..*that split can be wrong/)).toBeInTheDocument();
     });
 
     it('a different month and a month with no sales', () => {

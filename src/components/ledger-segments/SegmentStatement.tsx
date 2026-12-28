@@ -15,13 +15,14 @@ import {
 import { usePermissions } from '@/hooks/usePermissions';
 import { useSaveSetupState, useSetupState } from '@/hooks/useSegmentSetup';
 
-import { kindWords, sharedHelp } from '@/lib/accounting/segmentSetup';
-import { ROUNDING_NOTE, type SegmentLine, type SegmentStatementData } from '@/lib/accounting/segmentStatement';
+import { kindWords, sharedHelp, type SetupStepId } from '@/lib/accounting/segmentSetup';
+import { monthName, monthNames, ROUNDING_NOTE, undividedCauses, type SegmentLine, type SegmentStatementData } from '@/lib/accounting/segmentStatement';
 import { toDateOnlyString } from '@/lib/dateOnly';
 import { cn, formatCurrency } from '@/lib/utils';
 
 import { INTRO_TITLE, SegmentIntro, WHO_SETS_UP } from './SegmentIntro';
 import { SegmentSettingsDialog } from './SegmentSettingsDialog';
+import { UnbrandedSalesNote } from './UnbrandedSalesNote';
 
 const REPORT_ROWS = 'report';
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 2 });
@@ -77,7 +78,7 @@ function StatementTable({ statement, divided }: { statement: SegmentStatementDat
           </tr>
           {statement.shares.map((share) => (
             <tr key={share.month} className="border-b border-border/40">
-              <th scope="row" className={cn(STICKY, 'py-2 text-[13px] font-normal text-muted-foreground')}>{share.label}</th>
+              <th scope="row" className={cn(STICKY, 'py-2 text-[13px] font-normal text-muted-foreground')}>Share of net sales {monthName(share.month)}</th>
               {statement.columns.map((column) => (
                 <td key={column.key} className="px-4 py-2 text-right text-[13px] tabular-nums text-muted-foreground">
                   {percent.format(share.cells[column.key]?.amount ?? 0)}
@@ -116,7 +117,8 @@ interface SegmentStatementProps {
   restaurantName: string;
   dateFrom: Date;
   dateTo: Date;
-  onOpenSetup: () => void;
+  /** With no step, the guide opens where the owner stopped. */
+  onOpenSetup: (step?: SetupStepId) => void;
 }
 
 /** What is next, until the owner finishes or hides the guide. */
@@ -216,7 +218,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
         <SegmentIntro />
         {canEdit ? (
           <Button
-            onClick={onOpenSetup}
+            onClick={() => onOpenSetup()}
             className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
           >
             Start the setup
@@ -227,11 +229,15 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
       </div>
     );
   } else {
+    const { withoutBrand, withoutSales } = undividedCauses(statement);
     content = (
       <>
-        {divided && statement.undividedMonths.length > 0 && (
+        {withoutBrand.length > 0 && (
+          <UnbrandedSalesNote segments={segments} months={withoutBrand} canEdit={canEdit} onOpenSetup={onOpenSetup} />
+        )}
+        {divided && withoutSales.length > 0 && (
           <Notice>
-            {`Not divided, because no ${words.one} has sales in the month. The amounts stay in the Shared column: ${statement.undividedMonths.join(', ')}`}
+            {`In ${monthNames(withoutSales)}, the sales of the ${words.many} are zero or less. So the report cannot divide the shared amounts of ${withoutSales.length === 1 ? 'that month' : 'those months'}. They stay in the Shared column.`}
           </Notice>
         )}
         {layoutsError && <Notice>{`Could not load the layouts: ${layoutsError.message}`}</Notice>}
@@ -270,7 +276,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
             )}
             {canEdit && (
               <>
-                <Button variant="outline" onClick={onOpenSetup} className="h-9 px-4 rounded-lg text-[13px] font-medium">
+                <Button variant="outline" onClick={() => onOpenSetup()} className="h-9 px-4 rounded-lg text-[13px] font-medium">
                   <ListChecks className="mr-2 h-4 w-4" />Setup guide
                 </Button>
                 <Button variant="outline" onClick={() => setSettingsOpen(true)} className="h-9 px-4 rounded-lg text-[13px] font-medium">
@@ -295,7 +301,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
           </div>
         </div>
       )}
-      {canEdit && segments.length > 0 && <SetupBanner restaurantId={restaurantId} one={words.one} onOpenSetup={onOpenSetup} />}
+      {canEdit && segments.length > 0 && <SetupBanner restaurantId={restaurantId} one={words.one} onOpenSetup={() => onOpenSetup()} />}
       {content}
       {canEdit && (
         <SegmentSettingsDialog

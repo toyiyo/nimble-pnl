@@ -29,6 +29,12 @@ export const sharedLabel = (segments: readonly { kind: SegmentKind }[]) => `Shar
 export const sharedHelp = (segments: readonly { kind: SegmentKind }[]) =>
   `Shared holds the amounts for all ${kindWords(segments).many}, such as rent.`;
 
+/** The day of the first name, YYYY-MM-DD. An entry from before that day got no brand. */
+export function firstNameDay(segments: readonly { created_at: string }[], toDay: (value: string) => string): string | null {
+  const times = segments.map((segment) => segment.created_at).filter(Boolean).sort();
+  return times.length > 0 ? toDay(times[0]) : null;
+}
+
 export const SETUP_STEPS = ['names', 'registers', 'banks', 'costs', 'check'] as const;
 export type SetupStepId = (typeof SETUP_STEPS)[number];
 export const MIN_NAMES = 2;

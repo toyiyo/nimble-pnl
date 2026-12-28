@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
 const saveSetup = vi.hoisted(() => vi.fn());
 const onOpenSetup = vi.fn();
 
+vi.mock('@/hooks/useRestaurantClock', () => ({ useRestaurantClock: () => ({ toBusinessDay: (value: string) => value.slice(0, 10) }) }));
 vi.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({ hasCapability: () => state.canEdit }) }));
 vi.mock('@/components/ledger-segments/SegmentSettingsDialog', () => ({ SegmentSettingsDialog: () => null }));
 vi.mock('@/hooks/useSegmentSetup', () => ({
@@ -38,7 +39,7 @@ describe('SegmentStatement', () => {
     state.setup = { step: 'check', finished_at: '2026-01-01' };
     onOpenSetup.mockClear();
     state.error = null;
-    state.segments = [{ id: 's1', kind: 'brand', name: 'Noodle Example', sort_order: 1, is_active: true }];
+    state.segments = [{ id: 's1', kind: 'brand', name: 'Noodle Example', sort_order: 1, is_active: true, created_at: '2026-06-20T18:00:00Z' }];
     state.statement = pivotSegmentRows([
       row(1, 'account', 'Rent', 1, 100, 0), row(1, 'account', 'Rent', 2, 40, 140), row(1, 'account', 'Rent', 3, 140, 140),
       row(2, 'share', 'Share of net sales 2026-05', 1, 0, 0, 'share:2026-05'),
@@ -58,8 +59,8 @@ describe('SegmentStatement', () => {
 
   it('shows the percentages and names a month that is not divided', () => {
     render(<SegmentStatement {...props} />);
-    expect(screen.getByRole('row', { name: /Share of net sales 2026-05/ })).toHaveTextContent('100.0%');
-    expect(screen.getByRole('status')).toHaveTextContent('2026-05');
+    expect(screen.getByRole('row', { name: /Share of net sales May 2026/ })).toHaveTextContent('100.0%');
+    expect(screen.getByRole('status')).toHaveTextContent(/In May 2026, the sales of the brands are zero or less/);
   });
 
   it('says that Shared amounts round in each report, only when they are divided', () => {
@@ -111,6 +112,50 @@ describe('SegmentStatement', () => {
     state.canEdit = false;
     render(<SegmentStatement {...props} />);
     expect(screen.queryByRole('button', { name: 'Continue the setup' })).not.toBeInTheDocument();
+  });
+
+  describe('a month that is not divided', () => {
+    /** The net sales of the brand and of Shared in one month. */
+    const month = (brand: number, shared: number, key = '2026-05') => pivotSegmentRows([
+      row(1, 'account', 'Rent', 1, 0, 0), row(1, 'account', 'Rent', 2, 140, 140), row(1, 'account', 'Rent', 3, 140, 140),
+      ...[[1, 0, brand], [2, 1, shared], [3, 1, brand + shared]].map(([column, part, sales]) => row(2, 'share', `Share of net sales ${key} (not divided)`, column, part, sales, `share:${key}`)),
+    ]);
+
+    it('sales from before the brands: explains it, says that the total is correct, and offers the past entries', () => {
+      state.statement = month(0, 900);
+      render(<SegmentStatement {...props} />);
+      const note = screen.getByRole('note');
+      expect(note).toHaveTextContent('The sales of May 2026 have no brand yet');
+      expect(note).toHaveTextContent('You added the brands on June 20, 2026, and they count only for new entries.');
+      expect(note).toHaveTextContent('This is not an error. The total is correct.');
+      expect(screen.queryByText(/zero or less/)).not.toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent('2026-05');
+      fireEvent.click(screen.getByRole('button', { name: 'Apply the brands to past entries' }));
+      expect(onOpenSetup).toHaveBeenCalledWith('check');
+    });
+
+    it('sales after the start of the brands: asks for the registers', () => {
+      state.statement = month(0, 900, '2026-07');
+      render(<SegmentStatement {...props} />);
+      expect(screen.getByRole('note')).not.toHaveTextContent('You added the brands');
+      fireEvent.click(screen.getByRole('button', { name: 'Choose the registers of each brand' }));
+      expect(onOpenSetup).toHaveBeenCalledWith('registers');
+    });
+
+    it('a user who cannot do the setup reads who can', () => {
+      state.canEdit = false;
+      state.statement = month(0, 900);
+      render(<SegmentStatement {...props} />);
+      expect(screen.getByRole('note')).toHaveTextContent('The owner or the accountant can apply the brands to past entries.');
+      expect(within(screen.getByRole('note')).queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('brand sales of zero or below: a plain reason', () => {
+      state.statement = month(-20, 900);
+      render(<SegmentStatement {...props} />);
+      expect(screen.queryByRole('note')).not.toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('In May 2026, the sales of the brands are zero or less. So the report cannot divide the shared amounts of that month. They stay in the Shared column.');
+    });
   });
 
   it('shows the error of the report', () => {

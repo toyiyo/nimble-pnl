@@ -23,7 +23,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import { useReconcileBalances } from '@/hooks/useReconcileBalances';
 import { useReconciliationCheck } from '@/hooks/useReconciliationCheck';
-import { tabName } from '@/lib/accounting/segmentSetup';
+import { tabName, type SetupStepId } from '@/lib/accounting/segmentSetup';
 import { monthRange } from '@/lib/reportDates';
 import { cn } from '@/lib/utils';
 
@@ -43,13 +43,15 @@ const FinancialStatements = () => {
     useLedgerSegments(selectedRestaurant?.restaurant_id);
   const [pickedTab, setPickedTab] = useState(INCOME_TAB);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [setupStep, setSetupStep] = useState<SetupStepId | null>(null);
   const setupOpener = useRef<Element | null>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   // Only a restaurant with names has the tab. A different restaurant can have none.
   const hasSegments = segments.length > 0;
   const tab = pickedTab === SEGMENT_TAB && !hasSegments ? INCOME_TAB : pickedTab;
 
-  const openSetup = () => {
+  const openSetup = (step: SetupStepId | null = null) => {
+    setSetupStep(step);
     setupOpener.current = document.activeElement;
     setSetupOpen(true);
   };
@@ -201,7 +203,7 @@ const FinancialStatements = () => {
             dateTo={dateRange.to}
           />
           {!hasSegments && (hasReadSegments || segmentsFailed) && (
-            <SegmentEntryLine hasFailed={segmentsFailed} onOpen={openSetup} onRetry={() => readSegments()} />
+            <SegmentEntryLine hasFailed={segmentsFailed} onOpen={() => openSetup()} onRetry={() => readSegments()} />
           )}
         </TabsContent>
 
@@ -253,6 +255,7 @@ const FinancialStatements = () => {
       <SegmentSetupDialog
         key={selectedRestaurant.restaurant_id}
         open={setupOpen}
+        openAt={setupStep}
         onOpenChange={setSetupOpen}
         restaurantId={selectedRestaurant.restaurant_id}
         segments={segments}

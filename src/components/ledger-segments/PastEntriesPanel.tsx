@@ -7,9 +7,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { usePermissions } from '@/hooks/usePermissions';
 import type { LedgerSegment } from '@/hooks/useLedgerSegments';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
+import { useSalesPostingSettings } from '@/hooks/useSalesPosting';
 import { countChanges, useApplyToPastEntries, useSegmentPreview, type MonthPreview } from '@/hooks/useSegmentSetup';
 
-import { kindWords, pastPeriods, sharedHelp, type PastPeriodId } from '@/lib/accounting/segmentSetup';
+import { firstNameDay, kindWords, pastPeriods, sharedHelp, type PastPeriodId } from '@/lib/accounting/segmentSetup';
 import { formatDateOnly } from '@/lib/dateOnly';
 import { countOf } from '@/lib/salesPostingSetup';
 import { formatCurrency } from '@/lib/utils';
@@ -59,8 +60,9 @@ function PreviewTable({ month }: { month: MonthPreview }) {
 
 /** The preview and the change of past entries. Nothing changes before the click on the button. */
 export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: string; segments: readonly LedgerSegment[] }) {
-  const { today } = useRestaurantClock();
+  const { today, toBusinessDay } = useRestaurantClock();
   const { hasCapability } = usePermissions();
+  const { data: posting } = useSalesPostingSettings(restaurantId);
   const [periodId, setPeriodId] = useState<PastPeriodId>('quarter');
   const [monthStart, setMonthStart] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -79,6 +81,11 @@ export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: str
   const hasSharedCosts = month?.columns.some((column) => column.type === 'shared' && column.costs_after !== 0);
   const soldNothing = hasSharedCosts && month?.columns.every((column) => column.type !== 'segment' || column.sales_after <= 0);
 
+  const nameDay = firstNameDay(segments, toBusinessDay);
+  const longDate = (date: string) => formatDateOnly(date, 'MMMM d, yyyy');
+  // Before this day the books have no register sales. Bank deposits can stand for them. undefined: not read yet.
+  const hasDepositSales = posting !== undefined && bank.to_change > 0 && (posting === null || posting.start_date > period.start);
+
   const run = () => {
     if (apply.isPending) return;
     setProgress(null);
@@ -90,7 +97,9 @@ export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: str
   return (
     <div className="space-y-4">
       <p className={HELP}>
-        Your answers already apply to new entries. Here you can also apply them to past entries. Look at the result first.
+        Your answers already apply to new entries.{' '}
+        {nameDay && `You added the ${words.many} on ${longDate(nameDay)}. An entry that posted before that day has no ${words.one}, until you change it here. `}
+        Look at the result first.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-2">
@@ -122,6 +131,12 @@ export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: str
               </p>
             )}
           </>
+        )}
+        {hasDepositSales && (
+          <p className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-2.5 text-[13px] text-foreground">
+            {posting ? `Before ${longDate(posting.start_date)}, your register sales are not in the books.` : 'Your register sales are not in the books.'}{' '}
+            If you used bank deposits as sales, the split follows the bank account. If one register sells items of more than one {words.one}, that split can be wrong.
+          </p>
         )}
         <div className="space-y-2 rounded-xl border border-border/40 bg-muted/30 p-4" aria-live="polite">
           <p className="text-[14px] font-medium text-foreground">

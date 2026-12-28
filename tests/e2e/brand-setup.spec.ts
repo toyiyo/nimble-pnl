@@ -11,6 +11,12 @@ import { generateTestUser, signUpAndCreateRestaurant } from '../helpers/e2e-supa
 const usd = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 const cents = (text: string) => Math.round(Number(text.replace(/[$,]/g, '')) * 100);
 
+/** The first day of the last month of the restaurant, in UTC. */
+function lastMonthDay() {
+  const [year, month] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit' }).format(new Date()).split('-').map(Number);
+  return new Date(Date.UTC(year, month - 2, 1));
+}
+
 const pageScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const tableRows = (region: Locator) => region.locator('tbody tr').evaluateAll((rows) => rows.map((row) => ({
   head: row.querySelector('th')?.textContent ?? '', cells: [...row.querySelectorAll('td')].map((cell) => cell.textContent ?? ''),
@@ -74,6 +80,12 @@ test('a co-brand store sets up the report, and the columns add up to the income 
   await page.getByRole('button', { name: 'Last Month' }).click();
   await page.getByRole('tab', { name: 'By brand' }).click();
   await expect(page.getByText('The setup is not complete')).toBeVisible();
+  // The sales of last month have no brand yet. The page explains it, and does not show an error.
+  const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(lastMonthDay());
+  const note = page.getByRole('note').filter({ hasText: `The sales of ${month} have no brand yet` });
+  await expect(note).toContainText('This is not an error. The total is correct.');
+  await expect(note.getByRole('button', { name: 'Apply the brands to past entries' })).toBeVisible();
+  await expect(page.getByRole('row', { name: new RegExp(`Share of net sales ${month}`) })).toBeVisible();
   await page.getByRole('button', { name: 'Continue the setup' }).click();
   await expect(dialog.getByRole('heading', { name: 'Is a bank account for one brand only?' })).toBeFocused();
 
@@ -96,6 +108,8 @@ test('a co-brand store sets up the report, and the columns add up to the income 
 
   // 7. The result before the change. The books do not change before the click.
   await expect(dialog.getByText(/^3 register days and 3 bank transactions get a new brand/)).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByText(/^Your answers already apply to new entries\. You added the brands on /)).toBeVisible();
+  await expect(dialog.getByText(/your register sales are not in the books\..*that split can be wrong/)).toBeVisible();
   const preview = dialog.getByRole('region', { name: /^Result for/ });
   expect((await tableRows(preview)).map((row) => row.cells.map((cell) => cell.split('now')[0].trim()))).toEqual([
     [usd(480.4), usd(290.35), usd(0), usd(770.75)], [usd(0), usd(12.34), usd(100.01), usd(112.35)],
@@ -116,6 +130,7 @@ test('a co-brand store sets up the report, and the columns add up to the income 
   const report = page.getByRole('region', { name: 'Income statement by column' });
   await expect(report).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue the setup' })).toHaveCount(0);
+  await expect(page.getByRole('note')).toHaveCount(0);
   await expect(page.getByText(/Shared holds the amounts for all brands, such as rent/)).toBeVisible();
   expect(await report.locator('thead tr').first().locator('th').allTextContents()).toEqual(['Line', 'Noodle Example', 'Pretzel Example', 'Shared', 'Total']);
   const rows = (await tableRows(report)).filter((row) => row.cells.length === 4);

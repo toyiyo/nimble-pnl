@@ -34,6 +34,8 @@ const STEP_TITLES: Record<SetupStepId, (one: string) => string> = {
 interface GuideProps {
   restaurantId: string;
   segments: readonly LedgerSegment[];
+  /** The step that a link asks for. null: the step where the owner stopped. */
+  openAt: SetupStepId | null;
   onClose: () => void;
   onFinish: () => void;
 }
@@ -98,7 +100,7 @@ function IntroFrame({ canEdit, onClose, onStart }: { canEdit: boolean; onClose: 
 
 /** Finds the first step one time. A later answer must not move the owner to a different step. */
 function Guide(props: GuideProps) {
-  const { restaurantId, segments, onClose } = props;
+  const { restaurantId, segments, openAt, onClose } = props;
   const setup = useSetupState(restaurantId);
   const banks = useSegmentBankAccounts(restaurantId);
 
@@ -114,7 +116,7 @@ function Guide(props: GuideProps) {
     <Steps
       {...props}
       steps={visibleSteps(banks.data?.length)}
-      startAt={firstStep(setup.data?.step ?? null, segments.length, countActive(segments))}
+      startAt={openAt ?? firstStep(setup.data?.step ?? null, segments.length, countActive(segments))}
       wasFinished={!!setup.data?.finished_at}
     />
   );

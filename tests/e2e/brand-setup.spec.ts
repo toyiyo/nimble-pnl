@@ -109,7 +109,8 @@ test('a co-brand store sets up the report, and the columns add up to the income 
   // 7. The result before the change. The books do not change before the click.
   await expect(dialog.getByText(/^3 register days and 3 bank transactions get a new brand/)).toBeVisible({ timeout: 20_000 });
   await expect(dialog.getByText(/^Your answers already apply to new entries\. You added the brands on /)).toBeVisible();
-  await expect(dialog.getByText(/your register sales are not in the books\..*that split can be wrong/)).toBeVisible();
+  // Sales Posting covers the full month, so no deposit stands for register sales.
+  await expect(dialog.getByText(/that split can be wrong/)).toHaveCount(0);
   const preview = dialog.getByRole('region', { name: /^Result for/ });
   expect((await tableRows(preview)).map((row) => row.cells.map((cell) => cell.split('now')[0].trim()))).toEqual([
     [usd(480.4), usd(290.35), usd(0), usd(770.75)], [usd(0), usd(12.34), usd(100.01), usd(112.35)],

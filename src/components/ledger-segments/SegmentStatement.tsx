@@ -20,7 +20,7 @@ import { ROUNDING_NOTE, type SegmentLine, type SegmentStatementData } from '@/li
 import { toDateOnlyString } from '@/lib/dateOnly';
 import { cn, formatCurrency } from '@/lib/utils';
 
-import { SegmentIntro } from './SegmentIntro';
+import { INTRO_TITLE, SegmentIntro, WHO_SETS_UP } from './SegmentIntro';
 import { SegmentSettingsDialog } from './SegmentSettingsDialog';
 
 const REPORT_ROWS = 'report';
@@ -121,8 +121,15 @@ interface SegmentStatementProps {
 
 /** What is next, until the owner finishes or hides the guide. */
 function SetupBanner({ restaurantId, one, onOpenSetup }: { restaurantId: string; one: string; onOpenSetup: () => void }) {
-  const { data: setup, isSuccess } = useSetupState(restaurantId);
+  const { data: setup, isSuccess, error, refetch } = useSetupState(restaurantId);
   const save = useSaveSetupState(restaurantId);
+  if (error) {
+    return (
+      <p role="alert" className="text-[13px] text-muted-foreground">
+        Could not check the setup. <Button variant="link" onClick={() => refetch()} className="h-auto p-0 text-[13px] text-foreground underline">Try again</Button>
+      </p>
+    );
+  }
   if (!isSuccess || setup?.finished_at) return null;
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-border/40 bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -205,7 +212,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
   } else if (segments.length === 0 || !statement) {
     content = (
       <div className="max-w-2xl space-y-5 rounded-xl border border-border/40 bg-background p-6">
-        <h2 className="text-[17px] font-semibold text-foreground">See a profit and loss for each brand, location or department</h2>
+        <h2 className="text-[17px] font-semibold text-foreground">{INTRO_TITLE}</h2>
         <SegmentIntro />
         {canEdit ? (
           <Button
@@ -215,7 +222,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
             Start the setup
           </Button>
         ) : (
-          <p className="text-[14px] text-foreground">The owner or the accountant can set this up.</p>
+          <p className="text-[14px] text-foreground">{WHO_SETS_UP}</p>
         )}
       </div>
     );
@@ -234,7 +241,7 @@ export function SegmentStatement({ restaurantId, restaurantName, dateFrom, dateT
         <StatementTable statement={statement} divided={divided} />
         <p className="text-[13px] text-muted-foreground">
           {sharedHelp(segments)}{' '}
-          {divided ? `The report divides them between the ${words.many} by the sales of each month, so this column is zero.` : 'Turn the switch on to divide them by sales.'}
+          {divided ? `The report divides them between the ${words.many} by the sales of each month.` : 'Turn the switch on to divide them by sales.'}
         </p>
         {divided && <p className="text-[13px] text-muted-foreground">{ROUNDING_NOTE}</p>}
       </>

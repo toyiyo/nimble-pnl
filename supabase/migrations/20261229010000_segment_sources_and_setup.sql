@@ -66,13 +66,18 @@ DECLARE
   v_preparer constant text := '(restaurant_id <> ALL ((SELECT public.tax_preparer_restaurant_ids())::uuid[])) IS NOT FALSE';
   t text;
 BEGIN
+  -- A payee comes from the bank lines, so its table needs the right to see them.
+  CREATE POLICY "Members view brand bank sources" ON public.ledger_segment_bank_sources FOR SELECT TO authenticated
+    USING (public.user_has_capability(restaurant_id, 'view:transactions'));
+  CREATE POLICY "Editors manage brand bank sources" ON public.ledger_segment_bank_sources FOR ALL TO authenticated
+    USING (public.user_has_capability(restaurant_id, 'edit:chart_of_accounts') AND public.user_has_capability(restaurant_id, 'view:transactions'))
+    WITH CHECK (public.user_has_capability(restaurant_id, 'edit:chart_of_accounts') AND public.user_has_capability(restaurant_id, 'view:transactions'));
+  CREATE POLICY "Members view the brand setup" ON public.ledger_segment_setup FOR SELECT TO authenticated
+    USING (public.user_has_capability(restaurant_id, 'view:financial_statements'));
+  CREATE POLICY "Editors manage the brand setup" ON public.ledger_segment_setup FOR ALL TO authenticated
+    USING (public.user_has_capability(restaurant_id, 'edit:chart_of_accounts'))
+    WITH CHECK (public.user_has_capability(restaurant_id, 'edit:chart_of_accounts'));
   FOREACH t IN ARRAY ARRAY['ledger_segment_bank_sources', 'ledger_segment_setup'] LOOP
-    EXECUTE format($p$CREATE POLICY "Members view the brand setup" ON public.%I FOR SELECT TO authenticated
-      USING (public.user_has_capability(restaurant_id, 'view:transactions')
-          OR public.user_has_capability(restaurant_id, 'view:financial_statements'))$p$, t);
-    EXECUTE format($p$CREATE POLICY "Editors manage the brand setup" ON public.%I FOR ALL TO authenticated
-      USING (public.user_has_capability(restaurant_id, 'edit:chart_of_accounts'))
-      WITH CHECK (public.user_has_capability(restaurant_id, 'edit:chart_of_accounts'))$p$, t);
     EXECUTE format('CREATE POLICY tax_preparer_no_insert ON public.%I AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK (%s)', t, v_preparer);
     EXECUTE format('CREATE POLICY tax_preparer_no_update ON public.%I AS RESTRICTIVE FOR UPDATE TO authenticated USING (%s)', t, v_preparer);
     EXECUTE format('CREATE POLICY tax_preparer_no_delete ON public.%I AS RESTRICTIVE FOR DELETE TO authenticated USING (%s)', t, v_preparer);
@@ -124,7 +129,9 @@ BEGIN
     WHERE id = p_rule_id AND restaurant_id = p_restaurant_id;
   ELSIF (p_transaction_id IS NOT NULL OR p_item_name IS NOT NULL OR p_pos_category IS NOT NULL)
     AND EXISTS (SELECT 1 FROM categorization_rules
-                WHERE restaurant_id = p_restaurant_id AND segment_id IS NOT NULL AND is_active) THEN
+                WHERE restaurant_id = p_restaurant_id AND segment_id IS NOT NULL AND is_active
+                  -- A bank rule must not start the search of the register rules for each item.
+                  AND applies_to IN (CASE WHEN p_transaction_id IS NULL THEN 'pos_sales' ELSE 'bank_transactions' END, 'both')) THEN
     IF p_transaction_id IS NOT NULL THEN
       -- The rule counts only for the category that it sets.
       SELECT cr.segment_id INTO v_segment
@@ -469,7 +476,7 @@ $$;
 
 -- Each register with sales in the last 90 days, or with an answer.
 CREATE FUNCTION public.get_segment_registers(p_restaurant_id uuid)
-RETURNS TABLE (pos_system text, sale_count bigint, category_count bigint, exception_count bigint,
+RETURNS TABLE (pos_system text, sale_count bigint, exception_count bigint,
                is_set boolean, segment_id uuid, is_in_books boolean)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 #variable_conflict use_column
@@ -477,7 +484,7 @@ BEGIN
   PERFORM ledger_assert_access(p_restaurant_id, 'edit:chart_of_accounts');
   RETURN QUERY
   WITH sold AS (
-    SELECT us.pos_system, count(*) AS n, count(DISTINCT lower(btrim(us.pos_category))) FILTER (WHERE btrim(us.pos_category) <> '') AS cats
+    SELECT us.pos_system, count(*) AS n
     FROM unified_sales us
     WHERE us.restaurant_id = p_restaurant_id AND us.sale_date >= current_date - 90
       AND us.adjustment_type IS NULL AND us.parent_sale_id IS NULL
@@ -490,7 +497,7 @@ BEGIN
     WHERE i.restaurant_id = p_restaurant_id AND i.pos_system <> ''
     GROUP BY i.pos_system
   )
-  SELECT pos_system, COALESCE(s.n, 0), COALESCE(s.cats, 0), COALESCE(a.exceptions, 0), COALESCE(a.is_set, false), a.segment::uuid,
+  SELECT pos_system, COALESCE(s.n, 0), COALESCE(a.exceptions, 0), COALESCE(a.is_set, false), a.segment::uuid,
          EXISTS (SELECT 1 FROM sales_posting_settings x WHERE x.restaurant_id = p_restaurant_id
                    AND (x.sources->>pos_system)::boolean IS NOT FALSE)
   FROM sold s FULL JOIN answers a USING (pos_system)
@@ -587,7 +594,7 @@ BEGIN
            CASE WHEN s.id IS NULL THEN segment_in_text(p_restaurant_id, p.payee) END AS suggested,
            true AS can_edit
     FROM (SELECT * FROM paid WHERE paid.payee IS NOT NULL) p
-    FULL JOIN (SELECT * FROM ledger_segment_bank_sources x WHERE x.restaurant_id = p_restaurant_id AND x.payee IS NOT NULL) s ON s.payee = p.payee
+    FULL JOIN (SELECT x.id, x.payee, x.segment_id FROM ledger_segment_bank_sources x WHERE x.restaurant_id = p_restaurant_id AND x.payee IS NOT NULL) s ON s.payee = p.payee
     UNION ALL
     SELECT 'rule', r.id::text, r.rule_name, 0, 0, 0, r.segment_id IS NOT NULL, r.segment_id, r.suggested, v_edits_rules
     FROM (SELECT cr.id, cr.rule_name, cr.segment_id,

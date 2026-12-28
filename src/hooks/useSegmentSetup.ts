@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { assertChanged, ROOT, STALE_TIME, useSegmentMutation } from '@/hooks/useLedgerSegments';
+import { saveItemSegment, saveRuleSegment, ROOT, STALE_TIME, useSegmentMutation } from '@/hooks/useLedgerSegments';
 
 import { supabase } from '@/integrations/supabase/client';
-import { monthRanges } from '@/lib/accounting/monthRanges';
+import { monthRanges, weekRanges, type DateRange } from '@/lib/accounting/monthRanges';
 import type { SetupStepId } from '@/lib/accounting/segmentSetup';
 
 /** The answers of the setup guide: registers, bank accounts, payees and past entries. */
@@ -11,7 +11,6 @@ import type { SetupStepId } from '@/lib/accounting/segmentSetup';
 export interface SegmentRegister {
   pos_system: string;
   sale_count: number;
-  category_count: number;
   exception_count: number;
   /** false: the owner did not answer. With is_set and no segment_id, the register sells more than one. */
   is_set: boolean;
@@ -72,21 +71,20 @@ export interface SetupState {
   finished_at: string | null;
 }
 
-/** A stop for the loop of one month. One batch changes 200 bank entries, or register days for 4 seconds. */
+/** A stop for the loop of one part. One batch changes 200 bank entries, or register days for 4 seconds. */
 const MAX_BATCHES = 50;
 
 // ---- the progress -----------------------------------------------------------
 
-export function useSetupState(restaurantId: string | null | undefined, enabled = true) {
+export function useSetupState(restaurantId: string) {
   return useQuery({
     queryKey: [ROOT, 'setup', restaurantId],
     queryFn: async (): Promise<SetupState | null> => {
       const { data, error } = await supabase.from('ledger_segment_setup')
-        .select('step, finished_at').eq('restaurant_id', restaurantId!).maybeSingle();
+        .select('step, finished_at').eq('restaurant_id', restaurantId).maybeSingle();
       if (error) throw error;
       return data;
     },
-    enabled: !!restaurantId && enabled,
     staleTime: STALE_TIME,
   });
 }
@@ -118,16 +116,9 @@ export function useSegmentRegisters(restaurantId: string) {
 
 /** segmentId null: the register sells more than one brand. */
 export function useSetRegisterSegment(restaurantId: string) {
-  return useSegmentMutation(async ({ posSystem, segmentId }: { posSystem: string; segmentId: string | null }) => {
-    const { error } = await supabase.from('ledger_segment_items').upsert(
-      {
-        restaurant_id: restaurantId, match_type: 'register', match_value: '*', pos_system: posSystem,
-        segment_id: segmentId, updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'restaurant_id,match_type,match_value,pos_system' },
-    );
-    if (error) throw error;
-  }, 'Could not save the register', ['registers', 'items', 'preview']);
+  return useSegmentMutation(({ posSystem, segmentId }: { posSystem: string; segmentId: string | null }) => (
+    saveItemSegment({ restaurant_id: restaurantId, match_type: 'register', match_value: '*', pos_system: posSystem }, segmentId)
+  ), 'Could not save the register', ['registers', 'items', 'preview']);
 }
 
 // ---- the bank accounts and the payees ---------------------------------------
@@ -204,10 +195,7 @@ export function useSetCostSegments(restaurantId: string) {
       if (error) throw error;
     }
     for (const { cost, segmentId } of choices.filter((choice) => choice.cost.source === 'rule')) {
-      const { data, error } = await supabase.from('categorization_rules')
-        .update({ segment_id: segmentId ?? null }).eq('id', cost.source_key).eq('restaurant_id', restaurantId).select('id');
-      if (error) throw error;
-      assertChanged(data);
+      await saveRuleSegment(restaurantId, cost.source_key, segmentId ?? null);
     }
   }, 'Could not save the supplier', ['costs', 'rules', 'preview']);
 }
@@ -216,21 +204,29 @@ export function useSetCostSegments(restaurantId: string) {
 
 /** One preview for each month. It writes nothing. The newest month is first. */
 export function useSegmentPreview(restaurantId: string, start: string, end: string) {
+  const queryClient = useQueryClient();
+  const readMonth = (month: DateRange) => queryClient.fetchQuery({
+    queryKey: [ROOT, 'preview', restaurantId, 'month', month.start, month.end],
+    queryFn: async (): Promise<MonthPreview> => {
+      const { data, error } = await supabase.rpc('preview_ledger_segments', {
+        p_restaurant_id: restaurantId, p_start: month.start, p_end: month.end,
+      });
+      if (error) throw error;
+      return { start: month.start, ...(data as unknown as Omit<MonthPreview, 'start'>) };
+    },
+    staleTime: STALE_TIME,
+  });
   return useQuery({
-    queryKey: [ROOT, 'preview', restaurantId, start, end],
+    queryKey: [ROOT, 'preview', restaurantId, 'period', start, end],
     queryFn: async () => {
       const months: MonthPreview[] = [];
-      // One month for each call: the API stops after 8 seconds.
-      for (const month of monthRanges(start, end).reverse()) {
-        const { data, error } = await supabase.rpc('preview_ledger_segments', {
-          p_restaurant_id: restaurantId, p_start: month.start, p_end: month.end,
-        });
-        if (error) throw error;
-        months.push({ start: month.start, ...(data as unknown as Omit<MonthPreview, 'start'>) });
-      }
+      // One month for each call: the API stops after 8 seconds. A longer period keeps the months that it has.
+      for (const month of monthRanges(start, end).reverse()) months.push(await readMonth(month));
       return months;
     },
     staleTime: STALE_TIME,
+    // A long period can take 30 seconds, so a window focus does not start it again.
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -257,16 +253,23 @@ export function useApplyToPastEntries(restaurantId: string) {
     const months = monthRanges(start, end);
     for (const [index, month] of months.entries()) {
       onMonth?.(index, months.length);
-      for (const [part, name] of [['bank', 'retag_ledger_segments'], ['sales', 'retag_sales_days']] as const) {
-        for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+      // The list of the register days reads each sale, so it goes one week at a time.
+      const parts = [
+        { part: 'bank', name: 'retag_ledger_segments', ...month } as const,
+        ...weekRanges(month.start, month.end).map((week) => ({ part: 'sales', name: 'retag_sales_days', ...week }) as const),
+      ];
+      for (const { part, name, ...range } of parts) {
+        let remaining = 1;
+        for (let batch = 0; batch < MAX_BATCHES && remaining > 0; batch += 1) {
           const { data, error } = await supabase.rpc(name, {
-            p_restaurant_id: restaurantId, p_start: month.start, p_end: month.end, p_confirm: true,
+            p_restaurant_id: restaurantId, p_start: range.start, p_end: range.end, p_confirm: true,
           });
           if (error) throw error;
           const result = data as unknown as { changed: number; remaining: number };
           changed[part] += result.changed;
-          if (result.remaining === 0) break;
+          remaining = result.remaining;
         }
+        if (remaining > 0) throw new Error('This month has too many entries for one run');
       }
     }
     void queryClient.invalidateQueries({ queryKey: ['sales-posting', restaurantId] });

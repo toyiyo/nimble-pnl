@@ -1,7 +1,7 @@
 -- Tests for a full register, a bank account and a payee as the source of a brand, and for past register days.
 -- Design: docs/superpowers/specs/2026-12-28-brand-setup-guide-design.md. Invented data only.
 BEGIN;
-SELECT plan(74);
+SELECT plan(78);
 SET LOCAL role TO postgres;
 
 SELECT has_table('public', 'ledger_segment_bank_sources', 'the table for bank accounts and payees exists');
@@ -120,8 +120,8 @@ SELECT pg_temp.rest(), pos, 'list-' || n, item, 5, current_date - 2, cat
 FROM (VALUES (1, 'toast', 'Ramen', '{"guid":"00000000-0000-4000-8000-000000000001"}'), (2, 'toast', 'Ramen', '{"guid":"00000000-0000-4000-8000-000000000001"}'),
              (3, 'toast', 'Gyoza', '{"guid":"00000000-0000-4000-8000-000000000001"}'), (4, 'toast', 'Cola', 'Drinks'),
              (5, 'square', 'Soft Pretzel', 'Bakery')) v(n, pos, item, cat);
-SELECT results_eq($$SELECT pos_system, sale_count, category_count, exception_count, is_set, segment_id, is_in_books FROM get_segment_registers(pg_temp.rest())$$,
-  $$VALUES ('toast'::text, 4::bigint, 2::bigint, 2::bigint, true, pg_temp.s('1'), false), ('square', 1, 1, 0, true, NULL, false)$$, 'lists: each register with its answer and its exceptions');
+SELECT results_eq($$SELECT pos_system, sale_count, exception_count, is_set, segment_id, is_in_books FROM get_segment_registers(pg_temp.rest())$$,
+  $$VALUES ('toast'::text, 4::bigint, 2::bigint, true, pg_temp.s('1'), false), ('square', 1, 0, true, NULL, false)$$, 'lists: each register with its answer and its exceptions');
 SELECT is((SELECT array_agg(example_items ORDER BY sale_count DESC) FROM get_segment_register_items(pg_temp.rest(), 'toast') WHERE match_type = 'category' AND label LIKE '{%'),
   ARRAY[ARRAY['Ramen', 'Gyoza']], 'lists: a category with no name has example items, the best seller first');
 SELECT results_eq($$SELECT is_set, segment_id, applies_to FROM get_segment_register_items(pg_temp.rest(), 'toast', 'drinks')$$,
@@ -248,6 +248,20 @@ SELECT is((SELECT string_agg(p.proname, ',') FROM pg_proc p WHERE p.pronamespace
   NULL, 'access: anonymous callers have no function, and clients cannot call the private functions');
 SELECT ok(NOT has_table_privilege('anon', 'ledger_segment_bank_sources', 'select') AND NOT has_table_privilege('anon', 'ledger_segment_setup', 'select')
   AND NOT has_table_privilege('authenticated', 'ledger_segment_bank_sources', 'truncate') AND NOT has_table_privilege('authenticated', 'ledger_segment_setup', 'truncate'), 'access: the tables give no extra right');
+
+-- A custom role that edits the accounts but does not see the transactions
+INSERT INTO roles (id, restaurant_id, name, description, flavor, builtin) VALUES
+  ('89500000-0000-0000-0000-0000000000e1', pg_temp.rest(), 'Accounts only', 'Test role', 'platform', false);
+INSERT INTO role_areas (role_id, area_key, level) VALUES ('89500000-0000-0000-0000-0000000000e1', 'chart_of_accounts', 'manage');
+UPDATE user_restaurants SET role = 'collaborator_custom', role_id = '89500000-0000-0000-0000-0000000000e1' WHERE user_id = '89500000-0000-0000-0000-000000000003';
+SELECT set_config('request.jwt.claims', '{"sub":"89500000-0000-0000-0000-000000000003","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;
+SELECT ok(user_has_capability('89500000-0000-0000-0000-0000000000a1', 'edit:chart_of_accounts')
+  AND NOT user_has_capability('89500000-0000-0000-0000-0000000000a1', 'view:transactions'), 'access: the custom role has only the accounts');
+SELECT is((SELECT count(*)::int FROM ledger_segment_bank_sources), 0, 'access: this role sees no payee');
+SELECT throws_ok($$INSERT INTO ledger_segment_bank_sources (restaurant_id, payee) VALUES ('89500000-0000-0000-0000-0000000000a1', 'z')$$, '42501', NULL, 'access: this role adds no payee');
+SELECT is((SELECT count(*)::int FROM ledger_segment_setup), 1, 'access: this role sees the step of the setup');
+RESET ROLE;
 
 SELECT * FROM finish();
 ROLLBACK;

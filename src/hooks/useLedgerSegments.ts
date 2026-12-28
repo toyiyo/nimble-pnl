@@ -75,7 +75,7 @@ const PNL_TYPES = ['revenue', 'cogs', 'expense'] as const;
 export const ROOT = 'ledger-segments';
 
 /** Row level security hides a row that the user cannot change. That gives no error, only no row. */
-export function assertChanged(rows: unknown[] | null): void {
+function assertChanged(rows: unknown[] | null): void {
   if (!rows || rows.length === 0) throw new Error('You cannot change this setting.');
 }
 
@@ -175,6 +175,21 @@ export function useSegmentCandidates(restaurantId: string, posSystem: string, se
   });
 }
 
+interface ItemKey {
+  restaurant_id: string;
+  match_type: 'item' | 'category' | 'register';
+  match_value: string;
+  pos_system: string;
+}
+
+export async function saveItemSegment(key: ItemKey, segmentId: string | null): Promise<void> {
+  const { error } = await supabase.from('ledger_segment_items').upsert(
+    { ...key, segment_id: segmentId, updated_at: new Date().toISOString() },
+    { onConflict: 'restaurant_id,match_type,match_value,pos_system' },
+  );
+  if (error) throw error;
+}
+
 /** segmentId undefined deletes the row. null means Shared. posSystem '' is all registers. */
 export function useSetItemSegment(restaurantId: string, posSystem = '') {
   return useSegmentMutation(
@@ -187,11 +202,7 @@ export function useSetItemSegment(restaurantId: string, posSystem = '') {
         if (error) throw error;
         return;
       }
-      const { error } = await supabase.from('ledger_segment_items').upsert(
-        { ...key, segment_id: segmentId, updated_at: new Date().toISOString() },
-        { onConflict: 'restaurant_id,match_type,match_value,pos_system' },
-      );
-      if (error) throw error;
+      await saveItemSegment(key, segmentId);
     }, 'Could not save the register item', ['items', 'registers', 'preview'],
   );
 }
@@ -240,13 +251,17 @@ export function useSegmentRules(restaurantId: string) {
   });
 }
 
+export async function saveRuleSegment(restaurantId: string, id: string, segmentId: string | null): Promise<void> {
+  const { data, error } = await supabase.from('categorization_rules')
+    .update({ segment_id: segmentId }).eq('id', id).eq('restaurant_id', restaurantId).select('id');
+  if (error) throw error;
+  assertChanged(data);
+}
+
 export function useSetRuleSegment(restaurantId: string) {
-  return useSegmentMutation(async ({ id, segmentId }: { id: string; segmentId: string | null }) => {
-    const { data, error } = await supabase.from('categorization_rules')
-      .update({ segment_id: segmentId }).eq('id', id).eq('restaurant_id', restaurantId).select('id');
-    if (error) throw error;
-    assertChanged(data);
-  }, 'Could not save the rule', ['rules', 'costs', 'preview']);
+  return useSegmentMutation(({ id, segmentId }: { id: string; segmentId: string | null }) => (
+    saveRuleSegment(restaurantId, id, segmentId)
+  ), 'Could not save the rule', ['rules', 'costs', 'preview']);
 }
 
 // ---- posted entries --------------------------------------------------------

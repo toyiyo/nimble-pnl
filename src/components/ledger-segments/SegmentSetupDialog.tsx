@@ -16,7 +16,7 @@ import { CostsPanel } from './CostsPanel';
 import { PanelState } from './PanelState';
 import { PastEntriesPanel } from './PastEntriesPanel';
 import { RegistersPanel } from './RegistersPanel';
-import { SegmentIntro } from './SegmentIntro';
+import { INTRO_TITLE, SegmentIntro, WHO_SETS_UP } from './SegmentIntro';
 import { SegmentListPanel } from './SegmentListPanel';
 
 const PRIMARY = 'h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium';
@@ -24,8 +24,8 @@ const GHOST = 'h-9 px-4 rounded-lg text-[13px] font-medium text-muted-foreground
 
 /** The question of each step. */
 const STEP_TITLES: Record<SetupStepId, (one: string) => string> = {
-  names: () => 'What do you want to compare?',
-  registers: (one) => `Which ${one} does each register sell?`,
+  names: () => 'Which brands, locations or departments do you have?',
+  registers: (one) => `Which ${one} uses each register?`,
   banks: (one) => `Is a bank account for one ${one} only?`,
   costs: (one) => `Which suppliers and fees belong to one ${one}?`,
   check: () => 'Is the result correct?',
@@ -77,7 +77,7 @@ function Frame({ title, description, progress, children, footer }: FrameProps) {
 function IntroFrame({ canEdit, onClose, onStart }: { canEdit: boolean; onClose: () => void; onStart: () => void }) {
   return (
     <Frame
-      title="See a profit and loss for each brand, location or department"
+      title={INTRO_TITLE}
       description="For a business with more than one part in the same books"
       footer={canEdit ? (
         <>
@@ -86,7 +86,7 @@ function IntroFrame({ canEdit, onClose, onStart }: { canEdit: boolean; onClose: 
         </>
       ) : (
         <>
-          <p className="text-[13px] text-foreground">The owner or the accountant can set this up.</p>
+          <p className="text-[13px] text-foreground">{WHO_SETS_UP}</p>
           <Button onClick={onClose} className={PRIMARY}>Close</Button>
         </>
       )}
@@ -104,18 +104,19 @@ function Guide({ restaurantId, segments, onClose, onFinish }: GuideProps) {
   // undefined: the owner did not move yet, so the saved step decides.
   const [moved, setMoved] = useState<SetupStepId | null | undefined>(undefined);
 
-  if (!setup.isSuccess) {
+  if (!setup.isSuccess || banks.isLoading) {
     return (
       <Frame title="Setup" description="The guide loads your last step" footer={<Button variant="ghost" onClick={onClose} className={GHOST}>Close</Button>}>
-        <PanelState isLoading={setup.isLoading} error={setup.error} isEmpty={false} emptyText="" onRetry={() => setup.refetch()}>{null}</PanelState>
+        <PanelState isLoading={setup.isLoading || banks.isLoading} error={setup.error} isEmpty={false} emptyText="" onRetry={() => setup.refetch()}>{null}</PanelState>
       </Frame>
     );
   }
 
-  const steps = visibleSteps(banks.data?.length ?? 0);
-  const saved = moved === undefined ? firstStep(setup.data?.step ?? null, segments.length) : moved;
+  const steps = visibleSteps(banks.data?.length);
+  const activeCount = segments.filter((segment) => segment.is_active).length;
+  const saved = moved === undefined ? firstStep(setup.data?.step ?? null, segments.length, activeCount) : moved;
   // The bank step can go away, for example after a bank account loses its last answer.
-  const step = saved === 'banks' && banks.isFetched && !steps.includes('banks') ? 'costs' : saved;
+  const step = saved === 'banks' && !steps.includes('banks') ? 'costs' : saved;
   const wasFinished = !!setup.data?.finished_at;
 
   const go = (next: SetupStepId | null) => {
@@ -128,7 +129,7 @@ function Guide({ restaurantId, segments, onClose, onFinish }: GuideProps) {
   const words = kindWords(segments);
   const number = steps.indexOf(step) + 1;
   const next = stepBeside(steps, step, 1);
-  const needsNames = step === 'names' && segments.filter((segment) => segment.is_active).length < MIN_NAMES;
+  const needsNames = step === 'names' && activeCount < MIN_NAMES;
   const contents = {
     names: <SegmentListPanel restaurantId={restaurantId} segments={segments} />,
     registers: <RegistersPanel restaurantId={restaurantId} segments={segments} />,

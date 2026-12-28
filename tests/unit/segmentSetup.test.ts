@@ -19,6 +19,7 @@ describe('the steps', () => {
   it('the bank step shows only with two or more accounts', () => {
     expect(visibleSteps(0)).toEqual(['names', 'registers', 'costs', 'check']);
     expect(visibleSteps(1)).not.toContain('banks');
+    expect(visibleSteps(undefined)).toContain('banks');
     expect(visibleSteps(2)).toEqual(['names', 'registers', 'banks', 'costs', 'check']);
   });
 
@@ -27,6 +28,7 @@ describe('the steps', () => {
     expect(firstStep('costs', 0)).toBeNull();
     expect(firstStep('costs', 1)).toBe('names');
     expect(firstStep('costs', 2)).toBe('costs');
+    expect(firstStep('costs', 2, 1)).toBe('names');
     expect(firstStep(null, 2)).toBe('registers');
     expect(firstStep('an old step', 2)).toBe('registers');
   });

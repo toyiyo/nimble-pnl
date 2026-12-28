@@ -83,7 +83,7 @@ export function SegmentListPanel({ restaurantId, segments }: SegmentListPanelPro
               onBlur={(event) => rename(segment, event.currentTarget)}
               className="h-9 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border"
             />
-            <Label htmlFor={`segment-active-${segment.id}`} className="text-[13px] text-muted-foreground">In use</Label>
+            <Label htmlFor={`segment-active-${segment.id}`} className="whitespace-nowrap text-[13px] text-muted-foreground">In use</Label>
             <Switch
               id={`segment-active-${segment.id}`}
               checked={segment.is_active}

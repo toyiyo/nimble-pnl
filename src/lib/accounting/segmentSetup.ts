@@ -33,17 +33,20 @@ export const SETUP_STEPS = ['names', 'registers', 'banks', 'costs', 'check'] as 
 export type SetupStepId = (typeof SETUP_STEPS)[number];
 export const MIN_NAMES = 2;
 
-export const isSetupStep = (value: unknown): value is SetupStepId => SETUP_STEPS.includes(value as SetupStepId);
+const isSetupStep = (value: unknown): value is SetupStepId => SETUP_STEPS.includes(value as SetupStepId);
 
-/** One bank account cannot tell two brands apart, so that step does not show. */
-export function visibleSteps(bankAccountCount: number): SetupStepId[] {
-  return SETUP_STEPS.filter((step) => step !== 'banks' || bankAccountCount > 1);
+/**
+ * One bank account cannot tell two brands apart, so that step does not show.
+ * undefined: the read failed. The step shows, because it has the error and a retry.
+ */
+export function visibleSteps(bankAccountCount: number | undefined): SetupStepId[] {
+  return SETUP_STEPS.filter((step) => step !== 'banks' || (bankAccountCount ?? 2) > 1);
 }
 
 /** Where the guide opens. null is the first screen, which explains the report. */
-export function firstStep(savedStep: string | null, nameCount: number): SetupStepId | null {
+export function firstStep(savedStep: string | null, nameCount: number, activeCount = nameCount): SetupStepId | null {
   if (nameCount === 0) return null;
-  if (nameCount < MIN_NAMES) return 'names';
+  if (activeCount < MIN_NAMES) return 'names';
   return isSetupStep(savedStep) ? savedStep : 'registers';
 }
 

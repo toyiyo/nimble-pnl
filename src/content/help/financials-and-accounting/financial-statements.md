@@ -66,7 +66,7 @@ You need the owner role or the accountant role. The guide has four or five short
 
 1. Click the **Income Statement** tab. Below the statement, click **See a profit and loss for each**.
 2. Click **Start the setup**. Choose brands, locations or departments, and add two or more names.
-3. For each register, choose the brand that it sells. If a register sells more than one, choose the brand of each category. Then change only the items that differ.
+3. For each register, choose the brand that uses it. If more than one brand uses it, choose the brand of each category. Then change only the items that differ.
 4. For each bank account, choose a brand if the account is for one brand only. This step shows only with two or more accounts. It helps when one delivery partner pays each brand into its own account.
 5. Choose the suppliers and fees that belong to one brand, for example a royalty. The guide suggests a name when it contains the name of a brand. All other costs are for all brands, and the report divides them by sales.
 6. Check the result. The table shows one month, after the change and now. To apply your answers to past entries, choose the period and click **Change … past entries**.

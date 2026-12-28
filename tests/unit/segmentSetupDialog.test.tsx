@@ -9,6 +9,7 @@ const guid = '{"guid":"00000000-0000-4000-8000-000000000001"}';
 const state = vi.hoisted(() => ({
   setup: null as unknown, setupError: null as Error | null, banks: [] as unknown[], registers: [] as unknown[], items: [] as unknown[],
   costs: [] as unknown[], months: [] as unknown[], canPost: true, apply: {} as Record<string, unknown>,
+  banksState: {} as Record<string, unknown>,
 }));
 const mutate = vi.hoisted(() => ({
   setup: vi.fn(), register: vi.fn(), item: vi.fn(), bank: vi.fn(), cost: vi.fn(), apply: vi.fn(), segment: vi.fn(), remove: vi.fn(),
@@ -23,7 +24,7 @@ vi.mock('@/hooks/useSegmentSetup', async (original) => {
     ...(await original<typeof import('@/hooks/useSegmentSetup')>()),
     useSetupState: () => ({ data: state.setup, isSuccess: !state.setupError, isLoading: false, error: state.setupError, refetch: vi.fn() }),
     useSaveSetupState: save('setup'),
-    useSegmentBankAccounts: list('banks'), useSetBankAccountSegment: save('bank'),
+    useSegmentBankAccounts: () => ({ ...list('banks')(), ...state.banksState }), useSetBankAccountSegment: save('bank'),
     useSegmentRegisters: list('registers'), useSetRegisterSegment: save('register'),
     useSegmentCosts: list('costs'), useSetCostSegments: save('cost'),
     useSegmentPreview: list('months'), useApplyToPastEntries: () => ({ ...save('apply')(), ...state.apply }),
@@ -63,17 +64,17 @@ describe('the setup guide', () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.assign(state, { setup: null, setupError: null, banks: [], registers: [toast], items: [], costs: [], months: [], canPost: true, apply: {} });
+    Object.assign(state, { setup: null, setupError: null, banks: [], registers: [toast], items: [], costs: [], months: [], canPost: true, apply: {}, banksState: {} });
   });
 
   it('starts with the explanation, and stays open when the first name saves', () => {
     const { rerender } = show([]);
     for (const name of ['What you get', 'Who needs it', 'Who does not need it', 'An example']) expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     press('Start the setup');
-    expect(title()).toHaveTextContent('What do you want to compare?');
+    expect(title()).toHaveTextContent('Which brands, locations or departments do you have?');
     expect(title()).toHaveFocus();
     rerender([noodle]);
-    expect(title()).toHaveTextContent('What do you want to compare?');
+    expect(title()).toHaveTextContent('Which brands, locations or departments do you have?');
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
     expect(screen.getByText('Add two names to continue.')).toBeInTheDocument();
     rerender([noodle, pretzel]);
@@ -91,7 +92,7 @@ describe('the setup guide', () => {
     show();
     expect(screen.getByText(/^Step 3 of 4/)).toBeInTheDocument();
     press('Back');
-    expect(title()).toHaveTextContent('Which brand does each register sell?');
+    expect(title()).toHaveTextContent('Which brand uses each register?');
     expect(title()).toHaveFocus();
     expect(mutate.setup).toHaveBeenCalledWith({ step: 'registers', isFinished: false });
   });
@@ -108,17 +109,29 @@ describe('the setup guide', () => {
     expect(mutate.bank).toHaveBeenCalledWith({ bankId: 'b2', segmentId: 's2', moneyInOnly: false });
     pick('Which money of Test Bank b1', 'Only the money that comes in');
     expect(mutate.bank).toHaveBeenCalledWith({ bankId: 'b1', segmentId: 's1', moneyInOnly: true });
-    pick('Who uses Test Bank b1', 'More than one brand');
+    pick('Who uses Test Bank b1', 'No choice');
     expect(mutate.bank).toHaveBeenLastCalledWith({ bankId: 'b1', segmentId: undefined, moneyInOnly: false });
+  });
+
+  it('waits for the bank accounts, and shows their error on their own step', () => {
+    state.setup = { step: 'banks', finished_at: null };
+    state.banksState = { data: undefined, isLoading: true };
+    const { rerender } = show();
+    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
+    expect(screen.queryByText(/^Step/)).not.toBeInTheDocument();
+    state.banksState = { data: undefined, error: new Error('no banks') };
+    rerender([noodle, pretzel]);
+    expect(screen.getByText(/^Step 3 of 5/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load: no banks');
   });
 
   it('one answer covers a full register', () => {
     show();
-    const question = screen.getByRole('radiogroup', { name: 'Which brand does Toast sell?' });
+    const question = screen.getByRole('radiogroup', { name: 'Which brand uses Toast?' });
     expect(within(question).queryByRole('radio', { checked: true })).toBeNull();
-    fireEvent.click(within(question).getByRole('radio', { name: 'All of it is Noodle Example' }));
+    fireEvent.click(within(question).getByRole('radio', { name: 'Only Noodle Example' }));
     expect(mutate.register).toHaveBeenCalledWith({ posSystem: 'toast', segmentId: 's1' });
-    fireEvent.click(within(question).getByRole('radio', { name: 'It sells more than one brand' }));
+    fireEvent.click(within(question).getByRole('radio', { name: 'More than one brand' }));
     expect(mutate.register).toHaveBeenCalledWith({ posSystem: 'toast', segmentId: null });
   });
 
@@ -127,16 +140,20 @@ describe('the setup guide', () => {
     state.items = [
       { match_type: 'category', match_value: guid, label: guid, pos_category: null, sale_count: 9, example_items: ['Ramen', 'Gyoza'], is_set: false, segment_id: null, applies_to: null },
       { match_type: 'category', match_value: 'drinks', label: 'Drinks', pos_category: null, sale_count: 5, example_items: ['Cola'], is_set: true, segment_id: null, applies_to: 'all' },
+      { match_type: 'item', match_value: 'cola', label: 'Cola', pos_category: 'Drinks', sale_count: 5, example_items: null, is_set: true, segment_id: 's2', applies_to: 'all' },
     ];
     show();
     expect(screen.getByRole('link', { name: 'Sales Posting' })).toHaveAttribute('href', '/banking/sales-posting');
     press(/^Exceptions/);
-    expect(screen.getByRole('dialog').textContent).not.toMatch(/guid|00000000/);
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/"guid"|00000000/);
     pick('Choice for Items such as Ramen and Gyoza', 'Pretzel Example');
     expect(mutate.item.mock.calls[0][0]).toMatchObject({ segmentId: 's2' });
-    expect(screen.getByText(/This choice is for all registers/)).toBeInTheDocument();
+    expect(screen.getAllByText(/This choice is for all registers/)).toHaveLength(2);
     pick('Choice for Drinks', 'Same as Toast');
     expect(mutate.item.mock.calls[1][0]).toMatchObject({ segmentId: 's1' });
+    // An item cannot copy its category, because the row for all registers would still win.
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Choice for Cola' }), { key: 'ArrowDown' });
+    expect(screen.queryByRole('option', { name: 'Same as its category' })).not.toBeInTheDocument();
   });
 
   it('saves a suggestion only after a click, and protects a rule that the user cannot change', () => {
@@ -185,6 +202,11 @@ describe('the setup guide', () => {
 
     it('a different month and a month with no sales', () => {
       show();
+      pick('Show the result for', 'May 2026');
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      // With costs to divide and no sales, the owner must know why.
+      (state.months[0] as { columns: { costs_after: number }[] }).columns.splice(1, 0, { ...column('Shared', 'shared', 0, 0), costs_after: 90 });
+      pick('Show the result for', 'April 2026');
       pick('Show the result for', 'May 2026');
       expect(screen.getByRole('status')).toHaveTextContent('No brand has sales in May 2026');
     });

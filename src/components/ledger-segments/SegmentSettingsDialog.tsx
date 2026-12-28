@@ -42,9 +42,9 @@ export function SegmentSettingsDialog({ open, onOpenChange, restaurantId, segmen
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-dvh max-h-dvh max-w-2xl flex-col gap-0 border-border/40 p-0 sm:h-[80vh] sm:max-h-[80vh]">
-        <DialogHeader className="px-6 pt-6 pb-4">
+        <DialogHeader className="px-6 pt-6 pb-4 pr-12">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted/50">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted/50">
               <Settings2 className="h-5 w-5 text-foreground" />
             </div>
             <div className="text-left">

@@ -16953,7 +16953,6 @@ export type Database = {
       get_segment_registers: {
         Args: { p_restaurant_id: string }
         Returns: {
-          category_count: number
           exception_count: number
           is_in_books: boolean
           is_set: boolean

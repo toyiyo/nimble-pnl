@@ -38,21 +38,27 @@ describe('useSegmentSetup', () => {
     db.result = { data: [{ id: 'x' }], error: null };
   });
 
-  it('the change of past entries calls each month again until nothing remains, first bank entries, then register days', async () => {
-    db.rpc
-      .mockResolvedValueOnce(batch(200, 5)).mockResolvedValueOnce(batch(5, 0)).mockResolvedValueOnce(batch(20, 0))
-      .mockResolvedValueOnce(batch(1, 0)).mockResolvedValueOnce(batch(30, 1)).mockResolvedValueOnce(batch(1, 0));
+  it('the change of past entries calls each part again until nothing remains: bank entries by month, register days by week', async () => {
+    let first = true;
+    db.rpc.mockImplementation((name: string, args: { p_start: string }) => {
+      const isFirst = first && name === 'retag_ledger_segments' && args.p_start === '2026-03-01';
+      if (isFirst) first = false;
+      return Promise.resolve(batch(name === 'retag_ledger_segments' ? 5 : 2, isFirst ? 7 : 0));
+    });
     const { result } = renderHook(() => useApplyToPastEntries('r1'), { wrapper });
     const months: number[] = [];
     let changed: unknown;
     await act(async () => {
-      changed = await result.current.mutateAsync({ start: '2026-03-01', end: '2026-04-30', onMonth: (done) => months.push(done) });
+      changed = await result.current.mutateAsync({ start: '2026-03-01', end: '2026-04-10', onMonth: (done) => months.push(done) });
     });
-    expect(changed).toEqual({ bank: 206, sales: 51 });
+    expect(changed).toEqual({ bank: 15, sales: 14 });
     expect(months).toEqual([0, 1]);
-    expect(db.rpc.mock.calls.map(([name, args]) => [name, args.p_start, args.p_confirm])).toEqual([
-      ['retag_ledger_segments', '2026-03-01', true], ['retag_ledger_segments', '2026-03-01', true], ['retag_sales_days', '2026-03-01', true],
-      ['retag_ledger_segments', '2026-04-01', true], ['retag_sales_days', '2026-04-01', true], ['retag_sales_days', '2026-04-01', true],
+    expect(db.rpc.mock.calls.every(([, args]) => args.p_confirm === true)).toBe(true);
+    expect(db.rpc.mock.calls.map(([name, args]) => [name, args.p_start, args.p_end])).toEqual([
+      ['retag_ledger_segments', '2026-03-01', '2026-03-31'], ['retag_ledger_segments', '2026-03-01', '2026-03-31'],
+      ['retag_sales_days', '2026-03-01', '2026-03-07'], ['retag_sales_days', '2026-03-08', '2026-03-14'], ['retag_sales_days', '2026-03-15', '2026-03-21'],
+      ['retag_sales_days', '2026-03-22', '2026-03-28'], ['retag_sales_days', '2026-03-29', '2026-03-31'],
+      ['retag_ledger_segments', '2026-04-01', '2026-04-10'], ['retag_sales_days', '2026-04-01', '2026-04-07'], ['retag_sales_days', '2026-04-08', '2026-04-10'],
     ]);
   });
 
@@ -62,6 +68,13 @@ describe('useSegmentSetup', () => {
     await act(async () => { await expect(result.current.mutateAsync({ start: '2026-03-01', end: '2026-03-31' })).rejects.toThrow('no change'); });
     expect(db.rpc).toHaveBeenCalledTimes(1);
     expect(db.toast).toHaveBeenCalled();
+  });
+
+  it('does not say "Done" when entries remain after the last batch', async () => {
+    db.rpc.mockResolvedValue(batch(200, 1));
+    const { result } = renderHook(() => useApplyToPastEntries('r1'), { wrapper });
+    await act(async () => { await expect(result.current.mutateAsync({ start: '2026-03-01', end: '2026-03-31' })).rejects.toThrow('too many entries'); });
+    expect(db.rpc).toHaveBeenCalledTimes(50);
   });
 
   it('the preview reads one month for each call, the newest first, and changes nothing', async () => {

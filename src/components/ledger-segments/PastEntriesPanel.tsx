@@ -20,7 +20,7 @@ const HELP = 'text-[13px] text-muted-foreground';
 const FIELD_LABEL = 'text-[12px] font-medium text-muted-foreground uppercase tracking-wider';
 const FIELD = 'h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg';
 const monthName = (start: string) => formatDateOnly(start, 'MMMM yyyy');
-const entries = (count: number) => `${count} ${count === 1 ? 'entry' : 'entries'}`;
+const entries = (count: number, word = '') => `${count} ${word}${count === 1 ? 'entry' : 'entries'}`;
 
 /** The result of one month: the amount after the change, and the amount of today below it. */
 function PreviewTable({ month }: { month: MonthPreview }) {
@@ -76,11 +76,14 @@ export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: str
   const words = kindWords(segments);
   const canApply = hasCapability('edit:transactions');
   const dates = `${formatDateOnly(period.start, 'MMM d, yyyy')} to ${formatDateOnly(period.end, 'MMM d, yyyy')}`;
-  const soldNothing = month?.columns.every((column) => column.type !== 'segment' || column.sales_after <= 0);
+  const hasSharedCosts = month?.columns.some((column) => column.type === 'shared' && column.costs_after !== 0);
+  const soldNothing = hasSharedCosts && month?.columns.every((column) => column.type !== 'segment' || column.sales_after <= 0);
 
   const run = () => {
     if (apply.isPending) return;
     setProgress(null);
+    // Keep the same month in view after the change.
+    if (month) setMonthStart(month.start);
     apply.mutate({ start: period.start, end: period.end, onMonth: (done, count) => setProgress({ done, total: count }) });
   };
 
@@ -107,6 +110,7 @@ export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: str
           </div>
         )}
       </div>
+      {isLoading && <p role="status" className={HELP}>The app reads each month. A long period can take a minute.</p>}
       <PanelState isLoading={isLoading} error={error} isEmpty={!month} emptyText="No month to show." onRetry={() => refetch()}>
         {month && (
           <>
@@ -126,7 +130,7 @@ export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: str
               : `${countOf(sales.to_change, 'register day')} and ${countOf(bank.to_change, 'bank transaction')} get a new ${words.one} (${dates}).`}
           </p>
           <p className={HELP}>
-            The app reverses each entry and posts it again with the {words.one}. The total of each account stays the same, and so do the choices that you made on a transaction.
+            The app replaces each entry with the same amounts and the new {words.one}. The totals of your books stay the same, and so do the choices that you made on a transaction.
           </p>
           {bank.closed + sales.closed > 0 && <p className={HELP}>{entries(bank.closed + sales.closed)} in a closed month will not change.</p>}
           {sales.blocked > 0 && (
@@ -154,7 +158,7 @@ export function PastEntriesPanel({ restaurantId, segments }: { restaurantId: str
           >
             {apply.isPending
               ? `The change runs${progress ? `: month ${progress.done + 1} of ${progress.total}` : ''}…`
-              : `Change ${total} past ${total === 1 ? 'entry' : 'entries'}`}
+              : `Change ${entries(total, 'past ')}`}
           </Button>
         )}
       </PanelState>

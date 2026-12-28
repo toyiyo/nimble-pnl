@@ -56,8 +56,10 @@ function RegisterItems({ restaurantId, segments, posSystem, registerSegmentId }:
             {data.map((item) => {
               const { title, detail } = registerItemTitle(item);
               const forAll = posSystem !== '' && item.applies_to === 'all';
-              let noneLabel = registerSegment ? `Same as ${name}` : 'No choice';
+              let noneLabel: string | undefined = registerSegment ? `Same as ${name}` : 'No choice';
               if (item.match_type === 'item') noneLabel = 'Same as its category';
+              // The row for all registers stays, so "no choice" is not possible here. A category can copy its register.
+              if (forAll && (item.match_type === 'item' || !registerSegment)) noneLabel = undefined;
               return (
                 <SourceRow
                   key={`${item.match_type}:${item.match_value}`} title={title}
@@ -66,7 +68,6 @@ function RegisterItems({ restaurantId, segments, posSystem, registerSegmentId }:
                   <SegmentSelect
                     segments={segments} noneLabel={noneLabel} ariaLabel={`Choice for ${title}`}
                     value={item.is_set ? item.segment_id : undefined}
-                    // A choice for all registers stays for the other registers. This register gets its own copy.
                     onChange={(segmentId) => setItem.mutate({ item, segmentId: segmentId === undefined && forAll ? registerSegmentId : segmentId })}
                   />
                 </SourceRow>
@@ -107,12 +108,12 @@ function RegisterCard({ restaurantId, segments, register }: PanelProps & { regis
   return (
     <li className="space-y-3 rounded-xl border border-border/40 bg-background p-4">
       <div>
-        <p id={titleId} className="text-[14px] font-medium text-foreground">Which {words.one} does {name} sell?</p>
+        <p id={titleId} className="text-[14px] font-medium text-foreground">Which {words.one} uses {name}?</p>
         <p className={HELP}>{countOf(register.sale_count, 'sale')} in the last 90 days</p>
       </div>
       <RadioGroup value={answer} onValueChange={choose} aria-labelledby={titleId} disabled={setRegister.isPending}>
-        {[...options.map((segment) => ({ value: segment.id, label: `All of it is ${segment.name}` })),
-          { value: MORE_THAN_ONE, label: `It sells more than one ${words.one}` }].map(({ value, label }) => (
+        {[...options.map((segment) => ({ value: segment.id, label: `Only ${segment.name}` })),
+          { value: MORE_THAN_ONE, label: `More than one ${words.one}` }].map(({ value, label }) => (
             <Label key={value} className="flex min-h-9 items-center gap-3 text-[14px] font-normal text-foreground">
               <RadioGroupItem value={value} />{label}
             </Label>
@@ -136,7 +137,7 @@ function RegisterCard({ restaurantId, segments, register }: PanelProps & { regis
             <p className={HELP}>
               {sellsMore
                 ? `Choose the ${words.one} of each category. Search for an item that differs from its category. A category with no choice stays "${sharedLabel(segments)}".`
-                : `Do you sell something of a different ${words.one} on ${name}? Change only those rows.`}
+                : `Does ${name} also have items of a different ${words.one}? Change only those rows.`}
             </p>
             <RegisterItems restaurantId={restaurantId} segments={segments} posSystem={register.pos_system} registerSegmentId={register.segment_id} />
           </CollapsibleContent>
@@ -160,7 +161,9 @@ export function RegistersPanel({ restaurantId, segments, showAllRegisters = fals
           {data.map((register) => <RegisterCard key={register.pos_system} restaurantId={restaurantId} segments={segments} register={register} />)}
         </ul>
       </PanelState>
-      <p className={HELP}>An answer applies to new sales days. To apply it to past days, use the past entries.</p>
+      {data.length > 0 && (
+        <p className={HELP}>An answer applies to new sales days. To apply it to past days, use {showAllRegisters ? 'the tab Past entries' : 'the last step of this guide'}.</p>
+      )}
       {showAllRegisters && data.length > 0 && (
         <Collapsible open={isOpen} onOpenChange={setIsOpen}>
           <ExceptionsTrigger label="Choices for all registers at the same time" />

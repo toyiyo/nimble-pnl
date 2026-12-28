@@ -4,6 +4,9 @@ const HEADING = 'text-[15px] font-semibold text-foreground';
 const TEXT = 'text-[14px] text-muted-foreground';
 const CELL = 'px-3 py-2 text-right text-[13px] tabular-nums';
 
+export const INTRO_TITLE = 'See a profit and loss for each brand, location or department';
+export const WHO_SETS_UP = 'The owner or the accountant can set this up.';
+
 /** Invented numbers. The shared rent divides by sales: 60% and 40%. */
 const EXAMPLE = [
   { label: 'Sales', amounts: [60000, 40000, 100000] },

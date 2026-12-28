@@ -36,7 +36,7 @@ export function BankAccountsPanel({ restaurantId, segments }: { restaurantId: st
             >
               <div className="flex flex-col gap-2 sm:flex-row">
                 <SegmentSelect
-                  segments={segments} noneLabel={`More than one ${words.one}`} allowShared={false} ariaLabel={`Who uses ${account.label}`}
+                  segments={segments} noneLabel="No choice" allowShared={false} ariaLabel={`Who uses ${account.label}`}
                   value={account.is_set ? account.segment_id : undefined} disabled={setAccount.isPending}
                   onChange={(segmentId) => setAccount.mutate({
                     bankId: account.connected_bank_id, segmentId: segmentId ?? undefined, moneyInOnly: account.money_in_only,
@@ -68,7 +68,7 @@ export function BankAccountsPanel({ restaurantId, segments }: { restaurantId: st
       </PanelState>
       <SavedText mutation={setAccount} />
       <p className="text-[13px] text-muted-foreground">
-        Does the account also pay costs for all {words.many}, such as rent? Choose &quot;Only the money that comes in&quot;.
+        Leave an account that more than one {words.one} uses. Does an account of one {words.one} also pay costs for all {words.many}, such as rent? Choose &quot;Only the money that comes in&quot;.
       </p>
     </div>
   );

@@ -53,7 +53,7 @@ interface SourcePanelProps {
 
 export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProps) {
   const [search, setSearch] = useState('');
-  const { data, isLoading, error } = useSegmentAccounts(restaurantId);
+  const { data, isLoading, error, refetch } = useSegmentAccounts(restaurantId);
   const setAccount = useSetAccountSegment(restaurantId);
   const rows = useMemo(() => {
     const text = search.trim().toLowerCase();
@@ -66,7 +66,7 @@ export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProp
       intro={`Each account has three choices. (1) Who gets a new amount when nothing else decides it. (2) What the report does with amounts that are for all ${kindWords(segments).many}: divide them by sales, or give them all to one ${kindWords(segments).one}. Your books do not change. (3) The section of the income statement.`}
       search={search} onSearch={setSearch} placeholder="Search accounts" count={rows.length}
     >
-      <PanelState isLoading={isLoading} error={error} isEmpty={rows.length === 0} emptyText="No accounts found.">
+      <PanelState isLoading={isLoading} error={error} onRetry={() => refetch()} isEmpty={rows.length === 0} emptyText="No accounts found.">
         <ul className="space-y-2">
           {rows.map((account) => (
             <SourceRow key={account.id} title={account.account_name} detail={account.account_code} stacked>
@@ -96,7 +96,7 @@ export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProp
 
 export function SegmentRulesPanel({ restaurantId, segments }: SourcePanelProps) {
   const [search, setSearch] = useState('');
-  const { data, isLoading, error } = useSegmentRules(restaurantId);
+  const { data, isLoading, error, refetch } = useSegmentRules(restaurantId);
   const setRule = useSetRuleSegment(restaurantId);
   const rows = useMemo(() => {
     const text = search.trim().toLowerCase();
@@ -107,7 +107,7 @@ export function SegmentRulesPanel({ restaurantId, segments }: SourcePanelProps) 
       intro={`A rule gives a category to a new bank line or sale. It can also give the ${kindWords(segments).one}. A rule wins over a register, a bank account and a supplier.`}
       search={search} onSearch={setSearch} placeholder="Search rules" count={rows.length}
     >
-      <PanelState isLoading={isLoading} error={error} isEmpty={rows.length === 0} emptyText="No active category rules found.">
+      <PanelState isLoading={isLoading} error={error} onRetry={() => refetch()} isEmpty={rows.length === 0} emptyText="No active category rules found.">
         <ul className="space-y-2">
           {rows.map((rule) => (
             <SourceRow key={rule.id} title={rule.rule_name}>

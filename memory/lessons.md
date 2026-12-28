@@ -4029,3 +4029,18 @@
 - **Mistake:** A text told the user to undo a deposit match. No screen has that action. The unit test checked only the page name.
 - **Correction:** The text now names an action that works, and a pgTAP test follows that action to its end.
 - **Rule:** Before you write a next step, find its button in the code.
+
+### [2026-12-28] An E2E check for absence needs a check for presence first
+- **Mistake:** A test said that "Undo Exclude" was absent. It looked for a button, but the list has a menu item, so the test could not fail.
+- **Correction:** One helper opens the menu and checks both states with the same role.
+- **Rule:** Before you assert that a control is absent, assert with the same selector that it is present in the opposite state.
+
+### [2026-12-28] An equal copy with a newer version is still news
+- **Mistake:** The sync skipped a copy with the same values, so it lost the newer version. A slow run could then store an older copy.
+- **Correction:** The sync stores the newer version in the line and in the review row.
+- **Rule:** When a version decides which copy wins, store the version also when no value changes.
+
+### [2026-12-28] A reply to a reviewer is a claim that needs a test
+- **Mistake:** A reply said that the screen never takes the focus from a different control. One of the two focus calls had no such check.
+- **Correction:** Both calls check the focus, and a unit test covers each one.
+- **Rule:** Before you write "never" or "always" in a reply, find each code path and its test.

@@ -105,6 +105,22 @@ describe('Changes from the bank', () => {
     await waitFor(() => expect(document.activeElement).toBe(done));
   });
 
+  it('does not take the focus from a control outside the list', async () => {
+    setChanges(change(), change({ bank_transaction_id: 't2', description: 'Second line' }));
+    show();
+    const [keep] = await screen.findAllByRole('button', { name: /^Keep as is/ });
+    const other = document.body.appendChild(document.createElement('button'));
+    try {
+      keep.focus();
+      fireEvent.click(keep);
+      other.focus();
+      await waitFor(() => expect(toast.success).toHaveBeenCalled());
+      expect(document.activeElement).toBe(other);
+    } finally {
+      other.remove();
+    }
+  });
+
   it('has no Accept while a step stays, and keeps the line with an undo', async () => {
     setChanges(change({ reason: 'expense_match', can_accept: false, step: 'void' }));
     show();

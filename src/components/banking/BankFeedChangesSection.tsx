@@ -68,7 +68,9 @@ export function BankFeedChangesSection({ restaurantId, isOwner, canEdit }: Reado
   const options = {
     onSuccess: () => {
       setFinishedFor(restaurantId);
-      sectionRef.current?.focus();
+      // Do not take the focus from a control outside this section.
+      const active = document.activeElement;
+      if (active === document.body || sectionRef.current?.contains(active)) sectionRef.current?.focus();
     },
   };
   const handleAccept = (row: BankFeedChange) => {

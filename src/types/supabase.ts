@@ -15282,6 +15282,10 @@ export type Database = {
       }
       count_assets_due: { Args: { p_restaurant_id: string }; Returns: number }
       count_bank_lines_with_wrong_restaurant: { Args: never; Returns: number }
+      count_bank_transactions_for_review: {
+        Args: { p_restaurant_id: string }
+        Returns: number
+      }
       count_deposits_in_sales_accounts: {
         Args: { p_restaurant_id: string; p_start_date: string }
         Returns: {

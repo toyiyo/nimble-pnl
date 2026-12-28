@@ -3988,6 +3988,11 @@
 - **Correction:** Select the ids in `WITH picked AS MATERIALIZED (...)`, then `UPDATE ... FROM picked`.
 - **Rule:** Never put a `LIMIT` with a row lock inside `IN (...)`. To make the bad plan in pgTAP, also set `enable_sort` to `off`, and insert the oldest row first. Add a control that runs the old statement, so the test cannot pass with a safe plan.
 
+### [2026-12-26] `LIMIT 1` is not fast for a role that the policy refuses
+- **Mistake:** The first idea for a slow row check was to change `count: 'exact'` to `limit(1)` only. The policy hides each row from a role without the right, so `LIMIT 1` finds no row and calls the policy for the full table. 20,000 rows took 650 ms for a chef.
+- **Correction:** The hook sends no request when `usePermissions` shows that the role cannot read the table. A count that the screen shows uses a SQL function that checks the right one time.
+- **Rule:** Measure a query on a table with a per-row policy as a permitted role and as a refused role. Search each caller on the same screen, because a shared hook can hide a second exact count.
+
 ## Category: Expense match (React Query and search SQL)
 
 ### [2026-12-26] A broad query key refreshes one query for each card

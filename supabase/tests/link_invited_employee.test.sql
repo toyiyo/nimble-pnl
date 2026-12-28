@@ -17,7 +17,9 @@
 --   9 & 10. ambiguous email match (multiple active employees share the
 --      invited email, no p_employee_id to disambiguate) -> fails closed to
 --      no_match instead of picking one arbitrarily
---   11 & 12. authenticated role has no EXECUTE privilege (service_role only)
+--   11 & 12. a shared email with an explicit p_employee_id -> linked, and only
+--      that row changes (the ambiguity check applies to the email path only)
+--   13 & 14. authenticated role has no EXECUTE privilege (service_role only)
 --
 -- Fixture note: unlike link_employee_to_user (caller-authorized via
 -- auth.uid()), this function has no in-function caller check — it is
@@ -27,7 +29,7 @@
 -- has_function_privilege.
 
 BEGIN;
-SELECT plan(12);
+SELECT plan(14);
 
 -- ---------- Fixture setup ----------
 INSERT INTO restaurants (id, name) VALUES
@@ -154,7 +156,7 @@ SELECT results_eq(
   'linking to a target already owned by a different user is a conflict'
 );
 
--- ---------- 8. ambiguous email match -> no_match (fail closed, no arbitrary pick) ----------
+-- ---------- 9 & 10. ambiguous email match -> no_match (fail closed, no arbitrary pick) ----------
 -- Two active employees (206, 207) share 'ambiguous-dup@test.com'. Resolving
 -- by email alone (no p_employee_id) must not pick either row arbitrarily --
 -- mirrors send-team-invitation's resolveAccountlessEmployeeLink, which also
@@ -177,7 +179,24 @@ SELECT ok(
   'neither ambiguous row is linked by the failed-closed call'
 );
 
--- ---------- 9 & 10. authenticated role lacks EXECUTE (service_role only) ----------
+-- ---------- 11 & 12. shared email with an explicit p_employee_id -> linked ----------
+SELECT results_eq(
+  $$ SELECT linked, reason, employee_id FROM link_invited_employee(
+       'a1111111-1111-1111-1111-111111111107'::uuid,
+       'a0000000-0000-0000-0000-000000000001'::uuid,
+       'a2222222-2222-2222-2222-222222222207'::uuid,
+       'ambiguous-dup@test.com'
+     ) $$,
+  $$ VALUES (true, 'linked'::text, 'a2222222-2222-2222-2222-222222222207'::uuid) $$,
+  'an explicit p_employee_id links the correct row when two employees share the email'
+);
+
+SELECT ok(
+  (SELECT user_id FROM employees WHERE id = 'a2222222-2222-2222-2222-222222222206') IS NULL,
+  'the other row with the shared email is not linked'
+);
+
+-- ---------- 13 & 14. authenticated role lacks EXECUTE (service_role only) ----------
 SELECT ok(
   has_function_privilege(
     'service_role',

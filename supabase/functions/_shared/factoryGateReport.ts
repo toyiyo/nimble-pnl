@@ -2,8 +2,8 @@
  * The `factory-gate-report` endpoint. It gives the counts of one gate window to
  * a session that has no access to the database.
  *
- * The response holds counts, times and one restaurant id only: no candidate
- * list, shift id, employee id, name or error text.
+ * The response holds counts, times, one restaurant id and `secrets_ok` only: no
+ * candidate list, shift id, employee id, name, secret value or error text.
  *
  * No Deno imports: the unit tests run this file in Node.
  */
@@ -28,7 +28,22 @@ interface Dependencies {
   fetchCounts: (args: GateCountsArgs) => Promise<unknown>;
   /** The global row, and the row of the restaurant when the id is not null. */
   fetchModeRows: (restaurantId: string | null) => Promise<ModeRow[]>;
+  /** One variable of the function environment. */
+  readEnv: (name: string) => string | undefined;
 }
+
+/**
+ * The variables that `punch_reminders` needs to send email and push messages.
+ * `punch-reminders/index.ts` and `_shared/webPushHelper.ts` read them.
+ */
+export const SEND_SECRETS = [
+  'SUPABASE_URL',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'RESEND_API_KEY',
+  'VAPID_PUBLIC_KEY',
+  'VAPID_PRIVATE_KEY',
+  'VAPID_SUBJECT',
+] as const;
 
 const MIN_SECRET_LENGTH = 32;
 const MAX_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
@@ -110,7 +125,7 @@ function modeSince(rows: ModeRow[], { p_restaurant_id: id, p_mode: mode }: GateC
   return new Date(up).toISOString().replace('.000Z', 'Z');
 }
 
-export function createGateReportResponder({ secret, fetchCounts, fetchModeRows }: Dependencies) {
+export function createGateReportResponder({ secret, fetchCounts, fetchModeRows, readEnv }: Dependencies) {
   return async (req: Request): Promise<Response> => {
     // A short or missing secret refuses all requests. The compare takes the
     // same time for each wrong value of the same length.
@@ -130,6 +145,8 @@ export function createGateReportResponder({ secret, fetchCounts, fetchModeRows }
       return json(200, {
         ...Object.fromEntries(COUNT_FIELDS.map((field) => [field, counts[field]])),
         mode_since: modeSince(rows, args),
+        // A boolean only. Do not give a value, a part of it or its length.
+        secrets_ok: SEND_SECRETS.every((name) => Boolean(readEnv(name))),
       });
     } catch (error) {
       console.error('factory-gate-report: failed:', (error as Error).message.slice(0, 500));

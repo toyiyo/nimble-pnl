@@ -13,6 +13,7 @@ function client() {
 
 const respond = createGateReportResponder({
   secret: Deno.env.get('FACTORY_REPORT_SECRET'),
+  readEnv: (name) => Deno.env.get(name),
   fetchCounts: async (args) => {
     const { data, error } = await client().rpc('punch_reminders_gate_report', args);
     if (error) throw new Error(error.message);

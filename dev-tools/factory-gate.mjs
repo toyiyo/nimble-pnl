@@ -13,7 +13,7 @@
  *   4. Changes the demo or the first restaurant of a release.
  *   5. Uses a demo restaurant that is not on the demo list of this file.
  *   6. Adds or changes a gate file that has other data than the exact fields,
- *      or that counts evidence from before the start of its step.
+ *      or whose window does not start at the start of its step.
  *
  * A new function must have a new name. The gate compares the name with the
  * migrations of the base and with a list of the built-in names. The gate does
@@ -490,6 +490,11 @@ const MIN_HEALTH_PERCENT = 99;
 const MIN_RECORDS = 5;
 const DEMO_RECORDS = 3;
 const MAX_ROWS_IN_RUN = 20;
+const DAY_MS = 24 * HOUR_MS;
+// The longest window of the report endpoint, and the shortest window of a step
+// that is older than that.
+const MAX_REPORT_WINDOW_DAYS = 31;
+const MIN_LATE_WINDOW_DAYS = 30;
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 const UUID_ONLY = new RegExp(`^${UUID}$`);
@@ -600,12 +605,22 @@ function startedAtOf(release, step) {
  * the release file of the base, because the PR can change its own copy. A
  * replay reads data of the past, so it has no start.
  */
-function checkWindowStart({ step, window_start: windowStart }, releaseText) {
+function checkWindowStart({ step, window_start: windowStart, window_end: windowEnd }, releaseText) {
   if (step === 'replay') return [];
   const startedAt = startedAtOf(parseObject(releaseText), step);
   if (!isTime(startedAt)) return [`the release file of the base gives no started_at for the step ${step}`];
-  if (Date.parse(windowStart) >= Date.parse(startedAt)) return [];
-  return [`window_start is before the start of the step ${step}`];
+  const start = Date.parse(windowStart);
+  const started = Date.parse(startedAt);
+  const end = Date.parse(windowEnd);
+  if (start === started) return [];
+  if (start < started) return [`window_start is before the start of the step ${step}`];
+  // A later start can leave out a wrong reminder. Permit it only for a step
+  // that is too old for one report.
+  if (end - started <= MAX_REPORT_WINDOW_DAYS * DAY_MS) return [`window_start is not the start of the step ${step}`];
+  if (end - start >= MIN_LATE_WINDOW_DAYS * DAY_MS) return [];
+  return [
+    `window_start is later than the start of the step ${step}, and the window is less than ${MIN_LATE_WINDOW_DAYS} days`,
+  ];
 }
 
 /** The steps that must have a result before the change. Return null when no rule permits it. */

@@ -33,9 +33,16 @@ of the second PR must compare it with `mode_since`.
 ## The gate window
 
 A gate counts evidence from the start of its step. It does not count the last
-24 hours only. `window_start` must be `started_at` or later. The gate check
-fails a gate file with an earlier `window_start`. A window has 24 hours or
-more. The report endpoint accepts 31 days or less.
+24 hours only. `window_start` must be the same instant as `started_at` of the
+step. A later start can leave out a wrong reminder. A window for `record` and
+`first` has 24 hours or more. The report endpoint accepts 31 days or less.
+
+One exception applies. When `window_end` is more than 31 days after
+`started_at`, `window_start` can be later. The window must then have 30 days or
+more.
+
+The gate check fails a gate file that does not obey these rules. A replay gate
+has no start of a step.
 
 ## Rollback
 
@@ -51,6 +58,9 @@ DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();
 
 A restaurant with its own row keeps its mode. For that restaurant, use the
 statement with its id and `ON CONFLICT (feature_key, restaurant_id)`.
+
+The rollback PR also sets `started_at` to `null` in the release file. A gate
+then cannot count evidence from before the rollback.
 
 ## The report endpoint
 
@@ -72,16 +82,18 @@ Authorization: Bearer <FACTORY_REPORT_SECRET>
 Write `+` in an offset as `%2B`. `Z` needs no change.
 
 The response has `mode`, `restaurant_id`, `window_start`, `window_end`,
-`records`, `wrong`, `not_known`, `no_channel`, `max_rows_in_run` and
-`mode_since`. It has no list of reminders.
+`records`, `wrong`, `not_known`, `no_channel`, `max_rows_in_run`,
+`mode_since` and `secrets_ok`. It has no list of reminders.
+
+`secrets_ok` is `true` when each of these variables is present and not empty in
+the function environment: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
+`RESEND_API_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT`.
+The endpoint does not give a value. It does not test that a value is correct.
+The owner does not confirm `secrets_ok` by hand.
 
 `dev-tools/factory-gate-result.mjs --counts` reads this response. Before that,
-the session must add two fields:
-
-- `health_percent`: the health metric in Grafana. See
-  `ops/grafana/punch-reminders/README.md`.
-- `secrets_ok`: `true` only when the owner confirms that each secret of the
-  feature is in production. The endpoint does not give this value.
+the session must add one field, `health_percent`. Take it from the health
+metric in Grafana. See `ops/grafana/punch-reminders/README.md`.
 
 ### Set the secret (owner)
 

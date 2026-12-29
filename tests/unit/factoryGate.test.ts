@@ -56,7 +56,7 @@ DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();`;
 }
 
 /** A release file in which each step started before the window of `gateResult`. */
-const STARTED_AT = '2027-01-01T00:00:00Z';
+const STARTED_AT = '2027-01-01T15:00:00Z';
 const release = (demo = DEMO, first = FIRST, step = 'record', startedAt: unknown = STARTED_AT) =>
   JSON.stringify({
     feature: 'punch_reminders',
@@ -682,12 +682,50 @@ describe('evaluate: the start of the step', () => {
   const BEFORE = `${file}: window_start is before the start of the step record`;
   const UNKNOWN = `${file}: the release file of the base gives no started_at for the step record`;
 
+  const AFTER = `${file}: window_start is not the start of the step record`;
+  const SHORT = `${file}: window_start is later than the start of the step record, and the window is less than 30 days`;
+
   it('passes a window that starts at started_at', () => {
     expect(problemsWith(startsAt('2027-01-01T15:00:00Z'))).toEqual([]);
   });
 
+  it('compares the instant and not the text', () => {
+    expect(problemsWith(startsAt('2027-01-01T09:00:00.000000-06:00'))).toEqual([]);
+  });
+
   it('fails a window that starts before started_at', () => {
     expect(problemsWith(startsAt('2027-01-01T15:00:01Z'))).toEqual([BEFORE]);
+  });
+
+  // A later start can leave out a wrong reminder.
+  it('fails a window that starts after started_at', () => {
+    expect(problemsWith(startsAt('2027-01-01T14:59:59Z'))).toEqual([AFTER]);
+  });
+
+  // window_end of the fixture is 2027-01-02T15:00:00Z.
+  describe('a step that is older than 31 days', () => {
+    const old = startsAt('2026-11-01T00:00:00Z');
+    const from = (windowStart: string) => gate({ window_start: windowStart });
+
+    it('passes a later window of 30 days', () => {
+      expect(problemsWith(old, from('2026-12-03T15:00:00Z'))).toEqual([]);
+    });
+
+    it('fails a later window that is shorter than 30 days', () => {
+      expect(problemsWith(old, from('2026-12-03T15:00:01Z'))).toEqual([SHORT]);
+    });
+
+    it('does not permit a later window when window_end is 31 days after started_at', () => {
+      expect(problemsWith(startsAt('2026-12-02T15:00:00Z'), from('2026-12-03T15:00:00Z'))).toEqual([AFTER]);
+    });
+
+    it('permits a later window when window_end is 31 days and 1 second after started_at', () => {
+      expect(problemsWith(startsAt('2026-12-02T14:59:59Z'), from('2026-12-03T15:00:00Z'))).toEqual([]);
+    });
+
+    it('fails a window that starts before started_at', () => {
+      expect(problemsWith(old, from('2026-10-31T23:59:59Z'))).toEqual([BEFORE]);
+    });
   });
 
   it.each<[string, Files]>([

@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
-import { createGateReportResponder } from '../../supabase/functions/_shared/factoryGateReport';
+import { createGateReportResponder, SEND_SECRETS } from '../../supabase/functions/_shared/factoryGateReport';
 
 // The report endpoint gives gate counts of production to a session with no
 // database access. It must give counts, times and one restaurant id only.
@@ -26,10 +29,22 @@ const counts = {
 type Row = { restaurant_id: string | null; mode: string; updated_at: string };
 const globalRow = (mode: string, updated_at = '2026-12-29T20:00:00+00:00'): Row => ({ restaurant_id: null, mode, updated_at });
 
+const SEND_NAMES = [
+  'SUPABASE_URL',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'RESEND_API_KEY',
+  'VAPID_PUBLIC_KEY',
+  'VAPID_PRIVATE_KEY',
+  'VAPID_SUBJECT',
+];
+/** False values. The response must not hold one of them. */
+const ENV: Record<string, string> = Object.fromEntries(SEND_NAMES.map((name) => [name, `false-value-of-${name}`]));
+const readEnv = (name: string) => ENV[name];
+
 function setup({ secret = SECRET as string | undefined, rows = [globalRow('record')], result = counts as unknown } = {}) {
   const fetchCounts = vi.fn(async () => result);
   const fetchModeRows = vi.fn(async () => rows);
-  const respond = createGateReportResponder({ secret, fetchCounts, fetchModeRows });
+  const respond = createGateReportResponder({ secret, fetchCounts, fetchModeRows, readEnv });
   return { respond, fetchCounts, fetchModeRows };
 }
 
@@ -61,6 +76,19 @@ describe('factory gate report: who can read', () => {
   ])('refuses all requests when the secret is %s', async (_name, secret) => {
     const { respond } = setup({ secret: secret ?? '' });
     expect((await respond(request(RECORD, `Bearer ${secret ?? ''}`))).status).toBe(401);
+  });
+
+  // `setup` gives a default for undefined. Thus make the responder here.
+  it('refuses all requests when the secret is undefined', async () => {
+    const respond = createGateReportResponder({
+      secret: undefined,
+      fetchCounts: async () => counts,
+      fetchModeRows: async () => [],
+      readEnv,
+    });
+    for (const header of ['Bearer ', 'Bearer undefined', `Bearer ${SECRET}`]) {
+      expect((await respond(request(RECORD, header))).status).toBe(401);
+    }
   });
 
   it('accepts a secret of 32 characters', async () => {
@@ -130,7 +158,7 @@ describe('factory gate report: output', () => {
     const response = await respond(request(RECORD));
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
-    expect(await response.json()).toEqual({ ...counts, mode_since: '2026-12-29T20:00:00Z' });
+    expect(await response.json()).toEqual({ ...counts, mode_since: '2026-12-29T20:00:00Z', secrets_ok: true });
   });
 
   // The counts give whole seconds. A start that the session copies from
@@ -160,11 +188,72 @@ describe('factory gate report: output', () => {
     ['the query gives no row', async () => null],
   ])('gives 500 with no error text when %s', async (_name, fetchCounts) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const respond = createGateReportResponder({ secret: SECRET, fetchCounts, fetchModeRows: async () => [] });
+    const respond = createGateReportResponder({ secret: SECRET, fetchCounts, fetchModeRows: async () => [], readEnv });
     const response = await respond(request(RECORD));
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: 'report_failed' });
     expect(log).toHaveBeenCalled();
     log.mockRestore();
+  });
+});
+
+describe('factory gate report: secrets_ok', () => {
+  const report = async (env: Record<string, string | undefined>) => {
+    const respond = createGateReportResponder({
+      secret: SECRET,
+      fetchCounts: async () => counts,
+      fetchModeRows: async () => [globalRow('record')],
+      readEnv: (name) => env[name],
+    });
+    return (await respond(request(RECORD))).text();
+  };
+
+  it('is true when each secret of the send path is present, and gives no value', async () => {
+    const text = await report(ENV);
+    expect(JSON.parse(text).secrets_ok).toBe(true);
+    expect(text).not.toContain('false-value');
+  });
+
+  describe.each(SEND_NAMES)('%s', (name) => {
+    it.each<[string, string | undefined]>([
+      ['missing', undefined],
+      ['empty', ''],
+    ])('is false when the value is %s', async (_case, value) => {
+      const text = await report({ ...ENV, [name]: value });
+      expect(JSON.parse(text).secrets_ok).toBe(false);
+      expect(text).not.toContain('false-value');
+    });
+  });
+
+  // A new variable in the send path must go into the list.
+  it('lists each variable that the send path reads', () => {
+    const read = ['punch-reminders/index.ts', '_shared/webPushHelper.ts'].flatMap((file) => {
+      const text = readFileSync(path.resolve(__dirname, '../../supabase/functions', file), 'utf8');
+      return [...text.matchAll(/Deno\.env\.get\('([A-Z_]+)'\)/g)].map((match) => match[1]);
+    });
+    expect([...SEND_SECRETS].sort()).toEqual([...new Set(read)].sort());
+  });
+});
+
+// The session copies mode_since into started_at, and then uses started_at as
+// window_start. The gate check needs the same instant.
+describe('factory gate report: the round trip of mode_since', () => {
+  it.each([
+    '2026-12-29T20:00:00+00:00',
+    '2026-12-29T20:00:00.000001+00:00',
+    '2026-12-29T19:59:59.999999+00:00',
+    '2026-12-29T20:00:00.5-06:00',
+  ])('accepts mode_since of %s as window_start with no change', async (updatedAt) => {
+    const rows = [globalRow('record', updatedAt)];
+    const first = setup({ rows });
+    const since: string = (await (await first.respond(request(RECORD))).json()).mode_since;
+    expect(since).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(Date.parse(since)).toBeGreaterThanOrEqual(Date.parse(updatedAt));
+
+    const second = setup({ rows });
+    const windowEnd = new Date(Date.parse(since) + 86_400_000).toISOString();
+    const response = await second.respond(request({ step: 'record', window_start: since, window_end: windowEnd }));
+    expect(response.status).toBe(200);
+    expect(second.fetchCounts).toHaveBeenCalledWith(expect.objectContaining({ p_window_start: since }));
   });
 });

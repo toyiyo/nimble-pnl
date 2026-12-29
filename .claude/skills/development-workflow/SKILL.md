@@ -715,7 +715,8 @@ from new commits on `main`, and on bot review comments that arrive after
    `address_comments=true`. The tool requires `address_comments` to equal
    `auto_fix`.
 4. Never turn on auto-merge. Do not use `mcp__ccd_pr__set_auto_merge`. The
-   human merges the PR.
+   human merges the PR. In a factory run only, the
+   [merge rules](../factory/SKILL.md#merge-rules) tell who merges.
 
 If the `mcp__ccd_pr__*` tools are not in the session (for example a
 terminal session), nothing watches the PR after the run. Use this

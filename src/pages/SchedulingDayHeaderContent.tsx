@@ -1,6 +1,12 @@
 import type { ReactNode } from 'react';
 
 import { format } from 'date-fns';
+
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+
+import type { HourException } from '@/lib/hourExceptions';
+
+import { describeHourException, hourExceptionToneClass } from '@/lib/hourExceptions';
 import { cn } from '@/lib/utils';
 
 /**
@@ -18,6 +24,39 @@ interface ScheduleDayHeaderContentProps {
   emphasize?: boolean;
   /** Optional line under the date, for example the daily labor cost %. */
   footer?: ReactNode;
+  /** Hour exception for this day. Shows a pill under the date. */
+  exception?: HourException;
+}
+
+interface HourExceptionPillProps {
+  exception: HourException;
+  /** False in selection mode: the header is a button, so the pill must not take focus. */
+  focusable: boolean;
+}
+
+function HourExceptionPill({ exception, focusable }: Readonly<HourExceptionPillProps>) {
+  const label = exception.label?.trim();
+  const pill = (
+    <span
+      tabIndex={focusable ? 0 : undefined}
+      className={cn(
+        'inline-flex items-center justify-center mt-1.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium',
+        'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+        hourExceptionToneClass(exception.kind)
+      )}
+    >
+      {describeHourException(exception)}
+    </span>
+  );
+  if (!label) return pill;
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>{pill}</TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
 }
 
 /**
@@ -28,7 +67,7 @@ interface ScheduleDayHeaderContentProps {
  * `TODAY_HEADER_CAP_RULE_CLASS`). Shared between the plain header and the
  * `selectionMode` button variant so both stay in sync.
  */
-export function ScheduleDayHeaderContent({ day, isToday: dayIsToday, emphasize = false, footer }: Readonly<ScheduleDayHeaderContentProps>) {
+export function ScheduleDayHeaderContent({ day, isToday: dayIsToday, emphasize = false, footer, exception }: Readonly<ScheduleDayHeaderContentProps>) {
   return (
     <>
       <div
@@ -61,6 +100,11 @@ export function ScheduleDayHeaderContent({ day, isToday: dayIsToday, emphasize =
         <span className="inline-flex items-center justify-center mt-1.5 px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground dark:text-foreground text-[12px] font-semibold uppercase tracking-wide">
           Today
         </span>
+      )}
+      {exception && (
+        <div>
+          <HourExceptionPill exception={exception} focusable={!emphasize} />
+        </div>
       )}
       {footer}
     </>

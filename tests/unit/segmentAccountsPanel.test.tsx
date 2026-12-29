@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { SegmentAccountsPanel, SegmentItemsPanel } from '@/components/ledger-segments/SegmentSourcePanels';
+import { SegmentAccountsPanel } from '@/components/ledger-segments/SegmentSourcePanels';
 
 const mutate = vi.hoisted(() => vi.fn());
 const account = {
@@ -11,8 +11,6 @@ const account = {
 vi.mock('@/hooks/useLedgerSegments', () => ({
   useSegmentAccounts: () => ({ data: [account], isLoading: false, error: null }),
   useSetAccountSegment: () => ({ mutate }),
-  useSegmentCandidates: () => ({ data: [], isLoading: false, error: null }),
-  useSetItemSegment: () => ({ mutate }),
   useSegmentRules: () => ({ data: [], isLoading: false, error: null }),
   useSetRuleSegment: () => ({ mutate }),
 }));
@@ -40,10 +38,5 @@ describe('the account settings', () => {
     render(<SegmentAccountsPanel restaurantId="r1" segments={[]} />);
     pick('Statement section of Test Rent', 'Section: automatic');
     expect(mutate).toHaveBeenCalledWith({ id: 'a1', report_section: null });
-  });
-
-  it('tells the owner how to apply a register change to past days', () => {
-    render(<SegmentItemsPanel restaurantId="r1" segments={[]} />);
-    expect(screen.getByText(/last 31 days/)).toBeInTheDocument();
   });
 });

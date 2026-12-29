@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render as rtlRender, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render as rtlRender, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowserRouter, useLocation } from 'react-router-dom';
 
@@ -13,10 +13,24 @@ import { BrowserRouter, useLocation } from 'react-router-dom';
 // 2026-08-20-trade-approval-area-grant-design.md §3).
 
 const hasCapabilityMock = vi.fn();
-const { useDailyLaborPercentSpy, useScheduledLaborCostsSpy, shiftsRef } = vi.hoisted(() => ({
+const {
+  useDailyLaborPercentSpy,
+  useScheduledLaborCostsSpy,
+  shiftsRef,
+  employeesRef,
+  useHourExceptionsSpy,
+  hourExceptionsRef,
+  weekScheduleMobileSpy,
+} = vi.hoisted(() => ({
   useDailyLaborPercentSpy: vi.fn(),
   useScheduledLaborCostsSpy: vi.fn(),
   shiftsRef: { current: [] as Array<{ id: string; status: string }> },
+  employeesRef: { current: [] as Array<Record<string, unknown>> },
+  useHourExceptionsSpy: vi.fn(),
+  weekScheduleMobileSpy: vi.fn(),
+  hourExceptionsRef: {
+    current: { exceptions: [] as Array<Record<string, unknown>>, error: null as Error | null },
+  },
 }));
 let isResolvedMock = true;
 // Shared stub: the real hooks need a QueryClientProvider these tests lack.
@@ -35,6 +49,24 @@ vi.mock('@/components/scheduling/WeekTemplates/WeekTemplatesTab', () => ({
       <button onClick={() => onDirtyChange(true)}>make dirty</button>
     </div>
   ),
+}));
+
+vi.mock('@/components/scheduling/HourExceptions', () => ({
+  HourExceptionsTab: ({ canManage }: { canManage: boolean }) => (
+    <div data-testid="hours-tab" data-can-manage={String(canManage)} />
+  ),
+}));
+
+vi.mock('@/hooks/useHourExceptions', () => ({
+  useHourExceptions: (...args: unknown[]) => {
+    useHourExceptionsSpy(...args);
+    return { ...hourExceptionsRef.current, loading: false, refetch: vi.fn() };
+  },
+  useHourExceptionMutations: () => ({
+    create: { mutate: vi.fn(), isPending: false },
+    update: { mutate: vi.fn(), isPending: false },
+    remove: { mutate: vi.fn(), isPending: false },
+  }),
 }));
 
 vi.mock('@/contexts/RestaurantContext', () => ({
@@ -57,7 +89,7 @@ vi.mock('@/hooks/useRestaurantClock', () => ({
 }));
 
 vi.mock('@/hooks/useEmployees', () => ({
-  useEmployees: () => ({ employees: [], loading: false, error: null }),
+  useEmployees: () => ({ employees: employeesRef.current, loading: false, error: null }),
 }));
 
 vi.mock('@/hooks/useShifts', () => ({
@@ -81,7 +113,8 @@ vi.mock('@/pages/SchedulingTimeOffTabBadge', () => ({
 }));
 
 vi.mock('@/pages/SchedulingDayHeaderContent', () => ({
-  ScheduleDayHeaderContent: () => null,
+  ScheduleDayHeaderContent: ({ exception }: { exception?: { kind: string } }) =>
+    exception ? <span data-testid="header-exception">{exception.kind}</span> : null,
   TODAY_HEADER_CAP_RULE_CLASS: '',
 }));
 
@@ -108,7 +141,10 @@ vi.mock('@/components/schedule/TradeRequestDialog', () => ({
 }));
 
 vi.mock('@/components/scheduling/WeekScheduleMobile', () => ({
-  WeekScheduleMobile: () => null,
+  WeekScheduleMobile: (props: unknown) => {
+    weekScheduleMobileSpy(props);
+    return null;
+  },
 }));
 
 vi.mock('@/hooks/useSchedulePublish', () => ({
@@ -263,7 +299,9 @@ vi.mock('@/components/scheduling/DraggableShiftCard', () => ({
 }));
 
 vi.mock('@/components/scheduling/DroppableDayCell', () => ({
-  DroppableDayCell: () => null,
+  DroppableDayCell: ({ day, isClosed }: { day: string; isClosed?: boolean }) => (
+    <td data-testid={`cell-${day}`} data-closed={String(!!isClosed)} />
+  ),
 }));
 
 vi.mock('@/components/scheduling/ShiftDragOverlay', () => ({
@@ -425,6 +463,19 @@ describe('Scheduling page — tab in the URL', () => {
     isResolvedMock = true;
   });
 
+  it('shows the Hours tab to a user with only view:scheduling, without edit controls', () => {
+    hasCapabilityMock.mockImplementation((cap: string) => cap === 'view:scheduling');
+    render(null, '/scheduling?tab=hours');
+    expect(screen.getByRole('tab', { name: 'Hours' })).toHaveAttribute('data-state', 'active');
+    expect(screen.getByTestId('hours-tab')).toHaveAttribute('data-can-manage', 'false');
+  });
+
+  it('passes canManage to the Hours tab with edit:scheduling', () => {
+    hasCapabilityMock.mockImplementation((cap: string) => cap === 'edit:scheduling');
+    render(null, '/scheduling?tab=hours');
+    expect(screen.getByTestId('hours-tab')).toHaveAttribute('data-can-manage', 'true');
+  });
+
   it('opens the tab named in the URL', () => {
     hasCapabilityMock.mockImplementation(() => true);
     render(null, '/scheduling?tab=planner');
@@ -488,5 +539,96 @@ describe('Scheduling page — tab in the URL', () => {
     fireEvent.click(await screen.findByRole('button', { name: /discard changes/i }));
     await waitFor(() => expect(screen.queryByTestId('templates-tab')).not.toBeInTheDocument());
     expect(screen.getByTestId('loc')).not.toHaveTextContent('tab=templates');
+  });
+});
+
+// Grid header pill. Design: docs/superpowers/specs/2026-11-28-restaurant-hour-exceptions-design.md
+describe('Scheduling page — hour exceptions in the grid', () => {
+  const closedException = {
+    id: 'ex-1',
+    restaurant_id: 'r1',
+    exception_date: '2026-08-18',
+    kind: 'closed',
+    open_time: null,
+    close_time: null,
+    label: 'Staff party',
+    created_by: null,
+    created_at: '2026-08-01T00:00:00Z',
+    updated_at: '2026-08-01T00:00:00Z',
+  };
+
+  beforeEach(() => {
+    hasCapabilityMock.mockReset();
+    hasCapabilityMock.mockImplementation(() => true);
+    isResolvedMock = true;
+    shiftsRef.current = [];
+    employeesRef.current = [
+      { id: 'e1', name: 'Ana Diaz', position: 'Server', status: 'active', is_active: true, restaurant_id: 'r1' },
+    ];
+    useHourExceptionsSpy.mockReset();
+    hourExceptionsRef.current = { exceptions: [], error: null };
+  });
+
+  afterEach(() => {
+    employeesRef.current = [];
+    hourExceptionsRef.current = { exceptions: [], error: null };
+  });
+
+  it('loads the hour exceptions for the 7 days of the week', () => {
+    render(<Scheduling />);
+    expect(useHourExceptionsSpy).toHaveBeenLastCalledWith('r1', '2026-08-17', '2026-08-23');
+  });
+
+  it('shows the pill in the header of the closed day', () => {
+    hourExceptionsRef.current = { exceptions: [closedException], error: null };
+    render(<Scheduling />);
+    const table = screen.getByRole('table');
+    const headers = within(table).getAllByRole('columnheader');
+    // Columns: Team Member, then Mon 17 to Sun 23. Tue 18 is the closed day.
+    expect(within(headers[2]).getByTestId('header-exception')).toHaveTextContent('closed');
+    expect(within(table).getAllByTestId('header-exception')).toHaveLength(1);
+  });
+
+  it('marks the day cells of a closed day as closed', () => {
+    hourExceptionsRef.current = { exceptions: [closedException], error: null };
+    render(<Scheduling />);
+    expect(screen.getByTestId('cell-2026-08-18')).toHaveAttribute('data-closed', 'true');
+    expect(screen.getByTestId('cell-2026-08-19')).toHaveAttribute('data-closed', 'false');
+  });
+
+  it('adds the exception text and label to the selection-mode header button', () => {
+    hourExceptionsRef.current = { exceptions: [closedException], error: null };
+    render(<Scheduling />);
+    fireEvent.click(screen.getByRole('button', { name: 'Enter selection mode' }));
+    expect(
+      screen.getByRole('button', { name: /^Select all shifts for Tuesday, August 18\. Closed, Staff party\./ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /^Select all shifts for Wednesday, August 19\.( |$)/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows "Hours did not load." when the query fails', () => {
+    hourExceptionsRef.current = { exceptions: [], error: new Error('boom') };
+    render(<Scheduling />);
+    expect(screen.getByText('Hours did not load.')).toBeInTheDocument();
+  });
+
+  it('passes the exceptions and the restaurant today to the mobile view', () => {
+    hourExceptionsRef.current = { exceptions: [closedException], error: null };
+    weekScheduleMobileSpy.mockClear();
+    render(<Scheduling />);
+    const props = weekScheduleMobileSpy.mock.lastCall?.[0] as {
+      exceptionsByDay: Map<string, unknown>;
+      restaurantToday: string;
+    };
+    expect(props.restaurantToday).toBe('2026-08-20');
+    expect(props.exceptionsByDay.get('2026-08-18')).toBe(closedException);
+    expect(props.exceptionsByDay.size).toBe(1);
+  });
+
+  it('shows no notice when the query works', () => {
+    render(<Scheduling />);
+    expect(screen.queryByText('Hours did not load.')).not.toBeInTheDocument();
   });
 });

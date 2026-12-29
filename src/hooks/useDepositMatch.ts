@@ -12,13 +12,11 @@ import {
   type DepositMatchRuleInput,
   type DepositMatchRuleUpdate,
 } from '@/types/depositMatch';
+import type { TablesInsert, TablesUpdate } from '@/integrations/supabase/types';
 
-// deposit_match_rules / deposit_match_items / deposit_match_links and the
-// refresh_deposit_matches / get_deposit_match_report RPCs aren't in the
-// generated Supabase types yet (added by migrations after the last
-// `npm run sync-types`) — every `as any` cast in this file is for that gap,
-// not because the shape is genuinely unknown; the real shapes are the
-// src/types/depositMatch.ts contracts.
+// The src/types/depositMatch.ts contracts give source_config the type
+// Record<string, unknown>. The generated column type is Json. Thus the rule
+// insert and the rule update cast their payload to the generated types.
 
 /** The read query's key. A range change (or a restaurant switch) is a new key. */
 export function depositMatchQueryKey(
@@ -60,7 +58,7 @@ export function useDepositMatch({ restaurantId, startDate, endDate }: UseDeposit
   const readQuery = useQuery({
     queryKey,
     queryFn: async (): Promise<DepositMatchReport> => {
-      const { data, error } = await supabase.rpc('get_deposit_match_report' as any, {
+      const { data, error } = await supabase.rpc('get_deposit_match_report', {
         p_restaurant_id: restaurantId,
         p_start_date: startDate,
         p_end_date: endDate,
@@ -75,7 +73,7 @@ export function useDepositMatch({ restaurantId, startDate, endDate }: UseDeposit
 
   const refreshMutation = useMutation({
     mutationFn: async () => {
-      const { error } = await supabase.rpc('refresh_deposit_matches' as any, {
+      const { error } = await supabase.rpc('refresh_deposit_matches', {
         p_restaurant_id: restaurantId,
         p_start_date: startDate,
         p_end_date: endDate,
@@ -127,7 +125,7 @@ export function useDepositMatchRule(
     queryKey: ['deposit-match-rule', restaurantId, ruleId],
     queryFn: async (): Promise<DepositMatchRule> => {
       const { data, error } = await supabase
-        .from('deposit_match_rules' as any)
+        .from('deposit_match_rules')
         .select(
           'id, pos_source, connected_bank_id, settlement, lag_days_min, lag_days_max, fee_pct_min, fee_pct_max, active, source_config'
         )
@@ -135,7 +133,7 @@ export function useDepositMatchRule(
         .eq('restaurant_id', restaurantId)
         .single();
       if (error) throw error;
-      return data as unknown as DepositMatchRule;
+      return data as DepositMatchRule;
     },
     enabled: Boolean(ruleId && restaurantId),
     staleTime: 30000,
@@ -149,8 +147,8 @@ export function useCreateDepositMatchRule() {
   return useMutation({
     mutationFn: async (input: DepositMatchRuleInput) => {
       const { data, error } = await supabase
-        .from('deposit_match_rules' as any)
-        .insert(input as any)
+        .from('deposit_match_rules')
+        .insert(input as TablesInsert<'deposit_match_rules'>)
         .select()
         .single();
       if (error) throw error;
@@ -176,8 +174,8 @@ export function useUpdateDepositMatchRule(restaurantId: string | null | undefine
       // otherwise update a rule that belongs to restaurant B (found in
       // review, coderabbitai).
       const { data, error } = await supabase
-        .from('deposit_match_rules' as any)
-        .update(update as any)
+        .from('deposit_match_rules')
+        .update(update as TablesUpdate<'deposit_match_rules'>)
         .eq('id', id)
         .eq('restaurant_id', restaurantId)
         .select()
@@ -198,13 +196,13 @@ export function useSetDepositMatchResolution(restaurantId: string | null | undef
   return useMutation({
     mutationFn: async ({ item_id, resolution, resolution_note }: DepositMatchResolutionInput) => {
       const { data, error } = await supabase
-        .from('deposit_match_items' as any)
+        .from('deposit_match_items')
         .update({
           resolution,
           resolution_note: resolution_note ?? null,
           resolved_by: user?.id ?? null,
           resolved_at: new Date().toISOString(),
-        } as any)
+        })
         .eq('id', item_id)
         .select()
         .single();
@@ -223,8 +221,8 @@ export function useConfirmDepositMatchLink(restaurantId: string | null | undefin
   return useMutation({
     mutationFn: async ({ link_id }: DepositMatchLinkConfirmInput) => {
       const { data, error } = await supabase
-        .from('deposit_match_links' as any)
-        .update({ state: 'confirmed' } as any)
+        .from('deposit_match_links')
+        .update({ state: 'confirmed' })
         .eq('id', link_id)
         .select()
         .single();

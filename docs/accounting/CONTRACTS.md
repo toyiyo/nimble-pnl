@@ -134,7 +134,8 @@ resolve_segment(p_restaurant_id uuid, p_account_id uuid, p_transaction_id uuid =
 ```
 
 - The base returns NULL. Package 9 replaces the body and keeps the argument names.
-- The order is: user choice, rule, register item, account default, Shared.
+- The order is: user choice, rule, source of the line, account default, Shared. The source of a sale is its item, its category or its
+  register (`ledger_segment_items`). The source of a bank line is its payee or its bank account (`ledger_segment_bank_sources`).
 - `bank_transaction_splits.segment_id` is an explicit choice. When it is set, use
   it and do not call `resolve_segment`. Then one bill can hold two brands on
   the same account.

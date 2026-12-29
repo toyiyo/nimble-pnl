@@ -46,7 +46,7 @@ export const useKioskServiceAccount = (restaurantId: string | null) => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['kioskServiceAccount', restaurantId] });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       toast({
         title: 'Could not create kiosk login',
         description: error?.message || 'Please try again.',

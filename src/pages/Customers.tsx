@@ -1,8 +1,8 @@
-import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { useState } from "react";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useCustomers, type Customer } from "@/hooks/useCustomers";
 import { usePaymentSetup } from "@/hooks/usePaymentSetup";
+import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

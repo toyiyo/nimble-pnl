@@ -6,7 +6,7 @@ import { formatDateOnly } from '@/lib/dateOnly';
 
 /** `get_accounting_setup`. NULL: the role cannot read this fact. */
 export interface AccountingSetup {
-  has_accounts: boolean;
+  has_accounts: boolean | null;
   has_bank: boolean;
   has_rule: boolean;
   has_opening: boolean;
@@ -69,6 +69,7 @@ interface StepDefinition {
 
 const canEditAccounts = ({ hasCapability }: GuideAccess) => hasCapability('edit:chart_of_accounts');
 const canEditBooks = ({ hasCapability }: GuideAccess) => hasCapability('edit:transactions');
+const isOwner = ({ role }: GuideAccess) => role === 'owner';
 const OWNER_OR_ACCOUNTANT = 'The owner or the accountant does this step.';
 const BOOKS_EDITOR = 'A person who can edit the transactions does this step.';
 
@@ -83,6 +84,8 @@ const STEPS: readonly StepDefinition[] = [
     page: '/chart-of-accounts',
     path: '/chart-of-accounts',
     isDone: (setup) => setup.has_accounts,
+    canDo: canEditAccounts,
+    whoDoes: OWNER_OR_ACCOUNTANT,
   },
   {
     id: 'bank',
@@ -224,7 +227,7 @@ const STEPS: readonly StepDefinition[] = [
     path: '/banking/month-close',
     isDone: (setup) => setup.has_closed_month,
     feature: 'banking',
-    canDo: ({ role }) => role === 'owner',
+    canDo: isOwner,
     whoDoes: 'Only the owner closes a month.',
   },
 ];
@@ -270,7 +273,7 @@ export function guideProgress(steps: readonly GuideStep[]): GuideProgress {
  * accounts and one more step after the bank already uses the books.
  */
 export function hasStartedBooks(setup: AccountingSetup): boolean {
-  return setup.has_accounts && [
+  return setup.has_accounts === true && [
     setup.has_rule, setup.has_opening, setup.has_sales_posting, setup.has_payroll, setup.has_loan,
     setup.has_equipment, setup.has_reconciliation, setup.has_closed_month,
   ].some(Boolean);
@@ -297,12 +300,16 @@ const countText = (count: number, one: string, many: string) => {
   return `${count} ${count === 1 ? one : many}`;
 };
 
-/** What waits for a person now. A plan or a role that cannot open the page gets no item. */
+/** What waits for this user now. A user who cannot do the work gets no item. */
 export function attentionItems(
   attention: AccountingAttention,
-  { canOpen, hasFeature }: Pick<GuideAccess, 'canOpen' | 'hasFeature'>,
+  access: GuideAccess,
 ): AttentionItem[] {
-  const items: (AttentionItem & { count: number; feature?: keyof typeof SUBSCRIPTION_FEATURES })[] = [
+  const items: (AttentionItem & {
+    count: number;
+    canDo: (access: GuideAccess) => boolean;
+    feature?: keyof typeof SUBSCRIPTION_FEATURES;
+  })[] = [
     {
       id: 'lines',
       count: attention.lines_to_review,
@@ -310,7 +317,8 @@ export function attentionItems(
       why: 'A line with no category is not in your profit and loss.',
       button: 'Give a category',
       page: '/transactions',
-      path: '/transactions',
+      path: '/transactions?show=uncategorized',
+      canDo: canEditBooks,
     },
     {
       id: 'loan-payments',
@@ -320,6 +328,7 @@ export function attentionItems(
       button: 'Split the payments',
       page: '/loans',
       path: '/loans',
+      canDo: canEditBooks,
       feature: 'assets',
     },
     {
@@ -330,6 +339,7 @@ export function attentionItems(
       button: 'Open the days',
       page: '/banking/sales-posting',
       path: '/banking/sales-posting',
+      canDo: canEditBooks,
     },
     {
       id: 'monthly',
@@ -339,6 +349,7 @@ export function attentionItems(
       button: 'Post the months',
       page: '/assets',
       path: '/assets?tab=monthly',
+      canDo: ({ hasCapability }) => hasCapability('edit:assets') && hasCapability('edit:transactions'),
       feature: 'assets',
     },
     {
@@ -349,6 +360,7 @@ export function attentionItems(
       button: 'Reconcile',
       page: '/banking/reconcile',
       path: '/banking/reconcile',
+      canDo: canEditBooks,
       feature: 'banking',
     },
     {
@@ -359,11 +371,14 @@ export function attentionItems(
       button: 'Open Month Close',
       page: '/banking/month-close',
       path: '/banking/month-close',
+      canDo: isOwner,
       feature: 'banking',
     },
   ];
   return items
-    .filter(({ count, page, feature }) => count > 0 && canOpen(page) && (!feature || hasFeature(feature)))
+    .filter(({ count, page, feature, canDo }) => (
+      count > 0 && access.canOpen(page) && canDo(access) && (!feature || access.hasFeature(feature))
+    ))
     .map(({ id, text, why, button, page, path }) => ({ id, text, why, button, page, path }));
 }
 

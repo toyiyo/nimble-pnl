@@ -28,8 +28,9 @@ export function useAccountingPages() {
   return { groups, canOpen, canOpenHome: paths.has(ACCOUNTING_HOME_PATH) };
 }
 
-// The user finishes a step on a different page and comes back, so each visit reads again.
-const FRESH = { staleTime: 30_000, refetchOnMount: 'always', refetchOnWindowFocus: true } as const;
+const FRESH = { staleTime: 30_000, refetchOnWindowFocus: true } as const;
+// The user finishes a step on a different page and comes back, so each visit of the home page reads again.
+const EACH_VISIT = { ...FRESH, refetchOnMount: 'always' } as const;
 
 /** The restaurant, or undefined when the role cannot read the state of the books. */
 function useGuideRestaurant(): string | undefined {
@@ -41,7 +42,7 @@ function useGuideRestaurant(): string | undefined {
 }
 
 /** The state of all setup steps, in one request. */
-export function useAccountingSetup({ enabled = true }: { enabled?: boolean } = {}) {
+export function useAccountingSetup({ enabled = true, eachVisit = false }: { enabled?: boolean; eachVisit?: boolean } = {}) {
   const restaurantId = useGuideRestaurant();
   return useQuery({
     queryKey: ['accounting-setup', restaurantId],
@@ -51,7 +52,7 @@ export function useAccountingSetup({ enabled = true }: { enabled?: boolean } = {
       return data as unknown as AccountingSetup;
     },
     enabled: enabled && !!restaurantId,
-    ...FRESH,
+    ...(eachVisit ? EACH_VISIT : FRESH),
   });
 }
 
@@ -66,6 +67,6 @@ export function useAccountingAttention() {
       return data as unknown as AccountingAttention;
     },
     enabled: !!restaurantId,
-    ...FRESH,
+    ...EACH_VISIT,
   });
 }

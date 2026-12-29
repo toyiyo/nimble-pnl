@@ -70,6 +70,12 @@ describe('the accounting menu of each role', () => {
   });
 });
 
+describe('the preview of the role editor', () => {
+  it('does not show the Stripe account, because the page accepts only the owner', () => {
+    expect(buildRolePreview({ stripe_account: 'view' }, []).navPreview).toEqual([]);
+  });
+});
+
 describe('the landing page of a custom role', () => {
   it('does not depend on the order of the menu', () => {
     expect(AREA_PRIORITY).toEqual(PAGE_AREAS.map((area) => area.key));

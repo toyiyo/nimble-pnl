@@ -35,6 +35,13 @@ function loanWarnings(loan: Loan): string[] {
   return warnings;
 }
 
+type LineNotice = 'no-match' | 'missing' | 'error';
+const LINE_NOTICES: Record<LineNotice, string> = {
+  'no-match': 'This bank line does not fit a loan of your list, or its payment is already in the books.',
+  missing: 'The app did not find this bank line.',
+  error: 'The bank line did not load.',
+};
+
 interface LoansPanelProps {
   restaurantId: string;
   canEdit: boolean;
@@ -59,25 +66,29 @@ export function LoansPanel({ restaurantId, canEdit, start = null, onStarted }: R
   const [payment, setPayment] = useState<LoanPaymentCandidate | null>(null);
   const [openLoanId, setOpenLoanId] = useState<string | null>(null);
   const [startValues, setStartValues] = useState<LoanStartValues>();
-  const [hasNoMatch, setHasNoMatch] = useState(false);
+  const [notice, setNotice] = useState<LineNotice | null>(null);
   const line = useLoanBankLine(restaurantId, start?.lineId ?? null);
 
-  const isReady = !isLoading && !options.isLoading && !isRefreshingCandidates && !line.isLoading;
+  // After an error the list is empty, and that is not the same as "no loan".
+  const isReady = !error && !options.error && !isLoading && !options.isLoading && !isRefreshingCandidates && !line.isLoading;
   useEffect(() => {
     if (!start || !isReady || !canEdit) return;
     const candidate = candidates.find((c) => c.transaction_id === start.lineId);
     if (candidate) setPayment(candidate);
-    else if (start.lineId && loans.length > 0) setHasNoMatch(true);
+    else if (start.lineId && line.error) setNotice('error');
+    else if (start.lineId && !line.data) setNotice('missing');
+    else if (start.lineId && loans.length > 0) setNotice('no-match');
     else {
       setStartValues(line.data ?? undefined);
       setEditing('new');
     }
     onStarted?.();
-  }, [start, isReady, canEdit, candidates, loans.length, line.data, onStarted]);
+  }, [start, isReady, canEdit, candidates, loans.length, line.data, line.error, onStarted]);
 
-  const openForm = () => {
+  const openForm = (loan: Loan | 'new') => {
     setStartValues(undefined);
-    setEditing('new');
+    setNotice(null);
+    setEditing(loan);
   };
 
   if (isLoading) return <div className="space-y-3"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>;
@@ -92,19 +103,23 @@ export function LoansPanel({ restaurantId, canEdit, start = null, onStarted }: R
           <p className="text-[13px] text-muted-foreground">What the business owes, and the split of each payment.</p>
         </div>
         {canEdit && (
-          <Button className={PRIMARY_BUTTON} disabled={options.isLoading} onClick={openForm}>
+          <Button className={PRIMARY_BUTTON} disabled={options.isLoading} onClick={() => openForm('new')}>
             <Plus className="mr-2 h-4 w-4" aria-hidden="true" /> Add loan
           </Button>
         )}
       </div>
 
-      {hasNoMatch && (
-        <div role="status" className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-4 text-[13px] text-foreground">
-          <p className="font-medium">This bank line does not fit a loan of your list.</p>
-          <p>
-            Select <strong>Edit</strong> on its loan, and fill in <strong>Usual payment</strong> or{' '}
-            <strong>Text on the bank line</strong>. For a different loan, select <strong>Add loan</strong>.
-          </p>
+      {notice && (
+        <div role={notice === 'error' ? 'alert' : 'status'} className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-[13px] text-foreground">
+          <p className="font-medium">{LINE_NOTICES[notice]}</p>
+          {notice === 'no-match' ? (
+            <p>
+              Select <strong>Edit</strong> on its loan, and fill in <strong>Usual payment</strong> or{' '}
+              <strong>Text on the bank line</strong>. For a different loan, select <strong>Add loan</strong>.
+            </p>
+          ) : (
+            <p>To type the values yourself, select <strong>Add loan</strong>.</p>
+          )}
         </div>
       )}
 
@@ -178,7 +193,7 @@ export function LoansPanel({ restaurantId, canEdit, start = null, onStarted }: R
                     {canEdit && (
                       <>
                         <Button variant="outline" size="sm" aria-label={`Record a draw of ${loan.lender}`} disabled={options.isLoading || assets.isLoading} onClick={() => setDrawLoan(loan)}>Record a draw</Button>
-                        <Button variant="ghost" size="sm" className={GHOST_BUTTON} aria-label={`Edit ${loan.lender}`} onClick={() => setEditing(loan)}>Edit</Button>
+                        <Button variant="ghost" size="sm" className={GHOST_BUTTON} aria-label={`Edit ${loan.lender}`} onClick={() => openForm(loan)}>Edit</Button>
                       </>
                     )}
                   </div>
@@ -200,6 +215,7 @@ export function LoansPanel({ restaurantId, canEdit, start = null, onStarted }: R
       {editing && (
         <LoanDialog
           open onOpenChange={(open) => !open && setEditing(null)} loan={editing === 'new' ? null : editing} startValues={startValues}
+          usedAccountIds={loans.map((loan) => loan.liability_account_id)}
           accounts={accounts} defaultInterestAccountId={accountForRole('loan_interest')}
           onSave={saveLoan.mutateAsync} isSaving={saveLoan.isPending}
         />

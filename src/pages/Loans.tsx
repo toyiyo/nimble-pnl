@@ -1,3 +1,6 @@
+import { useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+
 import { NoAccess } from '@/components/accounting-guide/NoAccess';
 import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { LoansPanel } from '@/components/loans/LoansPanel';
@@ -6,8 +9,6 @@ import { FeatureGate } from '@/components/subscription';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { Landmark } from 'lucide-react';
-import { useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
 
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';

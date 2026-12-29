@@ -108,7 +108,7 @@ export const navigationGroups: NavGroup[] = [
       { path: '/reports', label: 'Reports', icon: FileText },
     ],
   },
-  // The accounting pages, by job. ACCOUNTING_GROUP_LABELS below names the three groups.
+  // The accounting pages, by job. ACCOUNTING_GROUP_LABELS names the three groups.
   {
     label: 'Money In & Out',
     items: [

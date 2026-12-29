@@ -359,11 +359,12 @@ export default function Banking() {
   // A store with no bank did not finish its work. It did not start.
   const hasNoBankLine = !banksLoading && connectedBanks.length === 0 && categorizedCount === 0 && excludedCount === 0;
   const activeFilterCount = Object.values(filters).filter(v => v !== undefined && v !== '').length;
+  const doneState = hasNoBankLine
+    ? { title: 'No bank line yet', subtitle: 'First, connect a bank above, or upload a statement file.' }
+    : { title: 'No transactions to review', subtitle: 'Each bank line has a category.' };
   const reviewEmptyState = hasActiveFilters
     ? { title: 'No transactions match your filters', subtitle: 'Try adjusting your search or filter criteria' }
-    : hasNoBankLine
-      ? { title: 'No bank line yet', subtitle: 'First, connect a bank above, or upload a statement file.' }
-      : { title: 'No transactions to review', subtitle: 'Each bank line has a category.' };
+    : doneState;
   const categorizedEmptyState = hasActiveFilters
     ? { title: 'No transactions match your filters', subtitle: 'Try adjusting your search or filter criteria' }
     : { title: 'No categorized transactions', subtitle: 'Start categorizing transactions from the "For Review" tab' };

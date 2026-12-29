@@ -23,15 +23,17 @@ interface LoanDialogProps {
   loan: Loan | null;
   /** What a bank line already says about a new loan. */
   startValues?: LoanStartValues;
+  /** The balance accounts of the other loans. */
+  usedAccountIds?: readonly string[];
   accounts: readonly LedgerAccountOption[];
   defaultInterestAccountId?: string;
   onSave: (loan: LoanInput) => Promise<unknown>;
   isSaving: boolean;
 }
 
-export function LoanDialog({ open, onOpenChange, loan, startValues, accounts, defaultInterestAccountId, onSave, isSaving }: Readonly<LoanDialogProps>) {
+export function LoanDialog({ open, onOpenChange, loan, startValues, usedAccountIds = [], accounts, defaultInterestAccountId, onSave, isSaving }: Readonly<LoanDialogProps>) {
   const [id] = useState(() => loan?.loan_id ?? crypto.randomUUID());
-  const [suggested] = useState(() => suggestLoanAccounts(accounts));
+  const [suggested] = useState(() => suggestLoanAccounts(accounts, usedAccountIds));
   const [form, setForm] = useState({
     lender: loan?.lender ?? startValues?.lender ?? '',
     liability: loan?.liability_account_id ?? suggested.liability ?? '',

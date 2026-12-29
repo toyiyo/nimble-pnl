@@ -69,7 +69,7 @@ describe('guideSteps', () => {
   it('tells a manager which steps a different person does', () => {
     const steps = guideSteps(NEW_STORE, accessOf('manager'));
     const others = steps.filter((step) => step.state === 'other_role');
-    expect(others.map((step) => step.id)).toEqual(['sales-posting', 'brands', 'month-close']);
+    expect(others.map((step) => step.id)).toEqual(['accounts', 'sales-posting', 'brands', 'month-close']);
     expect(others.every((step) => step.whoDoes)).toBe(true);
   });
 
@@ -122,7 +122,7 @@ describe('hasStartedBooks', () => {
 });
 
 describe('attentionItems', () => {
-  const all = { canOpen: () => true, hasFeature: () => true };
+  const all = accessOf('owner');
 
   it('gives no item when nothing waits', () => {
     expect(attentionItems(NOTHING_OPEN, all)).toEqual([]);
@@ -130,8 +130,8 @@ describe('attentionItems', () => {
   });
 
   it.each([
-    [{ lines_to_review: 1 }, '1 bank line needs a category', '/transactions'],
-    [{ lines_to_review: 100 }, '100 or more bank lines need a category', '/transactions'],
+    [{ lines_to_review: 1 }, '1 bank line needs a category', '/transactions?show=uncategorized'],
+    [{ lines_to_review: 100 }, '100 or more bank lines need a category', '/transactions?show=uncategorized'],
     [{ loan_payments: 2 }, '2 loan payments need a split', '/loans'],
     [{ sales_days: 1 }, '1 day of sales waits for you', '/banking/sales-posting'],
     [{ monthly_entries: 3 }, '3 months need their part of the equipment cost', '/assets?tab=monthly'],
@@ -142,6 +142,12 @@ describe('attentionItems', () => {
     const items = attentionItems({ ...NOTHING_OPEN, ...open }, all);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ text, path });
+  });
+
+  it('gives a manager no month to close, and a reader no work at all', () => {
+    const work = { ...NOTHING_OPEN, lines_to_review: 1, open_month: '2026-05-01', open_months: 1 };
+    expect(attentionItems(work, accessOf('manager')).map(({ id }) => id)).toEqual(['lines']);
+    expect(attentionItems(work, accessOf('collaborator_tax_preparer'))).toEqual([]);
   });
 
   it('hides the work of a page that the role or the plan cannot open', () => {

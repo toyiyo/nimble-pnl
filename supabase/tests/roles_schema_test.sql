@@ -383,7 +383,8 @@ RESET row_security;
 
 -- ============================================================================
 -- 14. area_catalog shape: thirty-four areas (one per gateable sidebar page)
---     that collapse onto the five ui_groups of the approved design.
+--     that collapse onto the seven groups of the menu.
+---     20261230010000_accounting_guide.sql divides Accounting into three groups.
 --     20260915120000_decommission_weekly_brief_ops_inbox.sql deletes the
 --     ops_inbox and weekly_brief rows, so the returning_guests area then adds one, so the count is 32.
 --     20261213120000_goals_area.sql adds the goals area, so the count is 33.
@@ -397,8 +398,8 @@ SELECT is(
 
 SELECT is(
   (SELECT count(DISTINCT ui_group)::int FROM public.area_catalog),
-  5,
-  'the thirty-three areas collapse onto the five ui_groups of the approved design'
+  7,
+  'the thirty-four areas collapse onto the seven ui_groups of the menu'
 );
 
 -- Under the bundle model the editor rendered ONE level control per ui_group,

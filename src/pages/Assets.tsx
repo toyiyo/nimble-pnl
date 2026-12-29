@@ -161,14 +161,16 @@ export default function Assets() {
   const opensForm = params.get('add') === '1';
   useEffect(() => {
     if (!opensForm) return;
-    setSelectedAsset(null);
-    setIsDialogOpen(true);
+    if (canEditAssets) {
+      setSelectedAsset(null);
+      setIsDialogOpen(true);
+    }
     setParams((current) => {
       const updated = new URLSearchParams(current);
       updated.delete('add');
       return updated;
     }, { replace: true });
-  }, [opensForm, setParams]);
+  }, [opensForm, canEditAssets, setParams]);
 
   const {
     assets,

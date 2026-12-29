@@ -5,18 +5,25 @@ import { Lightbulb } from 'lucide-react';
 import { useAccountingPages, useAccountingSetup } from '@/hooks/useAccountingGuide';
 import { usePermissions } from '@/hooks/usePermissions';
 
-import { bankLineHint, hintText, type BankLineFacts } from '@/lib/accounting/bankLineHint';
+import { bankLineHint, hintText, type BankLineFacts, type BankLineHintKind } from '@/lib/accounting/bankLineHint';
 
 /** One line of help next to the category of a bank line. It changes no data. */
 export function BankLineHint({ lineId, ...facts }: Readonly<BankLineFacts & { lineId: string }>) {
+  // Most lines have no hint. Then a list of cards runs no hook for them.
   const kind = bankLineHint(facts);
+  return kind && <Hint lineId={lineId} kind={kind} />;
+}
+
+function Hint({ lineId, kind }: Readonly<{ lineId: string; kind: BankLineHintKind }>) {
   const { canOpen } = useAccountingPages();
   const { hasCapability } = usePermissions();
-  const setup = useAccountingSetup({ enabled: kind === 'loan' || kind === 'card_deposit' });
+  const canEdit = hasCapability('edit:transactions') && (kind !== 'equipment' || hasCapability('edit:assets'));
+  // The text for a loan and for a card deposit depends on what the store already has.
+  const needsSetup = kind === 'loan' || kind === 'card_deposit';
+  const setup = useAccountingSetup({ enabled: canEdit && needsSetup });
 
-  if (!kind || !hasCapability('edit:transactions')) return null;
-  // Wait for the state, so the text does not change under the pointer.
-  if (setup.isLoading) return null;
+  // With no answer, or with an error, the hint could say something false.
+  if (!canEdit || (needsSetup && !setup.data)) return null;
   const hint = hintText(kind, lineId, {
     hasLoan: setup.data?.has_loan ?? false,
     hasSalesPosting: setup.data?.has_sales_posting ?? false,

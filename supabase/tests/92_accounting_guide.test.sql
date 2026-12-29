@@ -1,7 +1,7 @@
 -- The accounting home page: the state of each step and the open work.
 -- Design: docs/superpowers/specs/2026-12-29-accounting-guide-design.md. Invented data only.
 BEGIN;
-SELECT plan(49);
+SELECT plan(50);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email)
@@ -161,6 +161,7 @@ SELECT pg_temp.login(4);
 SELECT is(pg_temp.step('has_payroll'), true, 'a manager reads the state of payroll');
 SELECT pg_temp.login(7);
 SELECT is(pg_temp.step('has_loan'), true, 'a custom role with transactions reads the steps of the books');
+SELECT is(pg_temp.step('has_accounts'), NULL, 'a role with no right to the accounts gets no account state');
 SELECT is(pg_temp.step('has_payroll'), NULL, 'a role with no payroll right gets no payroll state');
 SELECT is(pg_temp.step('has_equipment'), NULL, 'a role with no assets right gets no equipment state');
 SELECT is(pg_temp.open('monthly_entries'), NULL, 'a role with no assets right gets no count of monthly entries');

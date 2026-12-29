@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -45,7 +46,11 @@ const Transactions = () => {
   // always fails.
   const canBulkEditTransactions = isPermissionsResolved && hasCapability('edit:transactions');
   const [searchTerm, setSearchTerm] = useState('');
-  const [filters, setFilters] = useState<TransactionFilters>({});
+  const [params] = useSearchParams();
+  // The accounting home page links to the lines with no category.
+  const [filters, setFilters] = useState<TransactionFilters>(
+    () => (params.get('show') === 'uncategorized' ? { showUncategorized: true } : {}),
+  );
   const { toast } = useToast();
   const categorizeTransactions = useCategorizeTransactions();
   const isMobile = useIsMobile();

@@ -1,10 +1,10 @@
-import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useInvoices, type InvoiceStatus } from "@/hooks/useInvoices";
 import { usePaymentSetup } from "@/hooks/usePaymentSetup";
 import { stripeConnectedAccountKey } from "@/lib/stripeConnectKeys";
+import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { PaymentSetupCard } from "@/components/invoicing/PaymentSetupCard";
 import { PaymentSetupSheet } from "@/components/invoicing/PaymentSetupSheet";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";

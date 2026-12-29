@@ -46,7 +46,7 @@ describe('RolePreviewPanel', () => {
         "Weekend Supervisor can Ticket-level sales from your POS; publish and edit schedules; " +
           "Saved reports and P&L trends; and Roster, jobs, wage assignments. " +
           "Can't fully reach Main: 1 of 7 pages, Operations: 1 of 5 pages, Inventory: 1 of 6 pages, " +
-          "Money In & Out: 0 of 8 pages, Books: 0 of 8 pages, Reports & Taxes: 0 of 4 pages, Admin: 1 of 3 pages, or costs and margins."
+          "Money In & Out: 0 of 7 pages, Books: 0 of 8 pages, Reports & Taxes: 0 of 4 pages, Admin: 1 of 3 pages, or costs and margins."
       )
     ).toBeInTheDocument();
   });

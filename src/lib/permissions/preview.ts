@@ -31,6 +31,7 @@
  */
 
 import { navigationGroups } from '@/components/AppSidebar.nav';
+import { STRIPE_ACCOUNT_PATH } from '@/components/AppSidebar.nav.data';
 import { AREA_ROUTES, allowedPathsForAreas } from './routeAreas';
 import {
   AREA_DEFINITIONS,
@@ -129,11 +130,11 @@ function buildSummary(
   // Per sidebar group, how much of it this role reaches — "Books: 3 of 8
   // pages". A group the role fully reaches has nothing worth naming in the
   // "can't" half. The preview is the menu of the role, so the text and the
-  // preview give the same count. /help is open to each role.
+  // preview give the same count. /help is open to each role, and only the owner opens the Stripe account.
   const preview = buildNavPreview(grants);
   const blocked: string[] = [];
   for (const { label, items } of navigationGroups) {
-    const total = items.filter((item) => item.path !== '/help').length;
+    const total = items.filter((item) => item.path !== '/help' && item.path !== STRIPE_ACCOUNT_PATH).length;
     const reached = preview.find((group) => group.label === label)?.items.length ?? 0;
     if (reached < total) blocked.push(`${label}: ${reached} of ${total} pages`);
   }
@@ -165,6 +166,7 @@ function buildNavPreview(grants: Partial<Record<AreaKey, AreaLevel>>): NavPrevie
   // sidebar order (Main, Operations, Inventory, Accounting, Admin) for free.
   for (const row of AREA_DEFINITIONS) {
     const level = grants[row.key] ?? null;
+    if (row.path === STRIPE_ACCOUNT_PATH) continue; // The page accepts only the owner, so no menu of a custom role has it.
     if (level === null) continue; // a literal render of the sidebar this role gets — ungranted pages are absent, not decorated.
 
     let group = groups.find((g) => g.label === row.uiGroup);

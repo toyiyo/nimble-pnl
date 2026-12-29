@@ -45,7 +45,7 @@ The chef sees the Accounting group today (`src/components/AppSidebar.nav.ts:279`
 | Monthly entries | Post the monthly part of long costs | Assets > Monthly entries tab | 3 | O M A | "No schedule yet." | yes, shared |
 | Equipment review | Find purchases with the wrong category | Assets > Review tab | 3 | O M A | One line for each list | yes, shared |
 | Reconcile | Prove that the books agree with a statement | Banks > Reconcile button | 3 | O M A | "No account is reconciled yet." | yes, shared |
-| Month close | Lock a finished month | Banks > Reconciliation tab | 3 | O closes. M A read | "No complete month has activity yet." | yes, shared |
+| Month close | Lock a finished month | Banks > Reconciliation tab | 3 | O closes. M A read | The last month, open, also with no entry in the books (`get_close_months`) | yes, shared |
 | Statements | See if you make money | Accounting > Statements | 2 | O M A C | Rows of zero | yes |
 | Report by brand | Compare two brands in one store | Statements > By Brand tab | 3 | O M A | "This restaurant has no brands" | branch `claude/brand-setup-guide` |
 | Tax package | Download the year for the tax preparer | Accounting > Tax Package | 2 | O M A T | A full page | **no** |
@@ -70,7 +70,7 @@ dashboard. So each feature is one click away from the home page.
 | Group | Entries (path) |
 |---|---|
 | Main | Dashboard, **Accounting** (`/accounting`), then the entries of today |
-| Money In & Out | Banks (`/banking`), Bank Transactions (`/transactions`), Card Deposits (`/banking/deposit-match`), Expenses (`/expenses`), Print Checks (`/print-checks`), Customers (`/customers`), Invoices (`/invoices`), Stripe Account (`/stripe-account`) |
+| Money In & Out | Banks (`/banking`), Bank Transactions (`/transactions`), Card Deposit Match (`/banking/deposit-match`), Expenses (`/expenses`), Print Checks (`/print-checks`), Customers (`/customers`), Invoices (`/invoices`), Stripe Account (`/stripe-account`) |
 | Books | Categories & Accounts (`/chart-of-accounts`), Sales Posting (`/banking/sales-posting`), Payroll in the Books (`/payroll/books`), Loans (`/loans`), Assets & Equipment (`/assets`), Journal Entries (`/journal-entries`), Reconcile (`/banking/reconcile`), Month Close (`/banking/month-close`) |
 | Reports & Taxes | Profit & Loss (`/financial-statements`), Budget & Run Rate (`/budget`), Cash & Spending (`/financial-intelligence`), Tax Package (`/tax-package`) |
 
@@ -103,9 +103,14 @@ A page can need more than one area. `AreaRoute` gets `alsoNeeds`. The menu shows
 | `/payroll/books` | payroll, transactions |
 
 - Each path is already open today by its parent page, so no role gets a new page, except `/loans` and `/accounting`.
-- The accountant holds no sales area, so the accountant gets no Card Deposits entry.
+- The accountant holds no sales area, so the accountant gets no Card Deposit Match entry.
 - The tax preparer keeps one page. The home page and its functions refuse the tax preparer.
-- The chef loses the accounting groups. The pages have no data for a chef.
+- The chef keeps Budget & Run Rate, because each member can read the operating costs (`supabase/migrations/20260126013845_*.sql:49`).
+  The chef loses the other accounting pages. The chef holds no capability for them.
+- The two operations manager roles see no accounting page, as before. The menu filters on the groups and on the path of the home page, not on one label.
+- The accountant menu comes from the same data. `COLLABORATOR_ROUTES` gets the same paths, and the landing page stays `/transactions`.
+- A role can type a URL that its menu does not show. So `/accounting`, `/loans`, `/banking/reconcile` and `/banking/month-close` check the capabilities and show "You cannot open ...".
+- The preview in the role editor shows the same pages as the menu.
 - Only the owner sees Stripe Account, because the page sends each other role away (`src/pages/StripeAccountManagement.tsx:38`).
 - The plan limits stay. `/loans` uses the gate `assets`. The reconcile and month close pages use the gate `banking`.
   The checklist shows a locked step with the plan name and a link to the plans.
@@ -115,12 +120,12 @@ A page can need more than one area. `AreaRoute` gets `alsoNeeds`. The menu shows
 `/accounting` becomes the home page. The bank list of the old page is on `/banking`, which has all its functions.
 
 1. **Set up your books.** One row for each step: what it does, why it matters, the time, the state and one button.
-2. **This month.** What needs attention now. It goes above the checklist when no required step stays open.
+2. **This month.** What needs attention now. It goes above the checklist when something waits, or when the setup is complete.
 3. **All accounting pages.** One line in plain words for each page that the role can open.
 
 | # | Step | State "done" | Optional |
 |---|---|---|---|
-| 1 | Create your categories | An active account exists | |
+| 1 | Create your categories | An active account exists (the owner or the accountant does it) | |
 | 2 | Link your bank accounts | A bank is linked, or a bank line exists | |
 | 3 | Make rules for repeated bank lines | An active rule for bank lines exists | |
 | 4 | Enter your opening balances | An active opening entry exists | |
@@ -133,6 +138,11 @@ A page can need more than one area. `AreaRoute` gets `alsoNeeds`. The menu shows
 | 11 | Close a month | A closed month exists | |
 
 No step has a manual check mark. A step that the role cannot open does not show.
+Step 5 is optional while the store has no register sale. A step that the plan locks does not count.
+When each needed step of the user is done, the list closes to one line.
+
+Each section has its own loading, error and empty state. An error never shows as "Not done".
+Each visit to the page reads the state again, because the user finishes the steps on other pages.
 
 ## Data
 
@@ -146,14 +156,17 @@ that stops at the first row. `has_payroll` is NULL without `view:payroll`, and `
 | Key | Meaning | Source |
 |---|---|---|
 | `lines_to_review` | Bank lines with no category, counted up to 100 | the filter of `count_bank_transactions_for_review` |
-| `loan_payments` | Payments that wait for a split | `get_loan_payment_candidates`, only with an active loan |
-| `sales_days` | Register days that wait for a person | `pos_sales_days`, status `waiting%` |
-| `monthly_entries` | Months of depreciation or other schedules to post | `get_monthly_entry_summary` |
-| `statement_banks` | Linked accounts with no completed statement for the last month | `reconciliation_banks` |
-| `open_month` | The oldest complete month that is not closed | `get_close_months` |
+| `loan_payments` | Bank lines that wait for a split. A line that fits two loans counts one time | `get_loan_payment_candidates` |
+| `sales_days` | Register days that wait for a person | `pos_sales_days`, status `waiting%` or `error` |
+| `monthly_entries` | Months of depreciation or other schedules to post | `get_monthly_entry_summary`, only months with `due_count > 0`. NULL without `view:assets` |
+| `statement_banks` | Linked accounts with no completed statement for the last month | `reconciliation_banks`: open banks with a line before this month, each account one time, and `reconciliation_covers` is `no` |
+| `open_month` | The oldest complete month that is not closed, in the last 60 months | `get_close_months`. NULL when the store has no journal entry |
 
 Both are `STABLE SECURITY DEFINER` with a fixed `search_path`. Both call `ledger_assert_access(..., 'view:transactions')`
-first, refuse a tax preparer, and are closed to `PUBLIC` and `anon`. They read only. Migration `20261230010000`.
+first, call `refuse_tax_preparer`, and are closed to `PUBLIC` and `anon`. They read only. Migration `20261230010000`.
+The migration also moves the rows of `area_catalog` to the new groups, so the catalog and the menu agree.
+
+With 40,000 bank lines, 40,000 entries and 200 open loan payments, the first function takes 5 ms and the second takes 140 ms.
 
 TLA+: not applicable. The functions only read, and there is no new writer.
 
@@ -172,7 +185,11 @@ TLA+: not applicable. The functions only read, and there is no new writer.
 - The split part of the rule dialog always says: "A rule splits each payment with the same percentages or amounts. The
   interest part of a loan payment changes each month." with a link to Loans.
 - The hint shows only when the role can open the target. It changes no data. It is one line of text, not a pop-up.
-- The button gives the lender and the amount to `/loans` in the router state, not in the URL.
+- The button opens `/loans?line=<id>`. The page reads the line, then:
+  - with no loan, it opens the form with the lender and the amount;
+  - with a line that fits a loan, it opens the split;
+  - with a line that fits no loan, it says which field of the loan to fill in.
+- `line` and `add` leave the URL after the use, so a refresh does not open the form again. `open=rules` leaves it when the dialog closes.
 
 ## "What is this page for?"
 
@@ -181,9 +198,23 @@ the purpose, one example with invented numbers, the accounting words of the page
 A test checks that each accounting page has a text and that each article exists. The user can close the box. The
 browser keeps this choice for each page. It holds no business data.
 
-Five features get a new help article: accounting home, loans, sales posting and card deposits, payroll in the books, journal entries.
+Six topics get a new help article: accounting home, loans, sales posting and card deposits, payroll in the books, journal entries, tax package.
+
+### URL rules
+
+- An unknown tab, or a tab that the role cannot open, shows the first tab.
+- A change of the tab keeps the other parameters and replaces the history entry.
+- A dashboard link that sends `location.state` to Banking still sets the tab.
+
+### Menu behavior
+
+- A group trigger is a real button, so the keyboard opens it. Its name is "Books pages", because a group and a page can have the same name.
+- A group opens when a link opens one of its pages.
 
 ## Decided trade-offs
+
+- **The hint opens the page in the same tab.** A category that the user selected but did not save is lost. The split of the loan
+  sets the categories, so this choice has no use after it. A new tab does not work well in the phone app.
 
 - **The report by brand uses the page URL without the tab.** Branch `claude/brand-setup-guide` changes the tabs of
   `FinancialStatements.tsx`. This branch adds only the purpose box to that file.

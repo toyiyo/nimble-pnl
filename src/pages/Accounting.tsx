@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 import { AttentionList } from '@/components/accounting-guide/AttentionList';
 import { NoAccess } from '@/components/accounting-guide/NoAccess';
 import { PageDirectory } from '@/components/accounting-guide/PageDirectory';
@@ -8,7 +10,6 @@ import { PageHeader } from '@/components/PageHeader';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { Calculator } from 'lucide-react';
-import { Link } from 'react-router-dom';
 
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { useAccountingAttention, useAccountingPages, useAccountingSetup } from '@/hooks/useAccountingGuide';
@@ -33,7 +34,7 @@ export default function Accounting() {
   const { role, hasCapability } = usePermissions();
   const { hasFeature } = useSubscription();
   const { groups, canOpen, canOpenHome } = useAccountingPages();
-  const setup = useAccountingSetup();
+  const setup = useAccountingSetup({ eachVisit: true });
   const attention = useAccountingAttention();
 
   if (loading) return <div className="p-4 md:p-8"><LoadingSections /></div>;

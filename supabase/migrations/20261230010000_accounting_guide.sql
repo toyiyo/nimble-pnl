@@ -18,8 +18,9 @@ RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'publi
 BEGIN
   PERFORM accounting_guide_assert_access(p_restaurant_id);
   RETURN jsonb_build_object(
-    'has_accounts', EXISTS (
-      SELECT 1 FROM chart_of_accounts WHERE restaurant_id = p_restaurant_id AND is_active),
+    -- NULL: the role cannot read this fact.
+    'has_accounts', CASE WHEN user_has_capability(p_restaurant_id, 'view:chart_of_accounts') THEN EXISTS (
+      SELECT 1 FROM chart_of_accounts WHERE restaurant_id = p_restaurant_id AND is_active) END,
     'has_bank', EXISTS (
         SELECT 1 FROM connected_banks WHERE restaurant_id = p_restaurant_id AND status <> 'disconnected')
       OR EXISTS (SELECT 1 FROM bank_transactions WHERE restaurant_id = p_restaurant_id),
@@ -35,7 +36,6 @@ BEGIN
       SELECT 1 FROM unified_sales WHERE restaurant_id = p_restaurant_id),
     'has_sales_posting', EXISTS (
       SELECT 1 FROM sales_posting_settings WHERE restaurant_id = p_restaurant_id),
-    -- NULL: the role cannot read this fact.
     'has_payroll', CASE WHEN user_has_capability(p_restaurant_id, 'view:payroll') THEN EXISTS (
       SELECT 1 FROM payroll_imports WHERE restaurant_id = p_restaurant_id AND status = 'posted') END,
     'has_loan', EXISTS (

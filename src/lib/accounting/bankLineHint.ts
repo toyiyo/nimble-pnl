@@ -73,7 +73,7 @@ export function hintText(
       };
     case 'equipment':
       return {
-        text: 'This looks like equipment. Add it to your equipment list, and the app spreads the price over the years that you use it.',
+        text: 'This looks like equipment. If it is not in your equipment list, add it. The app then spreads the price over the years that you use it.',
         button: 'Add the equipment',
         page: '/assets',
         path: '/assets?add=1',

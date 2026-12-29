@@ -9,25 +9,25 @@ loan payment, and did not know that a loan record exists.
 
 | # | What exists | Where |
 |---|---|---|
-| 1 | One flat Accounting group with 14 items. | `src/components/AppSidebar.nav.data.ts:96` |
-| 2 | Loans, Monthly entries and Review are tabs in `useState`. No link opens them. | `src/pages/Assets.tsx:55`, `src/pages/Assets.tsx:118` |
-| 3 | The page header of Assets does not name loans. | `src/pages/Assets.tsx:251` |
+| 1 | One flat Accounting group with 14 items. | `src/components/AppSidebar.nav.data.ts:94` |
+| 2 | Loans, Monthly entries and Review are tabs in `useState`. No link opens them. | `src/pages/Assets.tsx:55`, `src/pages/Assets.tsx:121` |
+| 3 | The page header of Assets does not name loans. | `src/pages/Assets.tsx:248` |
 | 4 | The Banking tab and the Reconcile and Rules dialogs are in `useState`. | `src/pages/Banking.tsx:49` |
-| 5 | `/accounting` is an older copy of the bank list. No menu item opens it. | `src/App.tsx:404`, `src/pages/Accounting.tsx:18` |
-| 6 | The setup drawer has 7 steps and no accounting step. | `src/hooks/useOnboardingStatus.ts:258` |
+| 5 | `/accounting` is an older copy of the bank list. No menu item opens it. | `src/App.tsx:459`, `src/pages/Accounting.tsx:18` |
+| 6 | The setup drawer has 7 steps and no accounting step. | `src/hooks/useOnboardingStatus.ts:272` |
 | 7 | No accounting page links to its help article. | `src/lib/helpContent.ts:217` is read only by `src/pages/Help/` |
-| 8 | A split rule accepts a percentage or a fixed amount. Neither fits a loan: the interest part changes each month. | `src/components/banking/SplitCategoryInput.tsx:73` |
+| 8 | A split rule accepts a percentage or a fixed amount. Neither fits a loan: the interest part changes each month. | `src/components/banking/SplitCategoryInput.tsx:56` |
 
 Item 8 corrects the request, which said that a rule splits only by a percentage.
 
 ## Audit
 
 Clicks start at the dashboard of an owner on a computer. The menu groups are closed there
-(`src/components/AppSidebar.tsx:248`), so the group is one click. On a phone, add one click to open the menu.
+(`src/components/AppSidebar.tsx:196`), so the group is one click. On a phone, add one click to open the menu.
 
 Roles: O owner, M manager, A accountant, T tax preparer, C chef. A custom role sees a page when it holds the area.
-The chef sees the Accounting group today (`src/components/AppSidebar.nav.ts:322`), but holds no accounting right
-(`src/lib/permissions/definitions.ts:214`).
+The chef sees the Accounting group today (`src/components/AppSidebar.nav.ts:279`), but holds no accounting right
+(`src/lib/permissions/definitions.ts:211`).
 
 | Feature | Job in plain words | How a user finds it today | Clicks | Roles | An empty page says | Help article |
 |---|---|---|---|---|---|---|
@@ -77,7 +77,7 @@ dashboard. So each feature is one click away from the home page.
 - Each old URL stays. `/accounting/banks` opens `/banking`.
 - The role editor builds its groups from this data (`src/lib/permissions/areas.ts:411`), so it gets the same groups.
 - `AREA_PRIORITY` picks the landing page of a custom role. It now comes from `PAGE_AREAS`, so no role gets a different landing page.
-- The item with the longest matching path is active. Today `/banking/sales-posting` also marks Banks (`src/components/AppSidebar.tsx:121`).
+- The item with the longest matching path is active. Today `/banking/sales-posting` also marks Banks (`src/components/AppSidebar.tsx:108`).
 
 ### URLs for the hidden views
 

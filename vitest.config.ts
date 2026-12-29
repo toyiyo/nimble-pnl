@@ -11,6 +11,12 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
+    // The committed .env has the production address. Port 9 has no server, so a
+    // test that does not mock the Supabase client cannot reach a real project.
+    env: {
+      VITE_SUPABASE_URL: 'http://127.0.0.1:9',
+      VITE_SUPABASE_ANON_KEY: 'test-anon-key',
+    },
     setupFiles: [path.resolve(__dirname, 'tests/setup.ts')],
     include: ['tests/unit/**/*.test.{ts,tsx}', 'tests/perf/**/*.test.{ts,tsx}'],
     exclude: ['node_modules', 'dist', 'tests/e2e/**'],

@@ -67,7 +67,7 @@ export const useToastSalesAdapter = (restaurantId: string | null): POSAdapter =>
       const syncEnd = endDate || new Date().toISOString().split('T')[0];
       const syncStart = startDate || new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
-      const { data, error } = await supabase.rpc('sync_toast_to_unified_sales' as any, {
+      const { data, error } = await supabase.rpc('sync_toast_to_unified_sales', {
         p_restaurant_id: restaurantId,
         p_start_date: syncStart,
         p_end_date: syncEnd
@@ -85,11 +85,11 @@ export const useToastSalesAdapter = (restaurantId: string | null): POSAdapter =>
       }
 
       return syncedCount;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error syncing Toast sales:', error);
       toast({
         title: "Error syncing sales",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return 0;

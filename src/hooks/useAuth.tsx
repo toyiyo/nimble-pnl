@@ -1,20 +1,25 @@
 import { useState, useEffect, createContext, useContext, ReactNode, useCallback } from 'react';
 import { User, Session } from '@supabase/supabase-js';
+import type { Subscription } from '@supabase/supabase-js';
 import posthog from 'posthog-js';
 import { supabase } from '@/integrations/supabase/client';
 import { Capacitor } from '@capacitor/core';
 import { recordAuthEvents } from '@/lib/analytics';
 import { postAuthRedirectPath } from '@/lib/oauthReturnPath';
 
+interface AuthActionError {
+  message: string;
+}
+
 interface AuthContextType {
   user: User | null;
   session: Session | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<{ error: any }>;
-  signUp: (email: string, password: string, fullName: string) => Promise<{ error: any }>;
+  signIn: (email: string, password: string) => Promise<{ error: AuthActionError | null }>;
+  signUp: (email: string, password: string, fullName: string) => Promise<{ error: AuthActionError | null }>;
   signOut: () => Promise<void>;
-  resetPassword: (email: string) => Promise<{ error: any }>;
-  updatePassword: (newPassword: string) => Promise<{ error: any }>;
+  resetPassword: (email: string) => Promise<{ error: AuthActionError | null }>;
+  updatePassword: (newPassword: string) => Promise<{ error: AuthActionError | null }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -63,7 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    let subscription: any = null;
+    let subscription: Subscription | null = null;
     let isMounted = true;
 
     const initializeAuth = async () => {
@@ -220,7 +225,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         console.log('Supabase signOut failed (continuing anyway):', e);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Sign out exception:', error);
       // Even on error, clear the state.
       setSession(null);

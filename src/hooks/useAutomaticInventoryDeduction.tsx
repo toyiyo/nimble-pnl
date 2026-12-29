@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { DeductionResult } from '@/hooks/useInventoryDeduction';
 import { safeTz, toBusinessDay } from '@/lib/restaurantClock';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 
@@ -13,11 +14,7 @@ interface BatchSale {
   sale_time?: string;
 }
 
-interface DeductionResponse {
-  recipe_name: string;
-  ingredients_deducted: any[];
-  total_cost: number;
-}
+type DeductionResponse = Pick<DeductionResult, 'recipe_name' | 'ingredients_deducted' | 'total_cost'>;
 
 export const useAutomaticInventoryDeduction = () => {
   const { toast } = useToast();
@@ -90,7 +87,7 @@ export const useAutomaticInventoryDeduction = () => {
       }
 
       return results;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Batch deduction error:', error);
       toast({
         title: "Deduction Error", 
@@ -147,7 +144,7 @@ export const useAutomaticInventoryDeduction = () => {
         await processBatchDeductions(salesToProcess);
       }
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Auto deduction setup error:', error);
     }
   }, [selectedRestaurant?.restaurant_id, autoDeductionEnabled, processBatchDeductions, tz]);

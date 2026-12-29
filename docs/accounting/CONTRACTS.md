@@ -115,7 +115,7 @@ source. The empty qualifier is the default.
 
 | Owner | Roles |
 |---|---|
-| 2 | `sales`, `discounts`, `refunds`, `sales_tax_payable`, `tips_payable`, `gift_card_liability`, `card_receivable`, `cash_receivable`, `delivery_receivable`, `card_fees`, `cash_over_short` |
+| 2 | `sales`, `discounts`, `refunds`, `sales_tax_payable`, `tips_payable`, `gift_card_liability`, `card_receivable`, `cash_receivable`, `delivery_receivable`, `customer_deposits`, `customer_receivable`, `card_fees`, `cash_over_short` |
 | 4 | `transfer_clearing` |
 | 5 | `opening_balance_equity`, `retained_earnings` |
 | 6 | `bank_interest_income`, `bank_fees` |
@@ -134,7 +134,8 @@ resolve_segment(p_restaurant_id uuid, p_account_id uuid, p_transaction_id uuid =
 ```
 
 - The base returns NULL. Package 9 replaces the body and keeps the argument names.
-- The order is: user choice, rule, register item, account default, Shared.
+- The order is: user choice, rule, source of the line, account default, Shared. The source of a sale is its item, its category or its
+  register (`ledger_segment_items`). The source of a bank line is its payee or its bank account (`ledger_segment_bank_sources`).
 - `bank_transaction_splits.segment_id` is an explicit choice. When it is set, use
   it and do not call `resolve_segment`. Then one bill can hold two brands on
   the same account.
@@ -198,6 +199,15 @@ It is not open to clients.
 
 - The caller sets `is_categorized`, `category_id`, `is_split` and the split rows.
 - A bank line of 0.00 returns `{"action": "none"}`. An excluded line is refused.
+- `bank_feed_apply_line` applies a change that Stripe reports. For a new amount, it posts the entry again.
+  For a `void` line, it reverses the entry and excludes the line. A change of only the status, the date or
+  the text applies to each line. For a new amount or a cancel, the sync and the owner repair add these
+  lines to `bank_feed_changes` and do not change them:
+  - a line with a split or a match
+  - a line in a transfer
+  - a line with a reconciled mark
+  - a line in a closed month
+- No code can undo the exclude of a line with the status `void` (`LG042`).
 - A post by a person on a transfer line reverses the transfer and frees both lines.
   A post with the source `rule` or `ai` on a transfer line is refused.
 

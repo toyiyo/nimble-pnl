@@ -100,6 +100,8 @@ export function AiChatBubble() {
       style={{ left: position.x, top: position.y }}
       className={cn(
         'fixed z-[100] touch-none select-none',
+        // An open dialog fills a phone screen, and the bubble takes no click then. Do not cover its buttons.
+        'max-sm:[body[data-scroll-locked]_&]:hidden',
         'w-12 h-12 rounded-full',
         'bg-gradient-to-br from-primary to-primary/70',
         'shadow-lg shadow-primary/20',

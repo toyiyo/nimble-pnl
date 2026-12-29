@@ -17,6 +17,15 @@ interface SearchResult {
   link: string;
 }
 
+/** One raw result from the `web-search` edge function. The field names change with the search provider. */
+interface WebSearchResultItem {
+  title?: string;
+  snippet?: string;
+  content?: string;
+  url?: string;
+  link?: string;
+}
+
 export class ProductEnhancementService {
   private static cache = new Map<string, EnhancedProductData>();
 
@@ -120,7 +129,7 @@ export class ProductEnhancementService {
       
       if (searchData.results && Array.isArray(searchData.results)) {
         console.log('✅ Found', searchData.results.length, 'search results');
-        return searchData.results.map((result: any) => ({
+        return searchData.results.map((result: WebSearchResultItem) => ({
           title: result.title || '',
           snippet: result.snippet || result.content || '',
           link: result.url || result.link || ''

@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { format } from "date-fns";
+import type { JsPdfWithAutoTable } from "@/types/jspdfAutoTable";
 
 export interface PDFExportOptions {
   title: string;
@@ -196,7 +197,7 @@ export const generateFinancialReportPDF = (options: PDFExportOptions) => {
       margin: { left: 14 },
     });
 
-    yPosition = (doc as any).lastAutoTable.finalY + 10;
+    yPosition = (doc as JsPdfWithAutoTable).lastAutoTable.finalY + 10;
   }
 
   // Main Data Section
@@ -238,7 +239,7 @@ export const generateFinancialReportPDF = (options: PDFExportOptions) => {
     margin: { left: 14 },
   });
 
-  yPosition = (doc as any).lastAutoTable.finalY + 10;
+  yPosition = (doc as JsPdfWithAutoTable).lastAutoTable.finalY + 10;
 
   // Additional Sections
   if (options.additionalSections) {
@@ -284,7 +285,7 @@ export const generateFinancialReportPDF = (options: PDFExportOptions) => {
         margin: { left: 14 },
       });
 
-      yPosition = (doc as any).lastAutoTable.finalY + 10;
+      yPosition = (doc as JsPdfWithAutoTable).lastAutoTable.finalY + 10;
     });
   }
 

@@ -89,7 +89,7 @@ test('clock page offers notifications', async ({ page }) => {
   await page.goto('/employee/clock');
 
   await expect(page.getByText(`Welcome, ${user.fullName}`)).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText('Get a reminder when you forget to clock in or out.')).toBeVisible();
+  await expect(page.getByText('Enable notifications to know immediately when your shifts change')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Not now' })).toBeVisible();
 });

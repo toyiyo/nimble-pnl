@@ -2,7 +2,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from '@/integrations/supabase/types';
+import type { PostgrestResponse } from '@supabase/supabase-js';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { usePermissions } from '@/hooks/usePermissions';
 import { SUBSCRIPTION_FEATURES, SubscriptionTier } from '@/lib/subscriptionPlans';
 
 export interface OnboardingStep {
@@ -46,31 +48,49 @@ const onboardingTables = {
   products: 'products'
 } as const satisfies Record<string, keyof Database['public']['Tables']>;
 
-// Only the tables this hook counts. The union of every table name makes
+// Only the tables this hook reads. The union of every table name makes
 // `supabase.from(table)` hit TS2589 (type instantiation is excessively deep).
 type TableName = (typeof onboardingTables)[keyof typeof onboardingTables];
 
-const checkTableCount = async (
-  restaurantId: string, 
-  table: TableName, 
-  filters?: Record<string, string>
-): Promise<{ count: number | null; error: Error | null }> => {
-  // Select only 'id' for minimal data transfer, with count: 'exact' to get the count
-  // Use type assertion to avoid deep type instantiation issues with Supabase generics
-  const query = supabase.from(table).select('id', { count: 'exact', head: false }) as any;
-  
-  let result = await query.eq('restaurant_id', restaurantId).limit(1);
+// The part of the query builder that countRowsUpToLimit uses. The full builder
+// type over the TableName union is too deep for tsc (TS2589).
+interface RowQuery {
+  eq(column: string, value: string): RowQuery;
+  limit(count: number): PromiseLike<PostgrestResponse<{ id: string }>>;
+}
 
-  // Apply additional filters if provided
-  if (filters && Object.keys(filters).length > 0) {
-    const [[key, value]] = Object.entries(filters);
-    result = await query
-      .eq('restaurant_id', restaurantId)
-      .eq(key, value)
-      .limit(1);
+interface RowCheckOptions {
+  /** The number of rows that the step needs. */
+  limit?: number;
+  filters?: Record<string, string>;
+  /** False when the role cannot read the table. */
+  canRead?: boolean;
+}
+
+/**
+ * Count the rows of a restaurant, up to `limit`.
+ *
+ * Do not ask PostgREST for `count: 'exact'` here. The access policy runs for each
+ * row, so an exact count of a large table goes past the statement limit.
+ *
+ * Set `canRead` for a large table. The policy hides each row from a role without
+ * the right. `LIMIT` then finds no row, and the database reads the full table.
+ */
+const countRowsUpToLimit = async (
+  restaurantId: string,
+  table: TableName,
+  { limit = 1, filters = {}, canRead = true }: RowCheckOptions = {}
+): Promise<{ count: number; error: Error | null }> => {
+  if (!canRead) return { count: 0, error: null };
+
+  let query = supabase.from(table).select('id') as unknown as RowQuery;
+  query = query.eq('restaurant_id', restaurantId);
+  for (const [column, value] of Object.entries(filters)) {
+    query = query.eq(column, value);
   }
 
-  return { count: result.count ?? null, error: result.error as Error | null };
+  const { data, error } = await query.limit(limit);
+  return { count: data?.length ?? 0, error: error as Error | null };
 };
 
 /**
@@ -95,8 +115,13 @@ export function useOnboardingStatus(): OnboardingStatus {
   const restaurantId = getRestaurantId(selectedRestaurant);
   const isDev = import.meta.env.DEV;
 
+  // The same rights as the SELECT policies of the tables below.
+  const { hasCapability } = usePermissions();
+  const canViewInventory = hasCapability('view:inventory');
+  const canViewTransactions = hasCapability('view:transactions');
+
   const { data: status, isLoading, error, refetch } = useQuery({
-    queryKey: ['onboarding-status', restaurantId],
+    queryKey: ['onboarding-status', restaurantId, canViewInventory, canViewTransactions],
     queryFn: async () => {
       if (!restaurantId) {
         if (isDev) {
@@ -123,41 +148,49 @@ export function useOnboardingStatus(): OnboardingStatus {
           invitationResult,
           productResult
         ] = await Promise.all([
-          // 1. Collaborators (more than just the owner)
-          checkTableCount(restaurantId, onboardingTables.collaborators),
+          // 1. Collaborators. Two rows, because the step needs more than the owner.
+          countRowsUpToLimit(restaurantId, onboardingTables.collaborators, { limit: 2 }),
 
           // 2. Employees
-          checkTableCount(restaurantId, onboardingTables.employees),
+          countRowsUpToLimit(restaurantId, onboardingTables.employees),
 
           // 3. Recipes
-          checkTableCount(restaurantId, onboardingTables.recipes),
+          countRowsUpToLimit(restaurantId, onboardingTables.recipes),
 
           // 4. Receipt Imports (uploaded receipts)
-          checkTableCount(restaurantId, onboardingTables.receiptImports),
+          countRowsUpToLimit(restaurantId, onboardingTables.receiptImports),
 
           // 5. Inventory Reconciliations
-          checkTableCount(restaurantId, onboardingTables.inventoryReconciliations),
+          countRowsUpToLimit(restaurantId, onboardingTables.inventoryReconciliations),
           
           // 5b. Alternative: Inventory Transactions
-          checkTableCount(restaurantId, onboardingTables.inventoryTransactions),
+          countRowsUpToLimit(restaurantId, onboardingTables.inventoryTransactions, {
+            canRead: canViewInventory,
+          }),
           
           // 6. Bank Account (connected banks via Stripe)
-          checkTableCount(restaurantId, onboardingTables.connectedBanks),
+          countRowsUpToLimit(restaurantId, onboardingTables.connectedBanks),
           
           // 6b. Alternative: Bank Transactions (if statements were uploaded)
-          checkTableCount(restaurantId, onboardingTables.bankTransactions),
+          countRowsUpToLimit(restaurantId, onboardingTables.bankTransactions, {
+            canRead: canViewTransactions,
+          }),
             
           // 7. Specific POS Connections
-          checkTableCount(restaurantId, onboardingTables.squareConnections),
-          checkTableCount(restaurantId, onboardingTables.toastConnections),
-          checkTableCount(restaurantId, onboardingTables.cloverConnections),
-          checkTableCount(restaurantId, onboardingTables.shift4Connections),
+          countRowsUpToLimit(restaurantId, onboardingTables.squareConnections),
+          countRowsUpToLimit(restaurantId, onboardingTables.toastConnections),
+          countRowsUpToLimit(restaurantId, onboardingTables.cloverConnections),
+          countRowsUpToLimit(restaurantId, onboardingTables.shift4Connections),
 
           // 8. Invitations (Pending Collaborators)
-          checkTableCount(restaurantId, onboardingTables.invitations, { status: 'pending' }),
+          countRowsUpToLimit(restaurantId, onboardingTables.invitations, {
+            filters: { status: 'pending' },
+          }),
 
           // 9. Products (Inventory Items)
-          checkTableCount(restaurantId, onboardingTables.products)
+          countRowsUpToLimit(restaurantId, onboardingTables.products, {
+            canRead: canViewInventory,
+          })
         ]);
 
         // Check for errors
@@ -191,7 +224,7 @@ export function useOnboardingStatus(): OnboardingStatus {
         }
 
         // Helper to safely get count
-        const getCount = (res: any) => {
+        const getCount = (res: Awaited<ReturnType<typeof countRowsUpToLimit>>) => {
           if (res?.error) return 0;
           // Handle both null and undefined, default to 0
           return res?.count ?? 0;

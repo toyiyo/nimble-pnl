@@ -16,7 +16,7 @@ export interface ExpenseAlert {
   cta?: {
     label: string;
     route: string;
-    filters?: Record<string, any>;
+    filters?: Record<string, string | boolean>;
   };
 }
 

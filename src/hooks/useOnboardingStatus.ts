@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from '@/integrations/supabase/types';
+import type { PostgrestResponse } from '@supabase/supabase-js';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { SUBSCRIPTION_FEATURES, SubscriptionTier } from '@/lib/subscriptionPlans';
@@ -51,6 +52,13 @@ const onboardingTables = {
 // `supabase.from(table)` hit TS2589 (type instantiation is excessively deep).
 type TableName = (typeof onboardingTables)[keyof typeof onboardingTables];
 
+// The part of the query builder that countRowsUpToLimit uses. The full builder
+// type over the TableName union is too deep for tsc (TS2589).
+interface RowQuery {
+  eq(column: string, value: string): RowQuery;
+  limit(count: number): PromiseLike<PostgrestResponse<{ id: string }>>;
+}
+
 interface RowCheckOptions {
   /** The number of rows that the step needs. */
   limit?: number;
@@ -75,7 +83,7 @@ const countRowsUpToLimit = async (
 ): Promise<{ count: number; error: Error | null }> => {
   if (!canRead) return { count: 0, error: null };
 
-  let query = supabase.from(table).select('id') as any; // any: the Supabase generics are too deep for a table union (TS2589)
+  let query = supabase.from(table).select('id') as unknown as RowQuery;
   query = query.eq('restaurant_id', restaurantId);
   for (const [column, value] of Object.entries(filters)) {
     query = query.eq(column, value);
@@ -216,7 +224,7 @@ export function useOnboardingStatus(): OnboardingStatus {
         }
 
         // Helper to safely get count
-        const getCount = (res: any) => {
+        const getCount = (res: Awaited<ReturnType<typeof countRowsUpToLimit>>) => {
           if (res?.error) return 0;
           // Handle both null and undefined, default to 0
           return res?.count ?? 0;

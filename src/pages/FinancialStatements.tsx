@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { Card, CardContent } from '@/components/ui/card';
@@ -13,15 +13,24 @@ import { IncomeStatement } from '@/components/financial-statements/IncomeStateme
 import { BalanceSheet } from '@/components/financial-statements/BalanceSheet';
 import { CashFlowStatement } from '@/components/financial-statements/CashFlowStatement';
 import { TrialBalance } from '@/components/financial-statements/TrialBalance';
+import { SegmentEntryLine } from '@/components/ledger-segments/SegmentEntryLine';
+import { SegmentSetupDialog } from '@/components/ledger-segments/SegmentSetupDialog';
 import { SegmentStatement } from '@/components/ledger-segments/SegmentStatement';
 import { LedgerCheckDialog } from '@/components/accounting/LedgerCheckDialog';
 import { OpeningOverlapNotice } from '@/components/journal-entries/OpeningOverlapNotice';
 import { OperationsView } from '@/components/financial-statements/OperationsView';
 import { DateRangePicker } from '@/components/ui/date-range-picker';
+import { useLedgerSegments } from '@/hooks/useLedgerSegments';
+import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 import { useReconcileBalances } from '@/hooks/useReconcileBalances';
 import { useReconciliationCheck } from '@/hooks/useReconciliationCheck';
+import { tabName, type SetupStepId } from '@/lib/accounting/segmentSetup';
 import { monthRange } from '@/lib/reportDates';
+import { cn } from '@/lib/utils';
+
+const INCOME_TAB = 'income-statement';
+const SEGMENT_TAB = 'by-segment';
 
 const FinancialStatements = () => {
   const { selectedRestaurant, setSelectedRestaurant, restaurants, loading: restaurantsLoading, createRestaurant, canCreateRestaurant } = useRestaurantContext();
@@ -31,6 +40,28 @@ const FinancialStatements = () => {
   const dateRange = pickedRange ?? monthRange(tz);
   const { mutate: reconcileBalances, isPending: isReconciling } = useReconcileBalances();
   const { check } = useReconciliationCheck(selectedRestaurant?.restaurant_id);
+  const { hasCapability } = usePermissions();
+  const { data: segments = [], isSuccess: hasReadSegments, isError: segmentsFailed, refetch: readSegments } =
+    useLedgerSegments(selectedRestaurant?.restaurant_id);
+  const [pickedTab, setPickedTab] = useState(INCOME_TAB);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupStep, setSetupStep] = useState<SetupStepId | null>(null);
+  const setupOpener = useRef<Element | null>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  // Only a restaurant with names has the tab. A different restaurant can have none.
+  const hasSegments = segments.length > 0;
+  const tab = pickedTab === SEGMENT_TAB && !hasSegments ? INCOME_TAB : pickedTab;
+
+  const openSetup = (step: SetupStepId | null = null) => {
+    setSetupStep(step);
+    setupOpener.current = document.activeElement;
+    setSetupOpen(true);
+  };
+  const focusAfterSetup = () => {
+    const opener = setupOpener.current;
+    if (opener instanceof HTMLElement && opener.isConnected) return opener;
+    return tabsRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]') ?? null;
+  };
 
   const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
@@ -159,31 +190,35 @@ const FinancialStatements = () => {
       </Card>
 
       {/* Financial Statement Tabs */}
-      <Tabs defaultValue="income-statement" className="space-y-6">
-        <TabsList className="grid h-auto w-full grid-cols-2 md:grid-cols-6">
-          <TabsTrigger value="income-statement">Income Statement</TabsTrigger>
-          <TabsTrigger value="by-segment">By Brand</TabsTrigger>
+      <Tabs value={tab} onValueChange={setPickedTab} className="space-y-6" ref={tabsRef}>
+        <TabsList className={cn('grid h-auto w-full grid-cols-2', hasSegments ? 'md:grid-cols-6' : 'md:grid-cols-5')}>
+          <TabsTrigger value={INCOME_TAB}>Income Statement</TabsTrigger>
+          {hasSegments && <TabsTrigger value={SEGMENT_TAB}>{tabName(segments)}</TabsTrigger>}
           <TabsTrigger value="balance-sheet">Balance Sheet</TabsTrigger>
           <TabsTrigger value="cash-flow">Cash Flow</TabsTrigger>
           <TabsTrigger value="trial-balance">Trial Balance</TabsTrigger>
           <TabsTrigger value="operations">Operations</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="income-statement">
+        <TabsContent value={INCOME_TAB}>
           <IncomeStatement
             restaurantId={selectedRestaurant.restaurant_id}
             dateFrom={dateRange.from}
             dateTo={dateRange.to}
           />
+          {!hasSegments && (hasReadSegments || segmentsFailed) && (
+            <SegmentEntryLine hasFailed={segmentsFailed} onOpen={() => openSetup()} onRetry={() => readSegments()} />
+          )}
         </TabsContent>
 
-        <TabsContent value="by-segment">
+        <TabsContent value={SEGMENT_TAB}>
           <SegmentStatement
             key={selectedRestaurant.restaurant_id}
             restaurantId={selectedRestaurant.restaurant_id}
             restaurantName={selectedRestaurant.restaurant.name}
             dateFrom={dateRange.from}
             dateTo={dateRange.to}
+            onOpenSetup={openSetup}
           />
         </TabsContent>
 
@@ -219,6 +254,22 @@ const FinancialStatements = () => {
           />
         </TabsContent>
       </Tabs>
+
+      {/* Outside the tabs: the first saved name hides the line that opened it. */}
+      <SegmentSetupDialog
+        key={selectedRestaurant.restaurant_id}
+        open={setupOpen}
+        openAt={setupStep}
+        onOpenChange={setSetupOpen}
+        restaurantId={selectedRestaurant.restaurant_id}
+        segments={segments}
+        canEdit={hasCapability('edit:chart_of_accounts')}
+        focusAfterClose={focusAfterSetup}
+        onFinish={() => {
+          setPickedTab(SEGMENT_TAB);
+          setSetupOpen(false);
+        }}
+      />
     </div>
   );
 };

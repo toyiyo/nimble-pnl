@@ -4,6 +4,9 @@
  * puts the rows in a table. It adds nothing up.
  */
 
+import { formatDateOnly } from '@/lib/dateOnly';
+import { joinWords } from '@/lib/salesPostingSetup';
+
 export type SegmentRowType = 'heading' | 'account' | 'total' | 'share' | 'blank' | 'not_in_layout' | 'reconciliation';
 export type SegmentColumnType = 'segment' | 'shared' | 'total';
 
@@ -95,5 +98,25 @@ export function pivotSegmentRows(rows: readonly SegmentExportRow[]): SegmentStat
     lines: [...lines.values()],
     shares: shareList,
     undividedMonths: shareList.filter((share) => share.cells.shared?.amount === 1).map((share) => share.month),
+  };
+}
+
+/** "2026-05" becomes "May 2026". */
+export const monthName = (month: string) => formatDateOnly(`${month}-01`, 'MMMM yyyy');
+export const monthNames = (months: readonly string[]) => joinWords(months.map(monthName));
+
+/**
+ * The two reasons for a month that is not divided. withoutBrand: the month has sales, but
+ * no sale has a brand. withoutSales: the sales of the brands are zero or less.
+ */
+export function undividedCauses({ shares, undividedMonths, columns }: SegmentStatementData): { withoutBrand: string[]; withoutSales: string[] } {
+  const brands = columns.filter((column) => column.type === 'segment');
+  const isUnbranded = (month: string) => {
+    const cells = shares.find((share) => share.month === month)?.cells ?? {};
+    return (cells.shared?.direct ?? 0) > 0 && brands.every(({ key }) => (cells[key]?.direct ?? 0) === 0);
+  };
+  return {
+    withoutBrand: undividedMonths.filter(isUnbranded),
+    withoutSales: undividedMonths.filter((month) => !isUnbranded(month)),
   };
 }

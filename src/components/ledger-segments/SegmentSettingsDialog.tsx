@@ -7,44 +7,51 @@ import { Settings2 } from 'lucide-react';
 
 import { SEGMENT_KIND_LABELS, segmentKind, type LedgerSegment } from '@/hooks/useLedgerSegments';
 
+import { kindWords } from '@/lib/accounting/segmentSetup';
+
+import { BankAccountsPanel } from './BankAccountsPanel';
+import { CostsPanel } from './CostsPanel';
 import { ExportLayoutPanel } from './ExportLayoutPanel';
+import { PastEntriesPanel } from './PastEntriesPanel';
+import { RegistersPanel } from './RegistersPanel';
 import { SegmentListPanel } from './SegmentListPanel';
-import { SegmentRetagPanel } from './SegmentRetagPanel';
-import { SegmentAccountsPanel, SegmentItemsPanel, SegmentRulesPanel } from './SegmentSourcePanels';
+import { SegmentAccountsPanel, SegmentRulesPanel } from './SegmentSourcePanels';
 
 interface SegmentSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   restaurantId: string;
   segments: readonly LedgerSegment[];
-  start: string;
-  end: string;
 }
 
-export function SegmentSettingsDialog({ open, onOpenChange, restaurantId, segments, start, end }: SegmentSettingsDialogProps) {
+export function SegmentSettingsDialog({ open, onOpenChange, restaurantId, segments }: SegmentSettingsDialogProps) {
   const [tab, setTab] = useState('names');
+  const words = kindWords(segments);
   const names = SEGMENT_KIND_LABELS[segmentKind(segments)];
   const tabs = [
     { value: 'names', label: names.many, content: <SegmentListPanel restaurantId={restaurantId} segments={segments} /> },
-    { value: 'items', label: 'Register items', content: <SegmentItemsPanel restaurantId={restaurantId} segments={segments} /> },
-    { value: 'accounts', label: 'Accounts', content: <SegmentAccountsPanel restaurantId={restaurantId} segments={segments} /> },
+    { value: 'registers', label: 'Registers', content: <RegistersPanel restaurantId={restaurantId} segments={segments} showAllRegisters /> },
+    { value: 'banks', label: 'Bank accounts', content: <BankAccountsPanel restaurantId={restaurantId} segments={segments} /> },
+    { value: 'costs', label: 'Suppliers and fees', content: <CostsPanel restaurantId={restaurantId} segments={segments} /> },
+    { value: 'accounts', label: 'Ledger accounts', content: <SegmentAccountsPanel restaurantId={restaurantId} segments={segments} /> },
     { value: 'rules', label: 'Rules', content: <SegmentRulesPanel restaurantId={restaurantId} segments={segments} /> },
-    { value: 'past', label: 'Past entries', content: <SegmentRetagPanel restaurantId={restaurantId} start={start} end={end} /> },
-    { value: 'layout', label: 'Export layout', content: <ExportLayoutPanel restaurantId={restaurantId} segments={segments} /> },
+    { value: 'past', label: 'Past entries', content: <PastEntriesPanel restaurantId={restaurantId} segments={segments} /> },
+    { value: 'layout', label: 'Excel layout', content: <ExportLayoutPanel restaurantId={restaurantId} segments={segments} /> },
   ];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[80vh] max-w-2xl flex-col gap-0 border-border/40 p-0">
-        <DialogHeader className="px-6 pt-6 pb-4">
+      <DialogContent className="flex h-dvh max-h-dvh max-w-2xl flex-col gap-0 border-border/40 p-0 sm:h-[80vh] sm:max-h-[80vh]">
+        <DialogHeader className="px-6 pt-6 pb-4 pr-12">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted/50">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted/50">
               <Settings2 className="h-5 w-5 text-foreground" />
             </div>
             <div className="text-left">
-              <DialogTitle className="text-[17px] font-semibold text-foreground">{names.one} settings</DialogTitle>
+              <DialogTitle className="text-[17px] font-semibold text-foreground">All {words.one} settings</DialogTitle>
               <DialogDescription className="mt-0.5 text-[13px] text-muted-foreground">
-                The order is: your choice on a transaction, a rule, a register item, the account default, Shared.
+                The setup guide is enough for most owners. If two choices do not agree, your choice on a transaction wins.
+                Then the order is: a rule, the register item or the supplier, the register or the bank account, the ledger account.
               </DialogDescription>
             </div>
           </div>

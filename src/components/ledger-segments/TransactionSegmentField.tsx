@@ -7,6 +7,8 @@ import {
 } from '@/hooks/useLedgerSegments';
 import { usePermissions } from '@/hooks/usePermissions';
 
+import { sharedLabel } from '@/lib/accounting/segmentSetup';
+
 import { SegmentSelect } from './SegmentSelect';
 
 interface TransactionSegmentFieldProps {
@@ -38,7 +40,7 @@ export function TransactionSegmentField({ restaurantId, transactionId, isSplit }
           <p className="text-[14px] font-medium text-foreground">{label}</p>
           <ul className="space-y-1 text-[13px] text-muted-foreground">
             {lines.map((line) => (
-              <li key={`${line.account_id}-${line.segment_id ?? 'shared'}`}>{line.account_name}: {line.segment_name ?? 'Shared'}</li>
+              <li key={`${line.account_id}-${line.segment_id ?? 'shared'}`}>{line.account_name}: {line.segment_name ?? sharedLabel(segments)}</li>
             ))}
           </ul>
           <p className="text-[13px] text-muted-foreground">Change it on the split screen.</p>
@@ -62,7 +64,7 @@ export function TransactionSegmentField({ restaurantId, transactionId, isSplit }
               id={id}
               segments={segments}
               ariaLabel={`${label} of ${line.account_name}`}
-              noneLabel={line.is_user_choice ? 'Automatic' : `Automatic (${line.segment_name ?? 'Shared'})`}
+              noneLabel={line.is_user_choice ? 'Automatic' : `Automatic (${line.segment_name ?? sharedLabel(segments)})`}
               value={line.is_user_choice ? line.segment_id : undefined}
               disabled={setSegment.isPending || !hasCapability('edit:transactions')}
               // One line: the choice also applies after a change of the category.

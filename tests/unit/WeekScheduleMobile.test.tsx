@@ -20,6 +20,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WeekScheduleMobile } from '@/components/scheduling/WeekScheduleMobile';
 import type { WeekAvailabilitySummary } from '@/lib/effectiveAvailability';
 import type { EmployeeWeekTimeOff } from '@/lib/scheduleTimeOff';
+import type { HourException } from '@/lib/hourExceptions';
 import type { Employee, Shift } from '@/types/scheduling';
 
 vi.mock('@/contexts/RestaurantContext', () => ({
@@ -98,6 +99,23 @@ function defaultProps() {
     onEditShift: vi.fn(),
     onDeleteShift: vi.fn(),
     onToggleSelectShift: vi.fn(),
+    exceptionsByDay: new Map<string, HourException>(),
+    restaurantToday: '2026-07-15',
+  };
+}
+
+function makeException(overrides: Partial<HourException> & { exception_date: string }): HourException {
+  return {
+    id: `ex-${overrides.exception_date}`,
+    restaurant_id: 'r1',
+    kind: 'closed',
+    open_time: null,
+    close_time: null,
+    label: null,
+    created_by: null,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...overrides,
   };
 }
 
@@ -261,5 +279,92 @@ describe('WeekScheduleMobile — employee card', () => {
     const props = { ...defaultProps(), employees: [] };
     render(<WeekScheduleMobile {...props} />);
     expect(screen.getByText('No team members to show.')).toBeInTheDocument();
+  });
+});
+
+describe('WeekScheduleMobile — restaurant today and hour exceptions', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 6, 15, 12, 0, 0)); // browser today: Wed Jul 15
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('marks the restaurant today, not the browser today, with aria-current="date"', () => {
+    const props = { ...defaultProps(), restaurantToday: '2026-07-16' };
+    render(<WeekScheduleMobile {...props} />);
+    const current = screen.getAllByRole('button').filter((b) => b.getAttribute('aria-current') === 'date');
+    expect(current).toHaveLength(1);
+    expect(within(current[0]).getByText('16')).toBeInTheDocument();
+    expect(screen.getAllByTestId('mobile-today-dot')).toHaveLength(1);
+  });
+
+  it('shows no today mark when the restaurant today is outside the week', () => {
+    const props = { ...defaultProps(), restaurantToday: '2026-08-01' };
+    render(<WeekScheduleMobile {...props} />);
+    const current = screen.getAllByRole('button').filter((b) => b.getAttribute('aria-current') === 'date');
+    expect(current).toHaveLength(0);
+    expect(screen.queryByTestId('mobile-today-dot')).not.toBeInTheDocument();
+  });
+
+  it('adds the exception text to the day button aria-label', () => {
+    const props = {
+      ...defaultProps(),
+      exceptionsByDay: new Map([
+        ['2026-07-16', makeException({ exception_date: '2026-07-16' })],
+        ['2026-07-17', makeException({ exception_date: '2026-07-17', kind: 'early_close', close_time: '15:00:00' })],
+      ]),
+    };
+    render(<WeekScheduleMobile {...props} />);
+    expect(screen.getByRole('button', { name: 'Thu 16, Closed' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fri 17, Closes 3:00 PM' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Wed 15' })).toBeInTheDocument();
+  });
+
+  it('shows a bar mark with the kind color under a day with an exception', () => {
+    const props = {
+      ...defaultProps(),
+      exceptionsByDay: new Map([
+        ['2026-07-16', makeException({ exception_date: '2026-07-16' })],
+        ['2026-07-18', makeException({ exception_date: '2026-07-18', kind: 'late_open', open_time: '14:00:00' })],
+      ]),
+    };
+    render(<WeekScheduleMobile {...props} />);
+    const thu = screen.getByRole('button', { name: 'Thu 16, Closed' });
+    const thuBar = within(thu).getByTestId('mobile-exception-bar');
+    expect(thuBar).toHaveClass('h-0.5', 'w-3', 'rounded-full', 'bg-destructive-strong');
+    expect(thuBar).toHaveAttribute('aria-hidden', 'true');
+    const sat = screen.getByRole('button', { name: 'Sat 18, Opens 2:00 PM' });
+    expect(within(sat).getByTestId('mobile-exception-bar')).toHaveClass('bg-warning-strong');
+    expect(screen.getAllByTestId('mobile-exception-bar')).toHaveLength(2);
+  });
+
+  it('shows the pill and label above the cards for the selected day', () => {
+    const props = {
+      ...defaultProps(),
+      exceptionsByDay: new Map([
+        ['2026-07-15', makeException({ exception_date: '2026-07-15', label: 'Staff party' })],
+      ]),
+    };
+    render(<WeekScheduleMobile {...props} />);
+    const pill = screen.getByTestId('mobile-day-exception');
+    expect(pill).toHaveTextContent('Closed');
+    expect(pill).toHaveTextContent('Staff party');
+    expect(within(pill).getByText('Closed')).toHaveClass('bg-destructive/10', 'text-destructive-strong');
+  });
+
+  it('shows no pill when the selected day has no exception', () => {
+    const props = {
+      ...defaultProps(),
+      exceptionsByDay: new Map([
+        ['2026-07-16', makeException({ exception_date: '2026-07-16', kind: 'early_close', close_time: '15:00:00' })],
+      ]),
+    };
+    render(<WeekScheduleMobile {...props} />);
+    expect(screen.queryByTestId('mobile-day-exception')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Thu 16, Closes 3:00 PM' }));
+    const pill = screen.getByTestId('mobile-day-exception');
+    expect(within(pill).getByText('Closes 3:00 PM')).toHaveClass('bg-warning/10', 'text-warning-strong');
   });
 });

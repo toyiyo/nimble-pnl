@@ -3925,6 +3925,29 @@
 - **Correction:** Read CI with `gh api repos/<owner>/<repo>/commits/<sha>/check-runs`. Read thread state with `gh api .../pulls/<n>/ccr/review_threads`. The workflow agent ran the audit logic with a REST transport and got 0 unanswered.
 - **Rule:** In a cloud session, use the REST routes for Phase 9. Do not report the audit exit 2 as a triage failure.
 
+---
+
+## Category: Development Workflow (hour exceptions, PR #915)
+
+### [2026-12-14] Cloud Supabase recipe: three more details (confirms "Cloud Sessions")
+- **Mistake:** After a container restart, `dockerd` failed with "timeout waiting for containerd to start". ECR pulls returned 403. The realtime image failed with `:eafnosupport` (no IPv6).
+- **Correction:** Start `containerd &`, then `dockerd --containerd=/run/containerd/containerd.sock`. Pull each image from `mirror.gcr.io/supabase/...` and tag it with the `public.ecr.aws/...` name. For CLI 2.65.5 (the CI version), rebuild the realtime image with `socket_opts: [:inet]` in `runtime.exs`. The edge-runtime image also pulls from the mirror, but the runtime still needs `deno.land`, which the proxy blocks.
+- **Rule:** In a cloud session, use `mirror.gcr.io` for Supabase images. When only edge-function E2E specs cannot run, and the branch does not change them, name them in the PR body and make the CI E2E job their gate. Do not skip them.
+
+### [2026-12-14] A new migration must sort after the newest migration on main
+- **Mistake:** The design used `20261128130000`, the date of the design. Main already had later migrations, so the file would apply out of order.
+- **Correction:** I changed it to `20261214120000` after the merge of `origin/main`. On 2026-12-17, main had `20261215*` commission migrations, so a second merge changed it to `20261217120000`.
+- **Rule:** Run `ls supabase/migrations | tail -1` on the merged branch before you name a migration. Use a timestamp after that file.
+
+### [2026-12-14] A column-level UPDATE grant needs a REVOKE first
+- **Mistake:** `GRANT UPDATE (col, ...) TO authenticated` alone did not limit updates. Supabase default privileges give `authenticated` ALL on a new table.
+- **Correction:** The migration runs `REVOKE ALL ... FROM authenticated` before the table and column grants. A pgTAP case checks that an UPDATE of `restaurant_id` fails with 42501.
+- **Rule:** For a column-level grant on a new table, revoke ALL from `anon` and `authenticated` first. Add a pgTAP case for a column that is not granted.
+
+### [2026-12-14] A dialog Save button must block a second submit (QA bug B1)
+- **Mistake:** QA found that a fast second click on Save in the hour exception dialog sent a second insert. The unit tests did not click two times.
+- **Correction:** Commit `5b18221` disables Save while the mutation is pending.
+- **Rule:** For each create dialog, disable the submit while `isPending` is true. Add a unit test that clicks two times.
 ### [2026-12-18] Two PRs merged with the same migration versions and broke main
 - **Mistake:** PR #919 and PR #920 both used `20261217120000`, `20261217120100` and `20261217120200`. Each PR passed CI alone. On main, `supabase db push` failed with `duplicate key value violates unique constraint "schema_migrations_pkey"`, and every PR CI run failed in pgTAP, E2E and `migrationVersionUniqueness.test.ts`.
 - **Correction:** PR #914 moved the six #919 files to `20261217130000` .. `20261217130500` in the same order. Each file was idempotent, so the production deploy can apply them after the failed run.
@@ -4062,3 +4085,30 @@
 - **Mistake:** A reply said that the screen never takes the focus from a different control. One of the two focus calls had no such check.
 - **Correction:** Both calls check the focus, and a unit test covers each one.
 - **Rule:** Before you write "never" or "always" in a reply, find each code path and its test.
+
+## Category: Brand setup guide (2026-12-28)
+
+### [2026-12-28] A function that sets a waiting status needs a rollback when a different job calls it
+- **Mistake:** The design said that an old plan of `retag_sales_days` "can only cause an extra read". `_post_pos_sales_day` sets a posted day to `waiting_closed_month` when the month closes after the list.
+- **Correction:** Each day has its own block. If the day does not post, the block raises and rolls back. `SalesDayRetag_NoRollback` shows the bug in TLA+.
+- **Rule:** Before a new caller uses a posting function, list each status that the function can write. Decide what the new caller does with each one.
+
+### [2026-12-29] A narrow action that calls a general post must check its own limit
+- **Mistake:** `retag_sales_days` promised to change only the brand. The list checked this, but the post read the sales again. A sale that arrived between them posted too.
+- **Correction:** The function compares the total of each account before and after the post, and rolls back a day that differs. `SalesDayRetag_AnyChange` shows the bug.
+- **Rule:** When a general function does the write, check the promise after the write, in the same transaction.
+
+### [2026-12-28] Measure a preview that builds each day of a month
+- **Mistake:** The first preview of 62 register days took 8.9 seconds, and the API stops after 8. `sales_role_account` ran for each item, and a bank rule started the register rule search for each item.
+- **Correction:** Read the account one time for each category, and test `applies_to` first. The preview takes 2.5 seconds.
+- **Rule:** Measure each SQL function that loops over days with a large restaurant before you build the screen.
+
+### [2026-12-28] The first step of a guide is state, not a derived value
+- **Mistake:** The guide calculated its first step on each render. The second saved name moved the owner to the next step without a click.
+- **Correction:** Calculate the first step one time after the load, and give it to `useState` in a child component.
+- **Rule:** A value that a saved answer can change must not decide which step shows.
+
+### [2026-12-28] A new table must refuse the tax preparer
+- **Mistake:** Two new tables and one function let the tax preparer read them. `91_tax_preparer_tables.test.sql` found it in the full run, not in the tests of the package.
+- **Correction:** Add the restrictive policy `tax_preparer_no_access`, and give the function an edit capability.
+- **Rule:** Run `91_*` together with the tests of your package when you add a table or a `SECURITY DEFINER` function.

@@ -7,7 +7,7 @@ import { daysThatNeedAPerson, sourceLabel, WAITING_DAYS_LIMIT, type PosSalesDay 
 export const showDate = (date: string) => formatDateOnly(date, 'MMM d, yyyy');
 
 /** `A`, `A and B`, `A, B and C`. */
-function joinWords(words: readonly string[]): string {
+export function joinWords(words: readonly string[]): string {
   if (words.length < 2) return words.join('');
   return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }

@@ -252,8 +252,8 @@ function usePayrollInternal(
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
-      const { data, error } = await (supabase
-        .from('overtime_adjustments' as any) as any)
+      const { data, error } = await supabase
+        .from('overtime_adjustments')
         .upsert({
           restaurant_id: restaurantId,
           employee_id: employeeId,

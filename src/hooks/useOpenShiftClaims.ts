@@ -32,7 +32,7 @@ export function useOpenShiftClaims(restaurantId: string | null, employeeId?: str
     queryKey: ['open_shift_claims', restaurantId, employeeId],
     queryFn: async () => {
       if (!restaurantId) return [];
-      let query = (supabase.from('open_shift_claims') as any)
+      let query = supabase.from('open_shift_claims')
         .select('*, shift_template:shift_templates(name, start_time, end_time, position), employee:employees(name, position)')
         .eq('restaurant_id', restaurantId)
         .order('created_at', { ascending: false });
@@ -64,7 +64,7 @@ export function useClaimOpenShift() {
       shiftDate: string;
       employeeId: string;
     }) => {
-      const { data, error } = await (supabase.rpc as any)('claim_open_shift', {
+      const { data, error } = await supabase.rpc('claim_open_shift', {
         p_restaurant_id: params.restaurantId,
         p_template_id: params.templateId,
         p_shift_date: params.shiftDate,
@@ -97,7 +97,7 @@ export function useApproveClaimMutation() {
 
   return useMutation({
     mutationFn: async (params: { claimId: string; note?: string }) => {
-      const { data, error } = await (supabase.rpc as any)('approve_open_shift_claim', {
+      const { data, error } = await supabase.rpc('approve_open_shift_claim', {
         p_claim_id: params.claimId,
         p_reviewer_note: params.note ?? null,
       });
@@ -125,7 +125,7 @@ export function useRejectClaimMutation() {
 
   return useMutation({
     mutationFn: async (params: { claimId: string; note?: string }) => {
-      const { data, error } = await (supabase.rpc as any)('reject_open_shift_claim', {
+      const { data, error } = await supabase.rpc('reject_open_shift_claim', {
         p_claim_id: params.claimId,
         p_reviewer_note: params.note ?? null,
       });

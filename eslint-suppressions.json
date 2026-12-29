@@ -329,151 +329,6 @@
       "count": 1
     }
   },
-  "src/lib/chartOfAccountsUtils.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "src/lib/priceNormalization.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/lib/react-query-config.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "src/pages/AcceptInvitation.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
-  "src/pages/Accounting.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/pages/Auth.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
-  "src/pages/FinancialStatements.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/pages/Index.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/pages/Integrations.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/pages/Inventory.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    }
-  },
-  "src/pages/POSSales.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/pages/Recipes.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
-    }
-  },
-  "src/pages/Reports.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/pages/RestaurantSettings.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
-    }
-  },
-  "src/pages/TimePunchesManager.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/pages/Transactions.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
-  "src/services/inventoryTransactions.service.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
-    }
-  },
-  "src/services/ocrService.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "src/services/productEnhancementService.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/services/productLookupService.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
-    }
-  },
-  "src/services/recipeAnalytics.service.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/types/pos.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "src/types/scheduling.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "src/utils/csvExport.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
-  "src/utils/debugRLS.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/utils/mappingTemplates.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/utils/pdfExport.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
-  "src/utils/purchaseOrderExport.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/utils/scheduleExport.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    }
-  },
   "supabase/functions/_shared/ai-caller.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3
@@ -714,71 +569,6 @@
       "count": 1
     }
   },
-  "tests/e2e/accountless-employee-invite.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "tests/e2e/asset-quantity.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    }
-  },
-  "tests/e2e/broadcast-open-shifts.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "tests/e2e/bulk-edit-pos-sales.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    }
-  },
-  "tests/e2e/bulk-edit-transactions.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    }
-  },
-  "tests/e2e/copy-week-shifts.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 26
-    }
-  },
-  "tests/e2e/employee-schedule-retraction.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "tests/e2e/generate-schedule.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    }
-  },
-  "tests/e2e/impact-aware-deletion.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 11
-    }
-  },
-  "tests/e2e/labor-cost-alignment.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
-  "tests/e2e/manual-sale-tip-not-doubled.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 6
-    }
-  },
-  "tests/e2e/open-shift-claiming.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 19
-    }
-  },
-  "tests/e2e/overnight-shift-hours.spec.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 9
-    }
-  },
   "tests/e2e/planner-allocation-overlay.spec.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
@@ -889,11 +679,6 @@
       "count": 1
     }
   },
-  "tests/helpers/e2e-supabase.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 32
-    }
-  },
   "tests/unit/useRevenueBreakdown.passThrough.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -942,11 +727,6 @@
   "tests/unit/useUnifiedSales.keepPreviousData.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 9
-    }
-  },
-  "trigger-bulk-pnl-recalc.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
     }
   }
 }

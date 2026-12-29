@@ -50,7 +50,19 @@ export interface PunchCandidateRow {
 
 export type PunchCandidateCursor = Pick<PunchCandidateRow, 'due_at' | 'shift_id' | 'kind'>;
 
-export interface PunchClaim {
+/** The ledger row and the data that the claim checked. */
+export interface PunchClaim
+  extends Pick<
+    PunchCandidateRow,
+    | 'restaurant_name'
+    | 'employee_name'
+    | 'employee_user_id'
+    | 'employee_email'
+    | 'start_time'
+    | 'end_time'
+    | 'timezone'
+    | 'has_old_open_punch'
+  > {
   id: string;
   mode: PunchReminderMode;
 }
@@ -152,14 +164,17 @@ function stormRestaurants(rows: PunchCandidateRow[]): Set<string> {
   return new Set([...counts].filter(([, count]) => count > STORM_LIMIT).map(([id]) => id));
 }
 
+/** The reminder for the employee goes to the employee. */
+function employeeTargets(row: PunchCandidateRow): Targets {
+  return {
+    userIds: row.employee_user_id ? [row.employee_user_id] : [],
+    emails: row.employee_email ? [{ userId: row.employee_user_id, email: row.employee_email }] : [],
+  };
+}
+
 /** Returns null when the manager read fails. The caller then does not claim. */
 async function readTargets(run: Run, row: PunchCandidateRow): Promise<Targets | null> {
-  if (row.kind !== 'clock_in_manager') {
-    return {
-      userIds: row.employee_user_id ? [row.employee_user_id] : [],
-      emails: row.employee_email ? [{ userId: row.employee_user_id, email: row.employee_email }] : [],
-    };
-  }
+  if (row.kind !== 'clock_in_manager') return employeeTargets(row);
   const { data, error } = await run.deps.fetchManagers(row.restaurant_id, row.employee_id);
   if (error) {
     run.logError(
@@ -193,6 +208,7 @@ async function send(run: Run, row: PunchCandidateRow, targets: Targets): Promise
     {
       kind: row.kind,
       shiftId: row.shift_id,
+      restaurantId: row.restaurant_id,
       employeeName: row.employee_name,
       restaurantName: row.restaurant_name,
       startTime: row.start_time,
@@ -268,8 +284,8 @@ async function finish(run: Run, id: string, outcome: PunchOutcome): Promise<void
   }
 }
 
-/** Returns the ledger row id only when the worker must send or hold. */
-async function claimCandidate(run: Run, row: PunchCandidateRow): Promise<string | null> {
+/** Returns the claim only when the worker must send or hold. */
+async function claimCandidate(run: Run, row: PunchCandidateRow): Promise<PunchClaim | null> {
   const { data: claim, error } = await run.deps.claim(
     new Date(run.deps.now()).toISOString(),
     row.shift_id,
@@ -287,13 +303,13 @@ async function claimCandidate(run: Run, row: PunchCandidateRow): Promise<string 
     return null;
   }
   run.result.claimed++;
-  return claim.id;
+  return claim;
 }
 
 /** A held candidate gets a ledger row and no message, so it needs no targets. */
 async function holdCandidate(run: Run, row: PunchCandidateRow): Promise<void> {
-  const id = await claimCandidate(run, row);
-  if (id) await finish(run, id, 'held');
+  const claim = await claimCandidate(run, row);
+  if (claim) await finish(run, claim.id, 'held');
 }
 
 async function processCandidate(run: Run, row: PunchCandidateRow): Promise<void> {
@@ -303,12 +319,16 @@ async function processCandidate(run: Run, row: PunchCandidateRow): Promise<void>
     return;
   }
 
-  const id = await claimCandidate(run, row);
-  if (!id) return;
+  const claim = await claimCandidate(run, row);
+  if (!claim) return;
+  const { id, mode, ...checked } = claim;
+  // The shift or the employee can change after the candidate read.
+  const fresh: PunchCandidateRow = { ...row, ...checked, mode };
+  const freshTargets = row.kind === 'clock_in_manager' ? targets : employeeTargets(fresh);
 
   let outcome: PunchOutcome;
   try {
-    outcome = await send(run, row, targets);
+    outcome = await send(run, fresh, freshTargets);
   } catch (err) {
     outcome = 'failed';
     run.logError(`punch-reminders: send failed for row ${id}: ${errorName(err)}`);

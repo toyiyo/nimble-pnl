@@ -1,86 +1,68 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 
+import { Panel } from '@/components/sales-posting/Panel';
+import { SettingsFields } from '@/components/sales-posting/SettingsFields';
+import { StartDateNotice } from '@/components/sales-posting/StartDateNotice';
+import { HELP_TEXT, PRIMARY_BUTTON } from '@/components/sales-posting/styles';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import type { SalesPostingSettings } from '@/hooks/useSalesPosting';
-
-const LABEL_CLASS = 'text-[12px] font-medium text-muted-foreground uppercase tracking-wider';
-const INPUT_CLASS =
-  'h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border';
+import { useStartDateCheck, type SalesPostingSettings } from '@/hooks/useSalesPosting';
+import { isUsableStartDate, limitOf } from '@/lib/salesPostingSetup';
 
 interface SettingsFormProps {
-  settings: SalesPostingSettings | null;
-  defaultStartDate: string;
+  restaurantId: string | null;
+  settings: SalesPostingSettings;
   canEdit: boolean;
   isSaving: boolean;
   onSave: (settings: SalesPostingSettings) => void;
 }
 
-export function SettingsForm({ settings, defaultStartDate, canEdit, isSaving, onSave }: Readonly<SettingsFormProps>) {
-  const [startDate, setStartDate] = useState(settings?.start_date ?? defaultStartDate);
-  const [limit, setLimit] = useState(String(settings?.difference_limit ?? 5));
+/** The start date and the limit after the start. SetupGuide has the form for the first start. */
+export function SettingsForm({ restaurantId, settings, canEdit, isSaving, onSave }: Readonly<SettingsFormProps>) {
+  const [startDate, setStartDate] = useState(settings.start_date);
+  const [limit, setLimit] = useState(String(settings.difference_limit));
+  const dateField = useRef<HTMLInputElement>(null);
+  const isNewDate = startDate !== settings.start_date;
+  const check = useStartDateCheck(restaurantId, startDate, isNewDate);
 
-  const limitValue = Number(limit);
-  const isValid = startDate !== '' && limit.trim() !== '' && Number.isFinite(limitValue) && limitValue >= 0;
+  const limitValue = limitOf(limit);
+
+  /** The notice goes away with the saved date, so the date field takes the focus. */
+  const restoreDate = (date: string) => {
+    setStartDate(date);
+    dateField.current?.focus();
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (isValid) onSave({ start_date: startDate, difference_limit: limitValue });
+    if (isUsableStartDate(startDate) && limitValue !== null) {
+      onSave({ start_date: startDate, difference_limit: limitValue });
+    }
   };
 
   return (
-    <form onSubmit={submit} className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden">
-      <div className="px-4 py-3 border-b border-border/40 bg-muted/50">
-        <h2 className="text-[13px] font-semibold text-foreground">Start date and limit</h2>
-      </div>
-      <div className="p-4 space-y-4">
-        <p className="text-[13px] text-muted-foreground">
-          Each complete day of register sales gets one entry in your books. No day before the start date changes. Pick
-          the first day of a month that is still open.
+    <Panel title="Start date and limit">
+      <form onSubmit={submit} className="p-4 space-y-4">
+        <p className={HELP_TEXT}>
+          Each complete day of register sales gets one entry in your books. No day before the start date changes.
         </p>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="sales-start-date" className={LABEL_CLASS}>Start date</Label>
-            <Input
-              id="sales-start-date"
-              type="date"
-              value={startDate}
-              onChange={(event) => setStartDate(event.target.value)}
-              disabled={!canEdit}
-              className={INPUT_CLASS}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="sales-difference-limit" className={LABEL_CLASS}>Largest difference to post ($)</Label>
-            <Input
-              id="sales-difference-limit"
-              type="number"
-              min="0"
-              step="0.01"
-              value={limit}
-              onChange={(event) => setLimit(event.target.value)}
-              disabled={!canEdit}
-              aria-describedby="sales-difference-help"
-              className={INPUT_CLASS}
-            />
-            <p id="sales-difference-help" className="text-[13px] text-muted-foreground">
-              A day with a larger difference waits for you.
-            </p>
-          </div>
-        </div>
+        <SettingsFields
+          startDate={startDate} limit={limit} canEdit={canEdit} onStartDate={setStartDate} onLimit={setLimit} dateRef={dateField}
+        />
+        {isNewDate && (
+          <StartDateNotice check={check} suggestedDate={settings.start_date} canEdit={canEdit} onUseDate={restoreDate} />
+        )}
         {canEdit ? (
           <Button
             type="submit"
-            disabled={!isValid || isSaving}
-            className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+            disabled={!isUsableStartDate(startDate) || limitValue === null || isSaving || check.isLoading}
+            className={PRIMARY_BUTTON}
           >
-            {settings ? 'Save' : 'Start sales posting'}
+            Save
           </Button>
         ) : (
-          <p className="text-[13px] text-muted-foreground">The owner or the accountant sets these values.</p>
+          <p className={HELP_TEXT}>The owner or the accountant sets these values.</p>
         )}
-      </div>
-    </form>
+      </form>
+    </Panel>
   );
 }

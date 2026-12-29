@@ -11,8 +11,9 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/hooks/useAuth';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 import { useInventoryAlerts } from '@/hooks/useInventoryAlerts';
-import { useBankTransactions } from '@/hooks/useBankTransactions';
+import { useBankReviewCount } from '@/hooks/useBankReviewCount';
 import { useUnifiedSales } from '@/hooks/useUnifiedSales';
 import { usePeriodMetrics } from '@/hooks/usePeriodMetrics';
 import { useMonthlyMetrics } from '@/hooks/useMonthlyMetrics';
@@ -85,10 +86,7 @@ const Index = () => {
   const { isCollaborator, landingPath } = usePermissions();
   const { lowStockItems, reorderAlerts, loading: alertsLoading } = useInventoryAlerts(selectedRestaurant?.restaurant_id || null);
   const { data: connectedBanks, isLoading: banksLoading } = useConnectedBanks(selectedRestaurant?.restaurant_id || null);
-  const {
-    transactions: uncategorizedTransactions = [],
-    totalCount: uncategorizedCount = 0,
-  } = useBankTransactions('for_review', { pageSize: 100 });
+  const uncategorizedCount = useBankReviewCount(selectedRestaurant?.restaurant_id || null);
   const { unmappedItems, loading: unifiedSalesLoading } = useUnifiedSales(selectedRestaurant?.restaurant_id || null);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -225,7 +223,7 @@ const Index = () => {
     selectedPeriod.to
   );
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
   };
 

@@ -40,6 +40,11 @@ describe('bank ledger helpers', () => {
     await invalidateBankLedgerQueries(client);
     expect(spy.mock.calls.map(([filter]) => filter?.queryKey?.[0])).toEqual([...BANK_LEDGER_QUERY_KEYS]);
   });
+
+  it('does not run the owner repair preview again after each change', () => {
+    expect(BANK_LEDGER_QUERY_KEYS).not.toContain('bank-feed-repair');
+    expect(BANK_LEDGER_QUERY_KEYS).toEqual(expect.arrayContaining(['bank-feed-changes', 'journal-entries', 'cash-flow-metrics']));
+  });
 });
 
 describe('bank ledger mutations', () => {

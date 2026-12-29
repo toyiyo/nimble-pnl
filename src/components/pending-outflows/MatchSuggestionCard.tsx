@@ -1,13 +1,21 @@
+import { format } from "date-fns";
+
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { usePendingOutflowMutations } from "@/hooks/usePendingOutflows";
-import { useBankTransactions } from "@/hooks/useBankTransactions";
-import type { PendingOutflowMatch, PendingOutflow } from "@/types/pending-outflows";
-import { formatCurrency } from "@/utils/pdfExport";
-import { format } from "date-fns";
+
 import { CheckCircle2, Building2, Calendar, TrendingDown } from "lucide-react";
+
+import { usePendingOutflowMutations } from "@/hooks/usePendingOutflows";
+
+import type { PendingOutflowMatch, PendingOutflow } from "@/types/pending-outflows";
+
+import { parseLocalDate } from "@/lib/parseLocalDate";
 import { cn } from "@/lib/utils";
+import { formatCurrency } from "@/utils/pdfExport";
+
+import { CategoryChangeNotice } from "./CategoryChangeNotice";
+
+const HIGH_CONFIDENCE_SCORE = 85;
 
 interface MatchSuggestionCardProps {
   match: PendingOutflowMatch;
@@ -16,11 +24,9 @@ interface MatchSuggestionCardProps {
 
 export function MatchSuggestionCard({ match, pendingOutflow }: MatchSuggestionCardProps) {
   const { confirmMatch } = usePendingOutflowMutations();
-  const { transactions: allTransactions = [] } = useBankTransactions('for_review', { autoLoadAll: true });
 
-  const transaction = allTransactions?.find(t => t.id === match.bank_transaction_id);
-
-  if (!transaction) return null;
+  const lineAmount = formatCurrency(Math.abs(match.line_amount));
+  const days = Math.abs(match.date_delta);
 
   const handleConfirm = () => {
     confirmMatch.mutate({
@@ -29,78 +35,77 @@ export function MatchSuggestionCard({ match, pendingOutflow }: MatchSuggestionCa
     });
   };
 
-  const scoreColor = 
-    match.match_score >= 85 ? 'from-green-500 to-emerald-600' :
-    match.match_score >= 70 ? 'from-yellow-500 to-orange-600' :
-    'from-orange-500 to-red-600';
-
   return (
-    <Card className={cn(
-      "border transition-all",
-      match.match_score >= 85 ? "border-green-500/50 bg-green-50/5" : "border-border"
-    )}>
-      <CardContent className="p-3">
+    <Card className="border-border/40 rounded-xl">
+      <CardContent className="p-3 space-y-3">
         <div className="flex items-start justify-between gap-4">
           <div className="flex-1 min-w-0 space-y-2">
-            <div className="flex items-center gap-2">
-              <Badge className={`bg-gradient-to-r ${scoreColor}`}>
-                {match.match_score}% Match
-              </Badge>
-              {match.match_score >= 85 && (
-                <span className="text-xs text-green-600 font-medium">
-                  High confidence
-                </span>
+            <span
+              className={cn(
+                "inline-block text-[11px] px-1.5 py-0.5 rounded-md",
+                match.match_score >= HIGH_CONFIDENCE_SCORE ? "bg-foreground text-background" : "bg-muted text-foreground",
               )}
-            </div>
+            >
+              {match.match_score}% Match
+            </span>
 
-            <div className="grid grid-cols-2 gap-2 text-sm">
-              <div className="flex items-center gap-1 text-muted-foreground">
-                <Building2 className="w-3 h-3" />
+            <div className="grid grid-cols-2 gap-2 text-[13px]">
+              <div className="flex items-center gap-1 text-muted-foreground min-w-0">
+                <Building2 className="w-3 h-3 shrink-0" />
                 <span className="truncate" title={match.payee_similarity}>
                   {match.payee_similarity}
                 </span>
               </div>
 
               <div className="flex items-center gap-1 text-muted-foreground">
-                <Calendar className="w-3 h-3" />
-                <span>{format(new Date(transaction.transaction_date), 'MMM d, yyyy')}</span>
+                <Calendar className="w-3 h-3 shrink-0" />
+                <span>{format(parseLocalDate(match.line_date), 'MMM d, yyyy')}</span>
               </div>
 
               <div className="flex items-center gap-1">
-                <TrendingDown className="w-3 h-3 text-destructive" />
-                <span className="font-semibold">{formatCurrency(Math.abs(transaction.amount))}</span>
+                <TrendingDown className="w-3 h-3 shrink-0 text-destructive" />
+                <span className="font-semibold">{lineAmount}</span>
               </div>
 
               {Math.abs(match.amount_delta) > 0.01 && (
-                <div className="text-xs text-muted-foreground">
+                <div className="text-muted-foreground">
                   Δ {formatCurrency(Math.abs(match.amount_delta))}
                 </div>
               )}
 
-              {match.date_delta !== 0 && (
-                <div className="text-xs text-muted-foreground col-span-2">
-                  {Math.abs(match.date_delta)} day{Math.abs(match.date_delta) !== 1 ? 's' : ''} {match.date_delta > 0 ? 'after' : 'before'} issue date
+              {days !== 0 && (
+                <div className="text-muted-foreground col-span-2">
+                  {days} day{days !== 1 ? 's' : ''} {match.date_delta > 0 ? 'after' : 'before'} issue date
                 </div>
               )}
             </div>
 
-            {transaction.description && (
-              <p className="text-xs text-muted-foreground line-clamp-1">
-                {transaction.description}
-              </p>
+            {match.line_description && (
+              <p className="text-[13px] text-muted-foreground line-clamp-1">{match.line_description}</p>
             )}
           </div>
 
           <Button
-            size="sm"
-            onClick={handleConfirm}
+            onClick={(e) => {
+              // The expense card opens the edit dialog on a click.
+              e.stopPropagation();
+              handleConfirm();
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
             disabled={confirmMatch.isPending}
-            className="shrink-0"
+            aria-label={`Confirm the match with ${match.payee_similarity}, ${lineAmount}`}
+            className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium shrink-0"
           >
             <CheckCircle2 className="w-3 h-3 mr-1" />
             Confirm
           </Button>
         </div>
+        <CategoryChangeNotice
+          lineCategoryId={match.category_id}
+          lineCategoryName={match.category_name}
+          expenseCategoryId={pendingOutflow.category_id}
+          expenseCategoryName={pendingOutflow.chart_account?.account_name}
+        />
       </CardContent>
     </Card>
   );

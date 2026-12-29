@@ -50,6 +50,8 @@ beforeEach(() => {
     suggest_bank_transfers: { data: [], error: null },
     get_open_bank_transfers: { data: [], error: null },
     get_possible_duplicate_bank_lines: { data: [], error: null },
+    get_bank_feed_changes: { data: { total: 0, rows: [] }, error: null },
+    get_old_pending_bank_lines: { data: [], error: null },
     preview_bank_ledger_repair: { data: preview, error: null },
   };
   rpc.mockReset();
@@ -66,8 +68,8 @@ describe('groupDuplicateLines', () => {
 describe('BankReviewPanel', () => {
   it('shows nothing when there is nothing to review', async () => {
     const { container } = show(<BankReviewPanel restaurantId="r1" />);
-    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(3));
-    expect(container.textContent).toBe('');
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(container.querySelector('.mb-6')?.childElementCount).toBe(0));
   });
 
   it('accepts a suggested transfer', async () => {
@@ -150,7 +152,7 @@ describe('old transfer accounts', () => {
 
   it('does not load for a user who is not the owner', async () => {
     show(<BankReviewPanel restaurantId="r1" />);
-    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(5));
     expect(rpc).not.toHaveBeenCalledWith('preview_transfer_clearing_repair', expect.anything());
   });
 

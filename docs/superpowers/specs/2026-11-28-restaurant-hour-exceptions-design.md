@@ -90,7 +90,7 @@ show them. The week-template dry run (design on branch
 
 ## Approach
 
-### SQL (one migration, `20261227020000_restaurant_hour_exceptions.sql`)
+### SQL (one migration, `20261229020000_restaurant_hour_exceptions.sql`)
 
 1. Table `restaurant_hour_exceptions`:
    - `id uuid PK default gen_random_uuid()`

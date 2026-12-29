@@ -2,7 +2,7 @@ import React, { ReactNode } from 'react';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useBankTransactions, useCategorizeTransaction } from '@/hooks/useBankTransactions';
+import { useBankTransactions, useCategorizeTransaction, useDeleteTransaction } from '@/hooks/useBankTransactions';
 import type { TransactionFilters } from '@/types/transactions';
 
 const mockSupabase = vi.hoisted(() => ({
@@ -432,6 +432,21 @@ const createPendingOutflowsSyncBuilder = (result: UpdateResult) => {
   };
   return builder;
 };
+
+describe('a change of one bank line', () => {
+  it.each([
+    ['a category', () => useCategorizeTransaction(), { transactionId: 'txn-1', categoryId: 'cat-1' }],
+    ['a delete', () => useDeleteTransaction(), { transactionId: 'txn-1', restaurantId: 'r1' }],
+  ])('%s refreshes the changes from the bank', async (_, hook, input) => {
+    mockSupabase.rpc.mockResolvedValue({ data: { success: true }, error: null });
+    mockSupabase.from.mockImplementation(() => createPendingOutflowsSyncBuilder({ error: null }));
+    const refresh = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    const { result } = renderHook(hook as () => { mutateAsync: (input: unknown) => Promise<unknown> }, { wrapper: createWrapper() });
+    await act(async () => { await result.current.mutateAsync(input); });
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['bank-feed-changes'] });
+    refresh.mockRestore();
+  });
+});
 
 describe('useCategorizeTransaction', () => {
   beforeEach(() => {

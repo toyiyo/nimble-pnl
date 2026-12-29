@@ -47,6 +47,7 @@ export function useMonthCloseMutations(restaurantId: string | undefined) {
   const onSettled = () => {
     void queryClient.invalidateQueries({ queryKey: ['close-months', restaurantId] });
     void queryClient.invalidateQueries({ queryKey: ['close-checklist', restaurantId] });
+    void queryClient.invalidateQueries({ queryKey: ['bank-feed-changes', restaurantId] });
   };
   const onError = (error: Error) => { toast.error(error.message); };
 

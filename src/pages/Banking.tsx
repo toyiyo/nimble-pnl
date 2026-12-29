@@ -21,6 +21,7 @@ import { Link, useLocation } from "react-router-dom";
 import { FeatureGate } from "@/components/subscription";
 import { useCategorizeTransactions } from "@/hooks/useCategorizeTransactions";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useChartOfAccounts } from "@/hooks/useChartOfAccounts";
 import { useStripeFinancialConnections } from "@/hooks/useStripeFinancialConnections";
 import { useSyncBankTransactions } from "@/hooks/useSyncBankTransactions";
@@ -57,6 +58,7 @@ export default function Banking() {
   const [showBulkCategorizePanel, setShowBulkCategorizePanel] = useState(false);
   const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
   const { selectedRestaurant } = useRestaurantContext();
+  const { hasCapability } = usePermissions();
   const hasActiveFilters = searchTerm.length > 0 || Object.values(filters).some(v => v !== undefined && v !== '');
   
   // Handle navigation state from Dashboard category clicks
@@ -661,6 +663,7 @@ export default function Banking() {
             <BankReviewPanel
               restaurantId={selectedRestaurant?.restaurant_id}
               isOwner={selectedRestaurant?.role === 'owner'}
+              canEdit={hasCapability('edit:transactions')}
             />
             <Card>
               <div className="p-6">

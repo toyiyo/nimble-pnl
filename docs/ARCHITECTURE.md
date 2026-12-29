@@ -544,6 +544,7 @@ For comprehensive documentation on third-party integrations, see **[INTEGRATIONS
 - **Stripe Financial Connections** for secure bank linking
 - OAuth-based authentication (credentials never stored)
 - Webhook + polling for real-time transaction sync
+- A stored line follows its Stripe transaction: a new status, a new amount or a cancel
 - AI-powered categorization
 
 ### POS System Integrations

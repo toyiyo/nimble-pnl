@@ -22,6 +22,9 @@ type Kind =
   | 'read'       // no write: row level security or the member check of the caller applies
   | 'self';      // only data of the caller
 
+// The guard and its return. The name of the helper alone also matches the import.
+const SERVICE_ROLE_GUARD = /if \(!isServiceRoleBearer\(.*\)\) \{\s*return [^;]*401/;
+
 const FUNCTIONS: Record<string, { kind: Kind; proof: RegExp; file?: string }> = {
   // The books, the bank and the POS data
   'ai-categorize-pos-sales': { kind: 'books', proof: MANAGER },
@@ -110,8 +113,8 @@ const FUNCTIONS: Record<string, { kind: Kind; proof: RegExp; file?: string }> = 
 
   // Scheduled jobs
   'bank-reauth-notices': { kind: 'schedule', proof: /Unauthorized/ },
-  'shift-trade-reminders': { kind: 'schedule', proof: /isServiceRoleBearer/ },
-  'punch-reminders': { kind: 'schedule', proof: /isServiceRoleBearer/ },
+  'shift-trade-reminders': { kind: 'schedule', proof: SERVICE_ROLE_GUARD },
+  'punch-reminders': { kind: 'schedule', proof: SERVICE_ROLE_GUARD },
   // Public health check. It has no argument and returns only `{"ok": boolean}`.
   'punch-reminders-health': {
     kind: 'read',

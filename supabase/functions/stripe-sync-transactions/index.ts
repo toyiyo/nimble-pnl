@@ -15,12 +15,15 @@ import {
 import {
   planTransactionStore,
   BANK_ROW_MATCH_SELECT,
+  REVIEW_ROW_SELECT,
   type BankRowMatch,
+  type ReviewRowMatch,
   type TombstoneMatch,
   type StripeTxn,
   type StoreDecision,
 } from "../_shared/bankTransactionRekey.ts";
-import { readAllPages } from "../_shared/pagedRead.ts";
+import { isNewForUser, newRowFacts, sendBankFeedUpdates, storeSucceeded, syncMessage, type BankFeedTotals } from "../_shared/bankFeedUpdates.ts";
+import { PAGE_SIZE, readAllPages } from "../_shared/pagedRead.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -28,7 +31,6 @@ const corsHeaders = {
 };
 
 const PG_UNIQUE_VIOLATION = '23505';
-const RECONCILED_STATUS = 'reconciled';
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -220,6 +222,7 @@ serve(async (req) => {
     let rekeyedCount = 0;
     let deferredCount = 0;
     let rekeyFailed = false;
+    let feed: BankFeedTotals = { updated: 0, needsReview: 0, held: 0, failed: false };
     const syncedByAccount = new Map<string, number>();
 
     // Read the rows and tombstones in pages. max_rows is 1000, so a page loop is necessary.
@@ -230,10 +233,11 @@ serve(async (req) => {
 
     let bankRows: BankRowMatch[] = [];
     let tombstoneRows: TombstoneMatch[] = [];
+    let reviews: ReviewRowMatch[] = [];
 
     if (readOk && allTransactions.length > 0) {
-      // The two reads are independent, so run them together.
-      const [rows, tombs] = await Promise.all([
+      // The reads are independent, so run them together.
+      const [rows, tombs, reviewRows] = await Promise.all([
         readAllPages<BankRowMatch>("bank rows", () =>
           supabaseAdmin
             .from("bank_transactions")
@@ -247,12 +251,21 @@ serve(async (req) => {
             .select("id, external_transaction_id, transaction_date, amount, description, source, connected_bank_id")
             .eq("restaurant_id", bank.restaurant_id),
         ),
+        readAllPages<ReviewRowMatch>("review rows", () =>
+          supabaseAdmin
+            .from("bank_feed_changes")
+            .select(REVIEW_ROW_SELECT)
+            .eq("restaurant_id", bank.restaurant_id),
+          PAGE_SIZE,
+          "bank_transaction_id",
+        ),
       ]);
-      if (rows === null || tombs === null) {
+      if (rows === null || tombs === null || reviewRows === null) {
         readOk = false;
       } else {
         bankRows = rows;
         tombstoneRows = tombs;
+        reviews = reviewRows;
       }
     }
 
@@ -262,7 +275,9 @@ serve(async (req) => {
         rows: bankRows,
         tombstones: tombstoneRows,
         bankId,
+        reviews,
       });
+      const updates: StripeTxn[] = [];
 
       // Re-keys go first. An insert must not take an ID that a re-key needs.
       const isRekey = (d: StoreDecision): boolean => d.kind === 'rekey_row' || d.kind === 'rekey_tombstone';
@@ -276,31 +291,26 @@ serve(async (req) => {
           continue;
         }
 
+        if (decision.kind === 'update_existing') {
+          updates.push(decision.txn);
+          continue;
+        }
+
         if (decision.kind === 'defer_rekey') {
           deferredCount++;
           continue;
         }
 
         if (decision.kind === 'rekey_row') {
-          // Keep a status of 'reconciled': that value is ours, not Stripe's.
-          const nextStatus = decision.previousStatus === RECONCILED_STATUS ? RECONCILED_STATUS : txn.status;
-          const rekeyUpdate: Record<string, unknown> = {
-            stripe_transaction_id: txn.id,
-            raw_data: txn,
-            status: nextStatus,
-          };
-          // Do not overwrite an existing posted_date with null.
-          if (txn.posted_at) rekeyUpdate.posted_date = new Date(txn.posted_at * 1000).toISOString();
-
-          let rekeyQuery = supabaseAdmin
+          // Only the ID changes here. The update step below then compares all other values under the row
+          // lock. If the run stops before it, raw_data has the old ID and the next run continues.
+          const { data: updated, error: rekeyError } = await supabaseAdmin
             .from("bank_transactions")
-            .update(rekeyUpdate)
+            .update({ stripe_transaction_id: txn.id })
             .eq("id", decision.rowId)
             .eq("restaurant_id", bank.restaurant_id)
-            .eq("stripe_transaction_id", decision.previousStripeId);
-          // The row may become reconciled after the page read. Do not overwrite that status.
-          if (nextStatus !== RECONCILED_STATUS) rekeyQuery = rekeyQuery.neq("status", RECONCILED_STATUS);
-          const { data: updated, error: rekeyError } = await rekeyQuery.select("id");
+            .eq("stripe_transaction_id", decision.previousStripeId)
+            .select("id");
 
           if (rekeyError) {
             if (rekeyError.code === PG_UNIQUE_VIOLATION) {
@@ -311,6 +321,7 @@ serve(async (req) => {
             }
           } else if (updated && updated.length === 1) {
             rekeyedCount++;
+            updates.push(decision.txn);
           } else {
             skippedCount++;
           }
@@ -352,17 +363,11 @@ serve(async (req) => {
           .insert({
             restaurant_id: bank.restaurant_id,
             connected_bank_id: bankId,
-            stripe_transaction_id: txn.id,
-            transaction_date: new Date(txn.transacted_at * 1000).toISOString(),
-            posted_date: txn.posted_at ? new Date(txn.posted_at * 1000).toISOString() : null,
-            amount: txn.amount / 100, // Convert cents to dollars
+            ...newRowFacts(decision.txn),
             currency: txn.currency.toLowerCase(),
-            description: txn.description,
             merchant_name: merchantName,
-            status: txn.status,
             category_id: null, // No default category - let AI/rules handle it
             is_categorized: false,
-            raw_data: txn,
           });
 
         if (insertError) {
@@ -372,20 +377,29 @@ serve(async (req) => {
           } else {
             console.error("[SYNC-TRANSACTIONS] Error inserting transaction:", insertError);
           }
-        } else {
+        } else if (isNewForUser(decision.txn)) {
           syncedCount++;
           syncedByAccount.set(txn.account, (syncedByAccount.get(txn.account) ?? 0) + 1);
         }
       }
+
+      feed = await sendBankFeedUpdates(updates, (batch) =>
+        supabaseAdmin.rpc("apply_bank_feed_updates", {
+          p_restaurant_id: bank.restaurant_id,
+          p_connected_bank_id: bankId,
+          p_transactions: batch,
+        }),
+      );
     }
 
     // Finalize per-account results for accounts whose transactions were
     // actually fetched this run, now that their real synced counts are known.
-    // When the store step was skipped or a re-key failed, report these accounts as failed
+    // When the store step was skipped, or a re-key or an update failed, report these accounts as failed
     // so last_sync_at does not advance.
+    const stored = storeSucceeded({ readOk, rekeyFailed, feed });
     for (const { accountId, refreshStatus } of pendingFetchAccounts) {
       accountResults.push(
-        readOk && !rekeyFailed
+        stored
           ? resultForRefresh(accountId, refreshStatus, syncedByAccount.get(accountId) ?? 0)
           : resultForFetchFailed(accountId),
       );
@@ -460,7 +474,7 @@ serve(async (req) => {
       }
     }
 
-    console.log("[SYNC-TRANSACTIONS] Sync complete:", syncedCount, "new,", rekeyedCount, "rekeyed,", deferredCount, "deferred,", skippedCount, "skipped");
+    console.log("[SYNC-TRANSACTIONS] Sync complete:", syncedCount, "new,", feed.updated, "updated,", feed.needsReview, "to review,", feed.held, "held,", rekeyedCount, "rekeyed,", deferredCount, "deferred,", skippedCount, "skipped");
 
     // Auto-categorize newly synced transactions using categorization rules
     if (syncedCount > 0) {
@@ -532,19 +546,21 @@ serve(async (req) => {
       .map((r) => r.accountId);
     const stillSubscribing = accountResults.some((r) => r.status === 'subscribing');
 
-    let message: string | undefined;
-    if (syncedCount > 0) {
-      message = `Imported and categorized ${syncedCount} new transactions`;
-    } else if (stillSubscribing) {
-      message = "Transaction sync initiated for one or more accounts. This will take a few minutes as we fetch your transaction history from the bank. You'll see transactions appear automatically once the sync completes.";
-    } else if (needsReauth.length > 0) {
-      message = "One or more accounts need to be reconnected before they can sync.";
-    }
+    const message = syncMessage({
+      synced: syncedCount,
+      feed,
+      subscribing: stillSubscribing,
+      needsReauth: needsReauth.length > 0,
+      stored,
+    });
 
     return new Response(
       JSON.stringify({
         success: true,
         synced: syncedCount,
+        updated: feed.updated,
+        needsReview: feed.needsReview,
+        updateFailed: !stored,
         skipped: skippedCount,
         rekeyed: rekeyedCount,
         deferred: deferredCount,

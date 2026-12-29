@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { signUpAndCreateRestaurant, exposeSupabaseHelpers, generateTestUser } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 /**
  * Click one day cell in the copy-week calendar.
@@ -29,12 +30,12 @@ test.describe('Copy Week Shifts', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     // Seed employees
     const employees = await page.evaluate(
-      ({ emps, restId }) => (window as any).__insertEmployees(emps, restId),
+      ({ emps, restId }) => (window as unknown as E2EHelperWindow).__insertEmployees(emps, restId),
       {
         emps: [
           { name: 'Alice Johnson', position: 'Server', status: 'active', is_active: true, compensation_type: 'hourly', hourly_rate: 1500 },
@@ -44,12 +45,12 @@ test.describe('Copy Week Shifts', () => {
       },
     );
 
-    if (!(employees as any)?.length) {
+    if (!employees?.length) {
       throw new Error('Employee seeding returned empty results');
     }
 
-    const aliceId = (employees as any).find((e: any) => e.name === 'Alice Johnson')?.id;
-    const bobId = (employees as any).find((e: any) => e.name === 'Bob Smith')?.id;
+    const aliceId = employees.find((e) => e.name === 'Alice Johnson')?.id;
+    const bobId = employees.find((e) => e.name === 'Bob Smith')?.id;
     if (!aliceId || !bobId) {
       throw new Error('Could not find seeded employee IDs');
     }
@@ -59,7 +60,7 @@ test.describe('Copy Week Shifts', () => {
     // round-trip correctly through Supabase timestamptz columns.
     const seedResult = await page.evaluate(
       ({ restId, aId, bId }) => {
-        const supabase = (window as any).__supabase;
+        const supabase = (window as unknown as E2EHelperWindow).__supabase;
 
         // Compute Monday of the current week
         const now = new Date();
@@ -111,8 +112,8 @@ test.describe('Copy Week Shifts', () => {
       { restId: restaurantId, aId: aliceId, bId: bobId },
     );
 
-    if ((seedResult as any).error) {
-      throw new Error(`Seed failed: ${(seedResult as any).error}`);
+    if (seedResult.error) {
+      throw new Error(`Seed failed: ${seedResult.error}`);
     }
 
     // 2. Navigate to Scheduling (Schedule tab is the default)
@@ -193,11 +194,11 @@ test.describe('Copy Week Shifts', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
 
     // Seed one employee and one shift
     const employees = await page.evaluate(
-      ({ emps, restId }) => (window as any).__insertEmployees(emps, restId),
+      ({ emps, restId }) => (window as unknown as E2EHelperWindow).__insertEmployees(emps, restId),
       {
         emps: [
           { name: 'Alice Johnson', position: 'Server', status: 'active', is_active: true, compensation_type: 'hourly', hourly_rate: 1500 },
@@ -209,7 +210,7 @@ test.describe('Copy Week Shifts', () => {
     // Use .toISOString() for timezone-correct shift timestamps
     const shiftResult = await page.evaluate(
       ({ restId, empId }) => {
-        const supabase = (window as any).__supabase;
+        const supabase = (window as unknown as E2EHelperWindow).__supabase;
         const now = new Date();
         const day = now.getDay();
         const diff = day === 0 ? -6 : 1 - day;
@@ -236,11 +237,11 @@ test.describe('Copy Week Shifts', () => {
       },
       {
         restId: restaurantId,
-        empId: (employees as any).find((e: any) => e.name === 'Alice Johnson')?.id,
+        empId: employees.find((e) => e.name === 'Alice Johnson')?.id,
       },
     );
-    if ((shiftResult as any).error) {
-      throw new Error(`Shift seed failed: ${(shiftResult as any).error}`);
+    if (shiftResult.error) {
+      throw new Error(`Shift seed failed: ${shiftResult.error}`);
     }
 
     // Navigate to Scheduling (Schedule tab is the default)
@@ -360,7 +361,7 @@ test.describe('Copy Week Shifts', () => {
     async function setRestaurantTimezone(page: Page, restaurantId: string, timezone: string) {
       const result = await page.evaluate(
         async ({ restId, tz }) => {
-          const supabase = (window as any).__supabase;
+          const supabase = (window as unknown as E2EHelperWindow).__supabase;
           const { error } = await supabase.from('restaurants').update({ timezone: tz }).eq('id', restId);
           if (error) return { ok: false, message: error.message };
           const { data } = await supabase.from('restaurants').select('timezone').eq('id', restId).single();
@@ -419,13 +420,13 @@ test.describe('Copy Week Shifts', () => {
       await signUpAndCreateRestaurant(page, testUser);
       await exposeSupabaseHelpers(page);
 
-      const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+      const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
       expect(restaurantId).toBeTruthy();
 
       await setRestaurantTimezone(page, restaurantId, 'Asia/Tokyo');
 
       const employees = await page.evaluate(
-        ({ emps, restId }) => (window as any).__insertEmployees(emps, restId),
+        ({ emps, restId }) => (window as unknown as E2EHelperWindow).__insertEmployees(emps, restId),
         {
           emps: [
             { name: 'Alice Johnson', position: 'Server', status: 'active', is_active: true, compensation_type: 'hourly', hourly_rate: 1500 },
@@ -433,7 +434,7 @@ test.describe('Copy Week Shifts', () => {
           restId: restaurantId,
         },
       );
-      const aliceId = (employees as any)?.find((e: any) => e.name === 'Alice Johnson')?.id;
+      const aliceId = employees?.find((e) => e.name === 'Alice Johnson')?.id;
       if (!aliceId) {
         throw new Error('Could not find seeded employee id');
       }
@@ -443,7 +444,7 @@ test.describe('Copy Week Shifts', () => {
       // host-clock dependence.
       const seedResult = await page.evaluate(
         ({ restId, empId, start, end }) => {
-          const supabase = (window as any).__supabase;
+          const supabase = (window as unknown as E2EHelperWindow).__supabase;
           return (async () => {
             const { error } = await supabase.from('shifts').insert({
               restaurant_id: restId,
@@ -462,8 +463,8 @@ test.describe('Copy Week Shifts', () => {
         },
         { restId: restaurantId, empId: aliceId, start: SOURCE_START_UTC, end: SOURCE_END_UTC },
       );
-      if ((seedResult as any).error) {
-        throw new Error(`Seed failed: ${(seedResult as any).error}`);
+      if (seedResult.error) {
+        throw new Error(`Seed failed: ${seedResult.error}`);
       }
 
       // Navigate directly to the source week via the ?week= URL param
@@ -505,7 +506,7 @@ test.describe('Copy Week Shifts', () => {
       await expect(async () => {
         const shifts = await page.evaluate(
           async ({ restId, empId }) => {
-            const supabase = (window as any).__supabase;
+            const supabase = (window as unknown as E2EHelperWindow).__supabase;
             const { data } = await supabase
               .from('shifts')
               .select('start_time, end_time')

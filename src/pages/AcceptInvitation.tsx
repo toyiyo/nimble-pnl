@@ -174,11 +174,11 @@ export function AcceptInvitation() {
       } else {
         throw new Error(data.error || 'Failed to accept invitation');
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error accepting invitation:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to accept invitation",
+        description: (error as Error).message || "Failed to accept invitation",
         variant: "destructive",
       });
     } finally {
@@ -199,10 +199,10 @@ export function AcceptInvitation() {
       if (error) throw error;
 
       setStatus('valid');
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error signing in",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {
@@ -235,10 +235,10 @@ export function AcceptInvitation() {
       const { error } = await signInWithOAuthNative('google', `/accept-invitation?token=${encodeURIComponent(token)}`);
 
       if (error) throw error;
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error",
-        description: error.message || "Failed to sign in with Google",
+        description: (error as Error).message || "Failed to sign in with Google",
         variant: "destructive",
       });
       setAuthSubmitting(false);

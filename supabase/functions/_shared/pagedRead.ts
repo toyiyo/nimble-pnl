@@ -9,18 +9,19 @@ export interface PagedQuery {
   limit(count: number): PromiseLike<{ data: unknown; error: { message: string } | null }>;
 }
 
-/** Read all rows of a query in pages, by keyset on `id`. Return null when a page read fails. */
+/** Read all rows of a query in pages, by keyset on `id`. When `id` is an alias, give its column. Return null when a page read fails. */
 export async function readAllPages<T extends { id: string }>(
   label: string,
   buildQuery: () => PagedQuery,
   pageSize: number = PAGE_SIZE,
+  keyColumn: string = "id",
 ): Promise<T[] | null> {
   const all: T[] = [];
   let lastId: string | null = null;
   while (true) {
     let q = buildQuery();
-    if (lastId !== null) q = q.gt("id", lastId);
-    const { data, error } = await q.order("id", { ascending: true }).limit(pageSize);
+    if (lastId !== null) q = q.gt(keyColumn, lastId);
+    const { data, error } = await q.order(keyColumn, { ascending: true }).limit(pageSize);
     if (error) {
       console.error(`[SYNC-TRANSACTIONS] Error reading ${label} - skipping the store step:`, error.message);
       return null;

@@ -6,7 +6,7 @@
  * Responsibilities:
  *  1. No inbound auth gate (mirrors toast-bulk-sync / shift4-bulk-sync). verify_jwt=false.
  *  2. Claim up to LIMIT due connections atomically via the claim_focus_sync_batch
- *     RPC (single UPDATE ... FOR UPDATE SKIP LOCKED RETURNING * statement — safe
+ *     RPC (one atomic SQL statement with FOR UPDATE SKIP LOCKED — safe
  *     under concurrent invocations, design review #1). The claim's due predicate
  *     already accounts for sync_interval_minutes and next_attempt_at backoff.
  *  3. For each connection:
@@ -455,9 +455,8 @@ export async function handleBulkSync(
 
   // ── Claim a batch of due connections atomically (design review #1) ────────
   //
-  // claim_focus_sync_batch performs an atomic UPDATE ... WHERE id IN (SELECT
-  // ... FOR UPDATE SKIP LOCKED) RETURNING * inside a single SQL statement, so
-  // concurrent invocations never double-claim the same connection. It also
+  // claim_focus_sync_batch is one atomic SQL statement with FOR UPDATE SKIP LOCKED.
+  // Concurrent invocations never double-claim the same connection. It also
   // bumps last_sync_time as a claim marker (Key Decisions: "Claim bumps
   // last_sync_time ... replaces worker-side failure-bump").
 

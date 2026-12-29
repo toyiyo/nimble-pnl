@@ -6,7 +6,7 @@
 -- deletes the release rows and the ledger rows inside its transaction, and
 -- turns the feature on for its own restaurants only. ROLLBACK restores all.
 BEGIN;
-SELECT plan(65);
+SELECT plan(68);
 
 SET LOCAL role TO postgres;
 
@@ -181,12 +181,39 @@ INSERT INTO time_punches (restaurant_id, employee_id, punch_type, punch_time, cr
 VALUES (pg_temp.rst(1), pg_temp.emp(3), 'clock_in', '2026-07-15 15:04+00', '2026-07-15 15:04+00');
 SELECT is(pg_temp.claim(3, 3, 'clock_in_employee'), 'none', 'claim after a new clock_in: no row');
 
+-- The worker takes p_now before the claim. A punch can arrive between the two.
+-- The candidate read of a past moment ignores it. The claim must see it.
+SELECT pg_temp.add_emp(97);
+SELECT pg_temp.add_shift(97, 97, '2026-07-15 15:00+00', '2026-07-15 23:00+00');
+INSERT INTO time_punches (restaurant_id, employee_id, punch_type, punch_time, created_at)
+VALUES (pg_temp.rst(1), pg_temp.emp(97), 'clock_in', '2026-07-15 15:04+00', '2026-07-15 15:05:01+00');
+SELECT is(
+  (SELECT count(*)::int FROM public.get_punch_reminder_candidates('2026-07-15 15:05+00', 100) c
+   WHERE c.shift_id = pg_temp.shf(97)), 1,
+  'the candidate read ignores a punch with created_at after p_now');
+SELECT is(pg_temp.claim(97, 97, 'clock_in_employee'), 'none', 'the claim sees a punch with created_at after p_now');
+
 SELECT pg_temp.add_emp(4);
 SELECT pg_temp.add_emp(5);
 SELECT pg_temp.add_shift(4, 4, '2026-07-15 15:00+00', '2026-07-15 23:00+00');
 UPDATE shifts SET employee_id = pg_temp.emp(5) WHERE id = pg_temp.shf(4);
 SELECT is(pg_temp.claim(4, 4, 'clock_in_employee'), 'none', 'claim after a trade: no row for the old holder');
 SELECT is(pg_temp.claim(4, 5, 'clock_in_employee'), 'on', 'claim after a trade: a row for the new holder');
+
+-- The shift and the employee change after the candidate read. The claim gives
+-- the data that it checked, so the message is correct.
+SELECT pg_temp.add_emp(98);
+SELECT pg_temp.add_shift(98, 98, '2026-07-15 15:00+00', '2026-07-15 23:00+00');
+UPDATE shifts SET start_time = '2026-07-15 14:55+00', end_time = '2026-07-15 22:00+00' WHERE id = pg_temp.shf(98);
+UPDATE employees SET name = 'New Name', email = 'new-80@example.test' WHERE id = pg_temp.emp(98);
+SELECT results_eq(
+  $$ SELECT mode, restaurant_name, employee_name, employee_user_id, employee_email,
+            start_time, end_time, timezone, has_old_open_punch
+     FROM public.claim_punch_reminder('2026-07-15 15:05+00', pg_temp.shf(98), pg_temp.emp(98), 'clock_in_employee') $$,
+  $$ VALUES ('on'::text, 'Claim One'::text, 'New Name'::text, NULL::uuid, 'new-80@example.test'::text,
+             '2026-07-15 14:55+00'::timestamptz, '2026-07-15 22:00+00'::timestamptz, 'America/Chicago'::text, false) $$,
+  'the claim gives the data that it checked');
+DELETE FROM punch_reminders WHERE shift_id = pg_temp.shf(98);
 
 SELECT pg_temp.release(1, 'record');
 SELECT pg_temp.add_emp(6);
@@ -315,7 +342,8 @@ SELECT results_eq(
 -- All releases off: the rules do not run. The fake rule function raises an
 -- error when it runs. ROLLBACK restores the real function.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.punch_reminder_due(p_now timestamptz, p_shift_id uuid DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.punch_reminder_due(
+  p_now timestamptz, p_shift_id uuid DEFAULT NULL, p_punch_cutoff timestamptz DEFAULT NULL)
 RETURNS TABLE (
   shift_id uuid, restaurant_id uuid, restaurant_name text,
   employee_id uuid, employee_name text, employee_user_id uuid, employee_email text,

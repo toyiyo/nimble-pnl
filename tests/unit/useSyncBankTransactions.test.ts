@@ -118,6 +118,41 @@ describe('useSyncBankTransactions', () => {
     );
   });
 
+  it.each([
+    [0, 'Some changes from the bank were not saved. Sync again.'],
+    [3, 'Some changes from the bank were not saved. Sync again. 3 new, 0 updated, 0 need your review.'],
+  ])('says that the sync is not complete when an update failed, with %i new', async (synced, description) => {
+    mockInvoke
+      .mockResolvedValueOnce(mockSyncResponse({ synced, updateFailed: true, message: 'Some changes from the bank were not saved. Sync again.' }))
+      .mockResolvedValueOnce(mockBalanceResponse());
+    const { result } = renderHook(() => useSyncBankTransactions(), { wrapper: createWrapper().Wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ bankId: 'bank-1', institutionName: 'Test Bank' });
+    });
+    expect(mockToast).toHaveBeenCalledTimes(1);
+    expect(mockToast).toHaveBeenCalledWith({ title: 'Sync not complete', description, variant: 'destructive' });
+  });
+
+  it('shows the changed lines and the lines to review when nothing is new', async () => {
+    mockInvoke
+      .mockResolvedValueOnce(mockSyncResponse({ synced: 0, updated: 5, needsReview: 2, needsReauth: [] }))
+      .mockResolvedValueOnce(mockBalanceResponse());
+
+    const { Wrapper, queryClient } = createWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    const { result } = renderHook(() => useSyncBankTransactions(), { wrapper: Wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ bankId: 'bank-1', institutionName: 'Northgate Savings & Trust' });
+    });
+
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Sync complete', description: '0 new, 5 updated, 2 need your review.' }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['bank-feed-changes'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['bank-feed-repair'] });
+  });
+
   it('invalidates both connectedBanks and connected-banks caches on success', async () => {
     mockInvoke
       .mockResolvedValueOnce(mockSyncResponse({ synced: 2, needsReauth: [] }))

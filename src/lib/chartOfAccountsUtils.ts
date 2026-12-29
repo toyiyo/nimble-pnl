@@ -154,7 +154,7 @@ export const createDefaultChartOfAccounts = async (supabase: SupabaseClient, res
     restaurant_id: restaurantId,
     is_system_account: true,
     parent_account_id: null,
-  })) as any;
+  }));
 
   const { error: parentError } = await supabase
     .from('chart_of_accounts')
@@ -184,7 +184,7 @@ export const createDefaultChartOfAccounts = async (supabase: SupabaseClient, res
     restaurant_id: restaurantId,
     is_system_account: true,
     parent_account_id: 'parent_code' in acc ? parentMap.get(acc.parent_code as string) : null,
-  })) as any;
+  }));
 
   const { error: childError } = await supabase
     .from('chart_of_accounts')

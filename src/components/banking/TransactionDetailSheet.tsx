@@ -278,13 +278,7 @@ export function TransactionDetailSheet({
                   Status
                 </div>
                 <div>
-                  <Badge variant={
-                    transaction.status === 'categorized' ? 'default' :
-                    transaction.status === 'excluded' ? 'secondary' :
-                    'outline'
-                  }>
-                    {transaction.status.replace('_', ' ')}
-                  </Badge>
+                  <Badge variant="outline">{transaction.status}</Badge>
                 </div>
               </div>
             </div>

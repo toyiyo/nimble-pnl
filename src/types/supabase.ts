@@ -859,6 +859,71 @@ export type Database = {
           },
         ]
       }
+      bank_feed_changes: {
+        Row: {
+          bank_transaction_id: string
+          created_at: string
+          detail: string | null
+          dismissed_at: string | null
+          dismissed_by: string | null
+          new_amount: number
+          new_status: Database["public"]["Enums"]["transaction_status_enum"]
+          reason: string
+          restaurant_id: string
+          stripe_data: Json
+          updated_at: string
+        }
+        Insert: {
+          bank_transaction_id: string
+          created_at?: string
+          detail?: string | null
+          dismissed_at?: string | null
+          dismissed_by?: string | null
+          new_amount: number
+          new_status: Database["public"]["Enums"]["transaction_status_enum"]
+          reason: string
+          restaurant_id: string
+          stripe_data: Json
+          updated_at?: string
+        }
+        Update: {
+          bank_transaction_id?: string
+          created_at?: string
+          detail?: string | null
+          dismissed_at?: string | null
+          dismissed_by?: string | null
+          new_amount?: number
+          new_status?: Database["public"]["Enums"]["transaction_status_enum"]
+          reason?: string
+          restaurant_id?: string
+          stripe_data?: Json
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bank_feed_changes_bank_transaction_id_restaurant_id_fkey"
+            columns: ["bank_transaction_id", "restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "bank_transactions"
+            referencedColumns: ["id", "restaurant_id"]
+          },
+        ]
+      }
+      bank_feed_start: {
+        Row: {
+          only_row: boolean
+          started_at: string
+        }
+        Insert: {
+          only_row?: boolean
+          started_at?: string
+        }
+        Update: {
+          only_row?: boolean
+          started_at?: string
+        }
+        Relationships: []
+      }
       bank_reauth_notices: {
         Row: {
           connected_bank_id: string
@@ -7767,7 +7832,28 @@ export type Database = {
             foreignKeyName: "punch_reminders_employee_id_fkey"
             columns: ["employee_id"]
             isOneToOne: false
+            referencedRelation: "active_employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "punch_reminders_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
             referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "punch_reminders_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "employees_secure"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "punch_reminders_employee_id_fkey"
+            columns: ["employee_id"]
+            isOneToOne: false
+            referencedRelation: "inactive_employees"
             referencedColumns: ["id"]
           },
           {
@@ -14378,6 +14464,15 @@ export type Database = {
         }
         Returns: Json
       }
+      accept_bank_feed_change: {
+        Args: {
+          p_bank_transaction_id: string
+          p_new_amount: number
+          p_new_status: string
+          p_split_key?: string
+        }
+        Returns: Json
+      }
       accept_bank_proposal: { Args: { p_proposal_id: string }; Returns: Json }
       accept_bank_transfer: {
         Args: {
@@ -14441,6 +14536,23 @@ export type Database = {
       aggregate_unified_sales_to_daily: {
         Args: { p_date: string; p_restaurant_id: string }
         Returns: undefined
+      }
+      apply_bank_feed_repair: {
+        Args: {
+          p_confirm?: boolean
+          p_limit?: number
+          p_preview_token: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      apply_bank_feed_updates: {
+        Args: {
+          p_connected_bank_id: string
+          p_restaurant_id: string
+          p_transactions: Json
+        }
+        Returns: Json
       }
       apply_bank_ledger_repair: {
         Args: {
@@ -14647,6 +14759,66 @@ export type Database = {
         }
         Returns: Json
       }
+      bank_feed_apply_line: {
+        Args: { p_line_id: string; p_mode: string; p_stripe: Json }
+        Returns: string
+      }
+      bank_feed_assert_review: {
+        Args: {
+          p_bank_transaction_id: string
+          p_new_amount: number
+          p_new_status: string
+        }
+        Returns: string
+      }
+      bank_feed_blocker: {
+        Args: {
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+          p_step: string
+        }
+        Returns: {
+          can_accept: boolean
+          detail: string
+          reason: string
+        }[]
+      }
+      bank_feed_facts: { Args: { p_stripe: Json }; Returns: Json }
+      bank_feed_hold: {
+        Args: {
+          p_amount: number
+          p_detail: string
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+          p_reason: string
+          p_status: Database["public"]["Enums"]["transaction_status_enum"]
+          p_stripe: Json
+        }
+        Returns: undefined
+      }
+      bank_feed_repair_rows: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          bank_name: string
+          bank_transaction_id: string
+          description: string
+          entry_date: string
+          new_amount: number
+          new_status: string
+          old_status: string
+          reason: string
+          result: string
+          row_key: string
+        }[]
+      }
+      bank_feed_step: {
+        Args: {
+          p_amount: number
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+          p_status: Database["public"]["Enums"]["transaction_status_enum"]
+        }
+        Returns: string
+      }
+      bank_feed_void_reason: { Args: never; Returns: string }
       bank_ledger_account_type: {
         Args: { p_connected_bank_id: string }
         Returns: string
@@ -15608,6 +15780,15 @@ export type Database = {
         }
         Returns: string
       }
+      dismiss_bank_feed_change: {
+        Args: {
+          p_bank_transaction_id: string
+          p_new_amount: number
+          p_new_status: string
+          p_undo?: boolean
+        }
+        Returns: undefined
+      }
       dismiss_duplicate_bank_lines: {
         Args: { p_transaction_ids: string[] }
         Returns: Json
@@ -15617,10 +15798,7 @@ export type Database = {
         Returns: undefined
       }
       dispatch_bank_reauth_notices: { Args: never; Returns: number }
-      dispatch_punch_reminders: {
-        Args: never
-        Returns: number
-      }
+      dispatch_punch_reminders: { Args: never; Returns: number }
       dispatch_shift_trade_reminders: { Args: never; Returns: number }
       dmetaphone: { Args: { "": string }; Returns: string }
       dmetaphone_alt: { Args: { "": string }; Returns: string }
@@ -15645,10 +15823,7 @@ export type Database = {
         | { Args: never; Returns: string }
         | { Args: { "": string }; Returns: string }
       feature_release_mode: {
-        Args: {
-          p_key: string
-          p_restaurant_id: string
-        }
+        Args: { p_key: string; p_restaurant_id: string }
         Returns: string
       }
       find_matching_rules_for_bank_transaction: {
@@ -15702,10 +15877,7 @@ export type Database = {
         Returns: Json
       }
       finish_punch_reminder: {
-        Args: {
-          p_id: string
-          p_outcome: string
-        }
+        Args: { p_id: string; p_outcome: string }
         Returns: boolean
       }
       focus_check_statuses: {
@@ -15869,6 +16041,10 @@ export type Database = {
           line_type: string
           section: string
         }[]
+      }
+      get_bank_feed_changes: {
+        Args: { p_limit?: number; p_restaurant_id: string }
+        Returns: Json
       }
       get_bank_ledger_links: {
         Args: { p_restaurant_id: string }
@@ -16436,6 +16612,20 @@ export type Database = {
           trade_id: string
         }[]
       }
+      get_old_pending_bank_lines: {
+        Args: { p_days?: number; p_restaurant_id?: string }
+        Returns: {
+          bank_name: string
+          connected_bank_id: string
+          held_count: number
+          line_count: number
+          newest_date: string
+          oldest_date: string
+          restaurant_id: string
+          restaurant_name: string
+          total_amount: number
+        }[]
+      }
       get_old_reconciled_marks: {
         Args: { p_restaurant_id: string }
         Returns: {
@@ -16598,10 +16788,7 @@ export type Database = {
         }[]
       }
       get_punch_reminder_managers: {
-        Args: {
-          p_employee_id: string
-          p_restaurant_id: string
-        }
+        Args: { p_employee_id: string; p_restaurant_id: string }
         Returns: {
           email: string
           user_id: string
@@ -18327,6 +18514,10 @@ export type Database = {
         }
         Returns: string
       }
+      preview_bank_feed_repair: {
+        Args: { p_restaurant_id: string; p_row_limit?: number }
+        Returns: Json
+      }
       preview_bank_ledger_repair: {
         Args: { p_restaurant_id: string; p_row_limit?: number }
         Returns: Json
@@ -18380,11 +18571,7 @@ export type Database = {
         Returns: string
       }
       punch_reminder_due: {
-        Args: {
-          p_now: string
-          p_punch_cutoff?: string
-          p_shift_id?: string
-        }
+        Args: { p_now: string; p_punch_cutoff?: string; p_shift_id?: string }
         Returns: {
           due_at: string
           employee_email: string
@@ -18401,12 +18588,7 @@ export type Database = {
           timezone: string
         }[]
       }
-      punch_reminder_health: {
-        Args: {
-          p_now: string
-        }
-        Returns: boolean
-      }
+      punch_reminder_health: { Args: { p_now: string }; Returns: boolean }
       queue_deposit_days: {
         Args: { p_restaurant_id: string; p_statuses: string[] }
         Returns: undefined

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Check, Edit, Trash2, FileText, Split, CheckCircle2, MoreVertical, Sparkles, Settings2, ArrowLeftRight, EyeOff, Undo2 } from "lucide-react";
+import { isCanceledByBank } from "@/lib/bankFeedText";
 import { LinkedInfoResult } from "@/lib/bankTransactionLinkedInfo";
 import { BankAccountInfo } from "./BankAccountInfo";
 import { TransactionBadges } from "./TransactionBadges";
@@ -377,10 +378,12 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                   <FileText className="h-4 w-4 mr-2" />
                   View Details
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onUndoExclude(transaction.id)}>
-                  <Undo2 className="h-4 w-4 mr-2" />
-                  Undo Exclude
-                </DropdownMenuItem>
+                {!isCanceledByBank(transaction) && (
+                  <DropdownMenuItem onClick={() => onUndoExclude(transaction.id)}>
+                    <Undo2 className="h-4 w-4 mr-2" />
+                    Undo Exclude
+                  </DropdownMenuItem>
+                )}
               </>
             )}
           </DropdownMenuContent>
@@ -398,6 +401,8 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
     prevProps.transaction.is_reconciled === nextProps.transaction.is_reconciled &&
     prevProps.transaction.is_split === nextProps.transaction.is_split &&
     prevProps.transaction.is_transfer === nextProps.transaction.is_transfer &&
+    prevProps.transaction.status === nextProps.transaction.status &&
+    prevProps.transaction.stripe_status === nextProps.transaction.stripe_status &&
     prevProps.transaction.excluded_reason === nextProps.transaction.excluded_reason &&
     prevProps.isSelected === nextProps.isSelected &&
     prevProps.isSelectionMode === nextProps.isSelectionMode &&

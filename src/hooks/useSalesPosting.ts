@@ -291,6 +291,8 @@ export function useSalesPostingActions(restaurantId: string | null) {
   const depositOptions = {
     ...options,
     onSettled: async () => {
+      // A confirmed or posted deposit stops a change from the bank.
+      void queryClient.invalidateQueries({ queryKey: ['bank-feed-changes'] });
       await Promise.all([refresh(true), refresh(false)]);
     },
   };

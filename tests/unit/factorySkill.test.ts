@@ -152,6 +152,21 @@ describe('factory skill', () => {
       expect(rules).toMatch(/If they are different, do not merge/);
     });
 
+    it('asks for a rollback before all other work and names the immediate stop', () => {
+      expect(rules).toContain('A rollback question comes before all other work.');
+      expect(rules).toContain('Ask the owner immediately to approve the merge');
+      const types = read('src/lib/notificationTypes.ts');
+      for (const label of ['Late clock-in', 'Missed clock-out']) {
+        expect(rules).toContain(`\`${label}\``);
+        expect(types).toContain(label);
+      }
+    });
+
+    it('does an old gate check again before a merge', () => {
+      expect(rules).toContain('gh pr update-branch <number>');
+      expect(rules).toContain('gh run rerun <run id>');
+    });
+
     it('gives a PR with a protected path to the owner and does not copy the list', () => {
       expect(rules).toMatch(/protected path[^.]*fails by design/);
       expect(rules).toContain('The owner merges it');
@@ -199,6 +214,17 @@ describe('factory skill', () => {
       }
       expect(row).toContain('Change no mode');
       expect(row).not.toMatch(/roll back/i);
+    });
+
+    it('stops at the step all', () => {
+      expect(gates).toContain('The procedure stops at the step `all`');
+      expect(gates).toContain('`--step all` gives exit code 2');
+    });
+
+    it('does not roll back the step record for a missing secret', () => {
+      const row = gates.match(/\| `secrets_ok` is `false` in the step `record`[^|]*\|[^|]*\|/)?.[0] ?? '';
+      expect(row).toContain('Fix the secret');
+      expect(row).toContain('Do not roll back');
     });
 
     it('clears the start time in a rollback, and names the rollback in step 1', () => {

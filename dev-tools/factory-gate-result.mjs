@@ -58,6 +58,7 @@ const FEATURE_KEY = /^[a-z0-9_]+$/;
  * @property {number} wrong
  * @property {number} not_known
  * @property {number} no_channel
+ * @property {number} [sent] a replay has no `sent`
  * @property {number} max_rows_in_run
  * @property {number} health_percent
  * @property {boolean} secrets_ok
@@ -81,6 +82,7 @@ export function buildGateResult({ feature, step, restaurantId, counts, healthPer
     wrong: counts.wrong,
     not_known: counts.not_known,
     no_channel: counts.no_channel,
+    ...(step !== 'replay' && { sent: counts.sent }),
     max_rows_in_run: counts.max_rows_in_run,
     health_percent: healthPercent,
     secrets_ok: secretsOk,

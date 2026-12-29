@@ -96,6 +96,7 @@ DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();
 - Money: `supabase/functions/stripe-*/**`, `supabase/functions/process-bank-statement/**`, `supabase/functions/bank-reauth-notices/**`, `src/hooks/useSubscription.ts`, `src/lib/subscriptionPlans.ts`
 - Access: `supabase/functions/{accept-invitation,send-team-invitation,signup-with-invitation,validate-invitation}/**`, `supabase/functions/*-oauth/**`, `src/lib/permissions/**`, `**/restaurantPermissions.ts`, `**/usePermissions.ts`, `**/useAssignRole.ts`, `**/useRoles.ts`
 - Payroll: `src/utils/payroll*.ts`, `src/lib/payrollImport/**`, `**/compensationCalculations.ts`, `src/hooks/usePayroll*`, `src/utils/tip*.ts`, `src/hooks/use*Tip*`
+- The source of the evidence: `supabase/functions/_shared/factoryGateReport.ts`, `supabase/functions/factory-gate-report/**`, `supabase/functions/_shared/cronAuth.ts`, `supabase/functions/punch-reminders-health/**`, `ops/grafana/**`
 
 - [ ] **Step 1: Write the failing tests for `splitStatements`**
 
@@ -141,6 +142,7 @@ The file is `docs/factory/gates/<feature>/<step>.json` with these exact fields:
   "wrong": 0,
   "not_known": 1,
   "no_channel": 0,
+  "sent": 0,
   "max_rows_in_run": 3,
   "health_percent": 99.9,
   "secrets_ok": true
@@ -155,7 +157,7 @@ The release file `docs/factory/releases/<feature>.json` gives the restaurant for
 | The `first` restaurant | `record` and `demo` |
 | The null row | `first` |
 
-Fail when: a field is missing or has the wrong type; `feature` or `step` is different; `checked_at` is more than 48 hours old or later than now; `wrong` is not 0; `max_rows_in_run` is more than 20; `secrets_ok` is not true. For `record` and `first`, also fail when the window is less than 24 hours, `health_percent` is less than 99, or `records` is less than 5. For `demo`, fail when `records` is not 3. Write one test for each condition, plus one test that passes for each step.
+Fail when: a field is missing or has the wrong type; `feature` or `step` is different; `checked_at` is more than 48 hours old or later than now; `wrong` is not 0; `max_rows_in_run` is more than 20; `secrets_ok` is not true. For `record` and `first`, also fail when the window is less than 24 hours, `health_percent` is less than 99, or `records` is less than 5. For `demo`, fail when `records` is not 3, `sent` is not 3 or `no_channel` is not 0. `sent` can be missing in the other steps only. Write one test for each condition, plus one test that passes for each step.
 
 - [ ] **Step 4: Run the tests**
 

@@ -82,6 +82,7 @@ function gateResult(step: string, change: Record<string, unknown> = {}): Record<
     wrong: 0,
     not_known: 1,
     no_channel: 0,
+    sent: step === 'record' ? 0 : step === 'demo' ? 3 : 7,
     max_rows_in_run: 3,
     health_percent: 99.9,
     secrets_ok: true,
@@ -839,6 +840,11 @@ describe('evaluate: protected paths', () => {
     'dev-tools/lib/sql-statements.mjs',
     'dev-tools/lint-git.mjs',
     'docs/factory/queries/punch-reminders-gate.sql',
+    'supabase/functions/_shared/factoryGateReport.ts',
+    'supabase/functions/factory-gate-report/index.ts',
+    'supabase/functions/_shared/cronAuth.ts',
+    'supabase/functions/punch-reminders-health/index.ts',
+    'ops/grafana/punch-reminders/README.md',
     '.claude/skills/factory/SKILL.md',
     '.claude/skills/factory',
     '.claude/settings.json',
@@ -892,6 +898,7 @@ describe('evaluate: protected paths', () => {
       'src/hooks/useProducts.ts',
       'src/utils/multiplier.ts',
       'supabase/functions/toast-sync-data/index.ts',
+      'supabase/functions/punch-reminders/index.ts',
       'dev-tools/factory-gate-result.mjs.md',
     ].map((file) => ({ status: 'M', path: file }));
     expect(run(files).problems).toEqual([]);
@@ -916,11 +923,17 @@ describe('checkGateResult', () => {
     expect(checkGateResult(gateResult('record'), changeFor('record'), new Date('2027-01-04T15:00:00Z'))).toEqual([]);
   });
 
-  it.each(Object.keys(gateResult('record')))('fails when %s is missing', (field) => {
-    const result = gateResult('record');
+  it.each(Object.keys(gateResult('demo')))('fails when %s is missing', (field) => {
+    const result = gateResult('demo');
     delete result[field];
-    const problems = checkGateResult(result, changeFor('record'), NOW);
+    const problems = checkGateResult(result, changeFor('demo'), NOW);
     expect(problems.join()).toContain(field);
+  });
+
+  // A replay file has no `sent`, because a replay sends nothing.
+  it.each(['record', 'first'])('passes a %s result with no sent', (step) => {
+    const { sent: _sent, ...result } = gateResult(step);
+    expect(checkGateResult(result, changeFor(step), NOW)).toEqual([]);
   });
 
   it.each<[string, unknown]>([
@@ -934,6 +947,7 @@ describe('checkGateResult', () => {
     ['wrong', false],
     ['not_known', null],
     ['no_channel', 1.5],
+    ['sent', '3'],
     ['max_rows_in_run', -1],
     ['health_percent', '99.9'],
     ['secrets_ok', 'true'],
@@ -969,6 +983,9 @@ describe('checkGateResult', () => {
     ['records is less than 5 for first', 'first', { records: 4 }],
     ['records is less than 3 for demo', 'demo', { records: 2 }],
     ['records is more than 3 for demo', 'demo', { records: 4 }],
+    ['a demo message was not sent', 'demo', { sent: 2 }],
+    ['no demo message was sent', 'demo', { sent: 0 }],
+    ['a demo person has no channel', 'demo', { no_channel: 1 }],
     ['window_end is later than checked_at', 'record', { window_end: '2027-01-02T15:00:01Z' }],
     ['window_end is later than checked_at in the demo', 'demo', { window_end: '2027-01-02T15:00:01Z' }],
     [

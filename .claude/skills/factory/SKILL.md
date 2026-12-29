@@ -7,15 +7,12 @@ description: Take one feature from an approved outcome page to all restaurants t
 
 The factory takes one feature from an approved outcome to all restaurants. The
 owner approves the outcome and the owner decisions. Claude makes all technical
-decisions, on a computer and in a cloud session alike. Write all text in
-STE-aligned English ([STE100_STYLE.md](../../../docs/STE100_STYLE.md)).
+decisions. Write all text in STE-aligned English ([STE100_STYLE.md](../../../docs/STE100_STYLE.md)).
 
 ## Rules for each stage
 
-1. Do not ask the owner a technical question. Choose, and write the reason in
-   the PR.
-2. Go to the next stage immediately when the present stage ends. Do not wait
-   for a fixed number of days.
+1. Ask the owner no technical question. Choose. Write the reason in the PR.
+2. Go to the next stage immediately when a stage ends. Wait for no fixed time.
 3. Stop only for an [owner decision](#owner-decisions) or a refused permission.
 4. While one item waits for the owner, continue the other work.
 5. Keep the state in git: the plan, the commits, the release file and the gate
@@ -68,10 +65,8 @@ a `git commit --allow-empty` with these two lines in the message:
 2. Put the new behavior behind a mode in `feature_releases`: `off`, `record` or
    `on`. No row means `off`. In `record`, the feature writes what it would do and
    sends nothing.
-3. Run `run-tla` when the design has concurrent state. Its
-   [SKILL.md](../run-tla/SKILL.md) gives the conditions.
-4. Run `qa` on the changed flows.
-5. Answer the four questions of the business logic and UX check.
+3. Obey the conditions of [run-tla](../run-tla/SKILL.md) for concurrent state.
+4. Run `qa` on the changed flows. Then do the business logic and UX check.
 
 ### Business logic and UX check
 
@@ -102,6 +97,12 @@ costs money. Until the owner approves the rules for `main`, Claude asks before
 each merge. Claude never uses an administrator bypass. These rules apply to a
 factory feature only. For other work, the human merges.
 
+**Rollback.** A rollback question comes before all other work. Ask the owner
+immediately to approve the merge of the rollback PR. With the question, give the
+immediate stop: a manager setting, for one restaurant. For `punch_reminders`: in
+Settings, `Notifications`, `Time clock`, turn off `Email` and `Push` for
+`Late clock-in` and `Missed clock-out`.
+
 **Protected paths.** When a PR changes a protected path, the `factory-gate`
 check fails by design. Claude does not merge that PR. The owner merges it. The
 list is `PROTECTED_PATHS` in
@@ -115,8 +116,7 @@ earlier steps.
 
 **Start time.** Before each merge of a release PR, compare `started_at` in
 `docs/factory/releases/<feature>.json` with `mode_since` from the report endpoint
-(`factory-gate-report`). If they are different, do not merge. The gate script
-cannot do this check, because it has no access to production.
+(`factory-gate-report`). If they are different, do not merge. No script checks it.
 
 - Compare the times as instants. `Z` and `+00:00` can show the same instant.
 - Do the check for the present step, and for each earlier step whose gate file
@@ -126,20 +126,23 @@ cannot do this check, because it has no access to production.
   has no mode change, so it is `null` also.
 
 **The merge.** Read the head commit, the checks and the threads immediately
-before the merge. Do not turn on auto-merge. Merge that commit only:
+before the merge. If `main` moved, run `gh pr update-branch <number>`. A rerun
+uses the old `main`. If only the `factory-gate` check is older than 1 hour, run
+`gh run rerun <run id>`. `gh pr checks <number> --json name,completedAt,link`
+gives the time and the id. After a new check, read the head commit again. Do not
+turn on auto-merge. Merge that commit only:
 
 ```bash
 gh api -X PUT "repos/{owner}/{repo}/pulls/<number>/merge" \
   -f merge_method=squash -f sha=<head commit>
 ```
 
-If GitHub refuses the merge, do not go around the refusal. Find the condition
-that is not true. If only the owner can change it, ask the owner.
+If GitHub refuses the merge, do not go around it. Find the condition that is not
+true. If only the owner can change it, ask the owner.
 
 ## Stage 4 - Release control
 
 Read the [release file rules](../../../docs/factory/releases/README.md) first.
-They give the fields, the endpoint and the rollback statement.
 
 Each step needs two PRs, in this sequence:
 
@@ -153,27 +156,26 @@ Give the migration a timestamp later than the latest migration on `main`. Use
 the exact statement of the README. The gate refuses each other form.
 
 This stage does these two PRs for the step `record`. The endpoint reads
-`punch_reminders` only. For a new feature, first add its counts to the endpoint.
+`punch_reminders` only. For a new feature, first add its counts to the endpoint,
+and make its release file with `restaurants.demo` and `restaurants.first`.
 
 ## Stage 5 - Proof
 
-The [punch reminders files](../../../ops/grafana/punch-reminders/README.md) are
-the example. Make the same files for a new feature.
+Make the same files as [punch reminders](../../../ops/grafana/punch-reminders/README.md).
 
 1. Make a health endpoint. It fails when the feature does not do its work.
 2. Make an endpoint check, an SLO and one alert. The SLO is 99% of checks
    in 28 days. The alert fires after 10 minutes of failure, and also for no data.
-3. Use the present contact point.
-4. Do the alert proof one time. Make sure that the notification arrives. Then
+   Use the present contact point.
+3. Do the alert proof one time. Make sure that the notification arrives. Then
    delete the temporary check and the temporary rule.
 
-The Grafana API refused the check from our tools, so the owner makes it by hand.
-Give the owner the exact values one time.
+The Grafana API refused our tools. The owner makes the check from your values.
 
 ## Stage 6 - Gates
 
-A scheduled cloud session does this procedure each day. A session on a computer
-can do it at any time.
+A scheduled cloud session does this procedure each day. The procedure stops at
+the step `all`: `--step all` gives exit code 2. Then go to stage 7.
 
 1. Read the step in the release file on `main`. If `started_at` is `null`, read
    the latest mode migration. After a mode change, do the second PR of stage 4.
@@ -188,15 +190,15 @@ can do it at any time.
    node dev-tools/factory-gate-result.mjs --feature <feature> --step <step> --counts <file>
    ```
 
-5. Never change a count or a gate file by hand. The gate cannot find a false
-   count.
+5. Never change a count or a gate file by hand. The gate cannot find a false one.
 6. Do the action for the result:
 
 | Result | Action |
 |---|---|
 | Pass | Open the PR for the next step, with the gate files |
 | Only the records or the hours are too few | Do not commit the file. Do the gate again at the next run |
-| A written file fails on the value of `wrong`, `max_rows_in_run`, `health_percent` or `secrets_ok`, or on too many demo records (first use the demo rule below) | [Roll back](../../../docs/factory/releases/README.md#rollback): open a PR that sets the mode to `off`, with `started_at: null`. Tell the owner. Fix the cause and start the step again |
+| `secrets_ok` is `false` in the step `record` | Fix the secret and do the gate again. Do not roll back: `record` sends nothing |
+| A written file fails on the value of `wrong`, `max_rows_in_run`, `health_percent` or `secrets_ok`, or on the demo rule below | [Roll back](../../../docs/factory/releases/README.md#rollback): open a PR that sets the mode to `off`, with `started_at: null`. [Ask the owner immediately](#merge-rules). Fix the cause and start the step again |
 | Any other failure: exit code 2, `no file written`, a missing field, an HTTP error or no Grafana data | Change no mode. Do not commit the file. Fix the input and do the gate again. If the error stays, tell the owner |
 
 | Step | Mode change | Gate files that the change needs |
@@ -206,21 +208,19 @@ can do it at any time.
 | `first` | First restaurant to `on` | `record` and `demo` |
 | `all` | Null row to `on` | `first` |
 
-- The null row applies to each restaurant that has no row of its own. A rollback
-  of the null row does not stop the other restaurants. Set their rows to `off`
-  also.
+- The null row applies to each restaurant that has no row of its own. In a
+  rollback of the null row, set the rows of the other restaurants to `off` also.
 - `record` and `demo` run at the same time. Start `demo` when `record` has its
-  `started_at`. Then `record` is in `history`: do its gate also. Until its gate
-  file passes, `result` is `running` and `ended_at` is the time of the move.
-- To roll back a step in `history`, make it the present `step` again. Move the
-  other step to `history`.
+  `started_at`. Then `record` is in `history`: do its gate also.
 - Before `first` or `all`, make each gate file again when `checked_at` or
   `window_end` is more than 48 hours old.
-- A demo needs exactly 3 records. After the third, make no more demo shifts until
-  `first` is on. A new file then also has 3. If a fourth occurs, end the window
-  before it. If that end is too old, roll back `demo`.
 - For the `mode_since` of `all`, ask for the step `first` with the restaurant id
   `00000000-0000-0000-0000-000000000000`. The endpoint then reads the null row.
+- A demo needs exactly 3 records, with `sent` 3 and `no_channel` 0. After
+  the third, make no more demo shifts until `first` is on. A new file then also
+  has 3, for 31 days after `started_at` only. If a fourth occurs, end the window
+  before it. Roll back `demo` when one of the 3 messages did not go out, when the
+  31 days end, or when the end before the fourth is too old.
 
 ## Stage 7 - Demo and lessons
 

@@ -122,6 +122,7 @@ counts AS (
          (SELECT count(*) FROM verdict v WHERE v.verdict = 'wrong')::int AS wrong,
          (SELECT count(*) FROM verdict v WHERE v.verdict = 'not_known')::int AS not_known,
          (SELECT count(*) FROM verdict v WHERE v.outcome = 'no_channel')::int AS no_channel,
+         (SELECT count(*) FROM verdict v WHERE v.outcome = 'sent')::int AS sent,
          COALESCE((SELECT max(run.n) FROM (
            SELECT count(*) AS n FROM verdict v
            GROUP BY v.restaurant_id, date_bin('5 minutes', v.at, TIMESTAMPTZ '2000-01-01')

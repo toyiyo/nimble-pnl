@@ -69,6 +69,12 @@ const PROTECTED_PATHS = [
   '.claude/skills/factory/**',
   '.claude/settings*.json',
   '**/.gitattributes',
+  // The source of the evidence: the counts, the health metric and the alert
+  'supabase/functions/_shared/factoryGateReport.ts',
+  'supabase/functions/factory-gate-report/**',
+  'supabase/functions/_shared/cronAuth.ts',
+  'supabase/functions/punch-reminders-health/**',
+  'ops/grafana/**',
   // The configuration of the deploy
   'supabase/config.toml',
   // Money
@@ -513,6 +519,7 @@ const RESULT_FIELDS = {
   wrong: isCount,
   not_known: isCount,
   no_channel: isCount,
+  sent: isCount,
   max_rows_in_run: isCount,
   health_percent: (value) => Number.isFinite(value) && value >= 0 && value <= 100,
   secrets_ok: (value) => typeof value === 'boolean',
@@ -528,7 +535,10 @@ function isObject(value) {
  */
 function checkResultFields(result) {
   if (!isObject(result)) return ['the result is not a JSON object'];
+  // Only a demo must show `sent`. A replay sends nothing, so its file has no `sent`.
+  const isOptional = (field) => field === 'sent' && result.step !== 'demo' && !Object.hasOwn(result, field);
   const badFields = Object.entries(RESULT_FIELDS)
+    .filter(([field]) => !isOptional(field))
     .filter(([field, isValid]) => !Object.hasOwn(result, field) || !isValid(result[field]))
     .map(([field]) => `${field} is missing or has the wrong type`);
   const otherFields = Object.keys(result)
@@ -567,6 +577,9 @@ export function checkGateResult(result, change, now) {
     [result.max_rows_in_run <= MAX_ROWS_IN_RUN, `max_rows_in_run is more than ${MAX_ROWS_IN_RUN}`],
     [result.secrets_ok, 'secrets_ok is not true'],
     [!isDemo || result.records === DEMO_RECORDS, `records is ${result.records}, not ${DEMO_RECORDS}`],
+    // `records` also counts a row whose message did not go out.
+    [!isDemo || result.sent === DEMO_RECORDS, `sent is ${result.sent}, not ${DEMO_RECORDS}`],
+    [!isDemo || result.no_channel === 0, `no_channel is ${result.no_channel}, not 0`],
     [isDemo || result.health_percent >= MIN_HEALTH_PERCENT, `health_percent is less than ${MIN_HEALTH_PERCENT}`],
     [isDemo || result.records >= MIN_RECORDS, `records is less than ${MIN_RECORDS}`],
   ];

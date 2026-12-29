@@ -12,7 +12,7 @@ const FIRST = '22222222-2222-4222-8222-222222222222';
 const NOW = new Date('2027-01-02T16:00:00Z');
 const FIELDS = [
   'feature', 'step', 'restaurant_id', 'checked_at', 'window_start', 'window_end', 'records', 'wrong',
-  'not_known', 'no_channel', 'max_rows_in_run', 'health_percent', 'secrets_ok',
+  'not_known', 'no_channel', 'sent', 'max_rows_in_run', 'health_percent', 'secrets_ok',
 ];
 
 /** One row of the gate query for the step record. */
@@ -25,6 +25,7 @@ const row = {
   wrong: 0,
   not_known: 1,
   no_channel: 2,
+  sent: 0,
   max_rows_in_run: 3,
   candidates: [{ verdict: 'not_known', employee_id: FIRST }],
 };
@@ -35,7 +36,7 @@ const build = (step: string, restaurantId: string | null, counts: object = row) 
 describe('buildGateResult', () => {
   it.each([
     ['record', null, row, FIRST],
-    ['demo', DEMO, { ...row, records: 3 }, FIRST],
+    ['demo', DEMO, { ...row, records: 3, no_channel: 0, sent: 3 }, FIRST],
     ['first', FIRST, row, null],
   ])('makes a result for step %s that the gate accepts', (step, restaurantId, counts, changed) => {
     const change = { feature: FEATURE, restaurantId: changed, mode: 'on' };
@@ -73,6 +74,8 @@ describe('the command', () => {
     return { ...good, mode: 'on', restaurant_id: step === 'demo' ? DEMO : FIRST };
   };
 
+  const goodDemo = () => ({ ...goodFor('demo'), records: 3, no_channel: 0, sent: 3 });
+
   function runCommand(step: string, counts: unknown, extra: string[] = []) {
     writeFileSync(path.join(repo, 'counts.json'), JSON.stringify(counts));
     const args = [script, '--step', step, '--counts', 'counts.json', ...extra];
@@ -109,9 +112,21 @@ describe('the command', () => {
   });
 
   it('accepts the demo and the first step with their restaurant', () => {
-    expect(runCommand('demo', { ...goodFor('demo'), records: 3 })).toMatchObject({ status: 0 });
+    expect(runCommand('demo', goodDemo())).toMatchObject({ status: 0 });
+    expect(JSON.parse(readFileSync(output('demo'), 'utf8'))).toMatchObject({ records: 3, no_channel: 0, sent: 3 });
     expect(runCommand('first', goodFor('first'))).toMatchObject({ status: 0 });
     expect(Object.keys(JSON.parse(readFileSync(output('first'), 'utf8')))).toEqual(FIELDS);
+  });
+
+  it.each([
+    ['a message that was not sent', { sent: 2 }, 'sent is 2, not 3'],
+    ['a person with no channel', { sent: 2, no_channel: 1 }, 'no_channel is 1, not 0'],
+    ['no sent count', { sent: undefined }, 'sent is missing or has the wrong type'],
+    ['no no_channel count', { no_channel: undefined }, 'no_channel is missing or has the wrong type'],
+  ])('exits 1 for a demo with %s', (_name, change, problem) => {
+    const { status, text } = runCommand('demo', { ...goodDemo(), ...change });
+    expect(status).toBe(1);
+    expect(text).toContain(problem);
   });
 
   it.each([
@@ -133,10 +148,12 @@ describe('the command', () => {
   });
 
   it('writes a replay file with no health proof, and the gate accepts the file', () => {
-    const { health_percent: _health, secrets_ok: _secrets, ...counts } = goodFor('replay');
+    // The replay query has no column `sent`.
+    const { health_percent: _health, secrets_ok: _secrets, sent: _sent, ...counts } = { ...good, mode: 'replay' };
     expect(runCommand('replay', counts)).toMatchObject({ status: 0 });
     const text = readFileSync(output('replay'), 'utf8');
     expect(JSON.parse(text)).toMatchObject({ step: 'replay', health_percent: 0, secrets_ok: false });
+    expect(JSON.parse(text)).not.toHaveProperty('sent');
     const file = `docs/factory/gates/${FEATURE}/replay.json`;
     expect(evaluate({
       files: [{ status: 'A', path: file }],

@@ -67,6 +67,7 @@ const COUNT_FIELDS = [
   'wrong',
   'not_known',
   'no_channel',
+  'sent',
   'max_rows_in_run',
 ] as const;
 

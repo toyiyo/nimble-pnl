@@ -23,6 +23,7 @@ const counts = {
   wrong: 0,
   not_known: 1,
   no_channel: 0,
+  sent: 0,
   max_rows_in_run: 3,
 };
 
@@ -176,6 +177,7 @@ describe('factory gate report: output', () => {
     ['the restaurant has its own row', ON, [globalRow('record'), ownRow('on')], '2026-12-30T10:00:00Z'],
     ['the own row is off', ON, [globalRow('on'), ownRow('off')], null],
     ['only the global row is on', ON, [globalRow('on')], '2026-12-29T20:00:00Z'],
+    ['the nil id reads the null row for step all', { ...ON, step: 'first', restaurant_id: '00000000-0000-0000-0000-000000000000' }, [globalRow('on'), ownRow('off')], '2026-12-29T20:00:00Z'],
     ['only another restaurant is on', ON, [{ ...ownRow('on'), restaurant_id: OTHER }], null],
     ['step record with a restaurant row', RECORD, [globalRow('record'), ownRow('on')], '2026-12-29T20:00:00Z'],
   ])('gives mode_since when %s', async (_name, params, rows, expected) => {

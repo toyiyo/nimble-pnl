@@ -15,7 +15,7 @@
 \set gate_sql `cat "$(git rev-parse --show-toplevel)/docs/factory/queries/punch-reminders-gate.sql"`
 
 BEGIN;
-SELECT plan(55);
+SELECT plan(59);
 
 SET LOCAL role TO postgres;
 
@@ -243,6 +243,10 @@ SELECT pg_temp.ledger(10, 'clock_out_employee', 'record', '2026-07-15 15:20:01+0
 SELECT pg_temp.ledger(6, 'clock_in_employee', 'on', '2026-07-15 15:05:01+00', 'no_channel');
 SELECT pg_temp.ledger(3, 'clock_in_employee', 'on', '2026-07-15 15:05:01+00', 'sent');
 SELECT pg_temp.ledger(13, 'clock_in_employee', 'on', '2026-07-16 03:05:01+00', 'sent');
+-- With 3 and 6, one row for each outcome of the mode `on`.
+SELECT pg_temp.ledger(5, 'clock_in_employee', 'on', '2026-07-15 15:05:01+00', 'failed');
+SELECT pg_temp.ledger(8, 'clock_in_employee', 'on', '2026-07-15 15:05:01+00', 'held');
+SELECT pg_temp.ledger(11, 'clock_in_employee', 'on', '2026-07-15 15:05:01+00', 'claimed');
 
 CREATE TEMP TABLE gate_record AS EXECUTE gate('2026-07-15 15:00+00', '2026-07-16 15:00+00', NULL, 'record');
 CREATE TEMP TABLE gate_on AS EXECUTE gate('2026-07-15 15:00+00', '2026-07-16 15:00+00', pg_temp.rst(1), 'on');
@@ -263,16 +267,21 @@ SELECT is((SELECT not_known FROM gate_record), 3, 'the gate counts a manager ent
 SELECT is(pg_temp.verdict((SELECT candidates FROM gate_record), 1, 'clock_in_employee'), 'wrong', 'the gate lists the wrong reminder');
 SELECT is((SELECT jsonb_array_length(candidates) FROM gate_record), 7, 'the gate lists only wrong and not known reminders');
 SELECT is((SELECT no_channel FROM gate_on), 1, 'no_channel rows are counted');
-SELECT is((SELECT records FROM gate_on), 2, 'the gate counts the rows of one restaurant');
+SELECT is((SELECT sent FROM gate_on), 1, 'sent does not count failed, held, claimed and no_channel rows');
+SELECT is((SELECT sent FROM gate_record), 0, 'the mode record sends nothing');
+SELECT is((SELECT records FROM gate_on), 5, 'the gate counts the rows of one restaurant');
 SELECT is((SELECT window_start || ' ' || window_end FROM gate_on), '2026-07-15T15:00:00Z 2026-07-16T15:00:00Z',
   'the gate gives the window as ISO times');
-SELECT is((SELECT records + wrong + not_known + no_channel + max_rows_in_run FROM gate_empty), 0, 'a window with no rows gives 0 for each count');
+SELECT is((SELECT records + wrong + not_known + no_channel + sent + max_rows_in_run FROM gate_empty), 0, 'a window with no rows gives 0 for each count');
 SELECT is((SELECT candidates FROM gate_empty), '[]'::jsonb, 'a window with no rows gives an empty list');
 
 SELECT is((SELECT ARRAY[mode, restaurant_id::text] FROM gate_record), ARRAY['record', NULL], 'the gate gives the mode, and no restaurant for all restaurants');
 SELECT is((SELECT ARRAY[mode, restaurant_id::text] FROM gate_on), ARRAY['on', pg_temp.rst(1)::text], 'the gate gives the mode and the restaurant');
 
 -- ===== The two files =====
+-- Two NULL values are equal, so first make sure that each file has the text.
+SELECT ok(substring(:'gate_sql' FROM '\nverdict AS \(.*?\n\)\n') IS NOT NULL, 'the gate query has a verdict');
+SELECT ok(substring(:'replay_sql' FROM '\nverdict AS \(.*?\n\)\n') IS NOT NULL, 'the replay query has a verdict');
 SELECT is(substring(:'gate_sql' FROM '\nverdict AS \(.*?\n\)\n'), substring(:'replay_sql' FROM '\nverdict AS \(.*?\n\)\n'),
   'the verdict is the same text in the two query files');
 

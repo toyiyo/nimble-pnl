@@ -16,6 +16,10 @@ Write ids only. The repository is public. Do not write a name or an email.
 A step with `result: "passed"` must have the file
 `docs/factory/gates/<feature>/<step>.json`.
 
+A step can go to `history` before its gate file passes. For example, `record`
+goes there when `demo` starts. Until the file passes, `result` is `running` and
+`ended_at` is the time of the move.
+
 ## The rule for `started_at`
 
 1. The PR that changes the mode writes the new step with `started_at: null`.
@@ -62,6 +66,9 @@ statement with its id and `ON CONFLICT (feature_key, restaurant_id)`.
 The rollback PR also sets `started_at` to `null` in the release file. A gate
 then cannot count evidence from before the rollback.
 
+To roll back a step in `history`, make it the present `step` again. Move the
+other step to `history`.
+
 ## The report endpoint
 
 The daily session has no access to the database. It reads the counts from the
@@ -82,8 +89,13 @@ Authorization: Bearer <FACTORY_REPORT_SECRET>
 Write `+` in an offset as `%2B`. `Z` needs no change.
 
 The response has `mode`, `restaurant_id`, `window_start`, `window_end`,
-`records`, `wrong`, `not_known`, `no_channel`, `max_rows_in_run`,
+`records`, `wrong`, `not_known`, `no_channel`, `sent`, `max_rows_in_run`,
 `mode_since` and `secrets_ok`. It has no list of reminders.
+
+`records` counts each reminder, also one that did not go out. `sent` counts the
+reminders that went out on one channel or more. A demo needs `records` 3, `sent`
+3 and `no_channel` 0. In the step `record`, `sent` is 0. A replay file has no
+`sent`.
 
 `secrets_ok` is `true` when each of these variables is present and not empty in
 the function environment: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,

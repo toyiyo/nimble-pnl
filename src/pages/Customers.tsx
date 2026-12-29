@@ -1,3 +1,4 @@
+import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { useState } from "react";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useCustomers, type Customer } from "@/hooks/useCustomers";
@@ -84,6 +85,8 @@ export default function Customers() {
           </div>
         </CardHeader>
       </Card>
+
+      <PagePurpose page="/customers" />
 
       {/* Payment setup */}
       <PaymentSetupCard setup={paymentSetup} canManage={canManage} hideWhenReady />

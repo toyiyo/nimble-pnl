@@ -114,7 +114,7 @@ export const navigationGroups: NavGroup[] = [
     items: [
       { path: '/banking', label: 'Banks', icon: Wallet },
       { path: '/transactions', label: 'Bank Transactions', icon: Receipt },
-      { path: '/banking/deposit-match', label: 'Card Deposits', icon: ArrowLeftRight },
+      { path: '/banking/deposit-match', label: 'Card Deposit Match', icon: ArrowLeftRight },
       { path: '/expenses', label: 'Expenses', icon: DollarSign },
       { path: '/print-checks', label: 'Print Checks', icon: Printer },
       { path: '/customers', label: 'Customers', icon: Users },

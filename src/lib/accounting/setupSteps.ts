@@ -178,7 +178,7 @@ const STEPS: readonly StepDefinition[] = [
     time: '3 minutes for each item',
     button: 'Add equipment',
     page: '/assets',
-    path: '/assets',
+    path: '/assets?add=1',
     isDone: (setup) => setup.has_equipment,
     skipText: () => 'Skip it when you bought no large equipment.',
     feature: 'assets',
@@ -334,7 +334,7 @@ export function attentionItems(
     {
       id: 'monthly',
       count: attention.monthly_entries ?? 0,
-      text: `${countText(attention.monthly_entries ?? 0, 'month needs', 'months need')} its equipment cost`,
+      text: `${countText(attention.monthly_entries ?? 0, 'month needs its part', 'months need their part')} of the equipment cost`,
       why: 'Each month gets a part of the price of your equipment. This is called "depreciation".',
       button: 'Post the months',
       page: '/assets',

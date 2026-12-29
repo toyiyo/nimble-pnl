@@ -23,7 +23,7 @@ This article explains how to build and manage your Chart of Accounts and how to 
 
 If you have never set up a Chart of Accounts, EasyShiftHQ can create a standard set of restaurant-specific accounts for you in one click.
 
-1. In the main navigation, go to **Chart of Accounts** (`/chart-of-accounts`).
+1. In the menu, open **Books** and select **Categories & Accounts** (`/chart-of-accounts`).
 2. If no accounts have been created yet, you will see a card titled **Set Up Your Chart of Accounts**.
 3. Click **Create Default Accounts**.
 4. EasyShiftHQ will generate a full account tree with categories designed for restaurant operations. The page will reload and display all accounts grouped by type.
@@ -83,7 +83,7 @@ Both figures appear separately until they are matched. Labor expenses are automa
 
 ### Open Financial Intelligence
 
-You can reach the **Financial Intelligence** page in two ways:
+You can reach the dashboard in two ways. The menu calls it **Cash & Spending**:
 
 - Navigate directly to `/financial-intelligence` in the app.
 - On the **Banking** page, find the **Financial Intelligence** section and click **View Insights**.

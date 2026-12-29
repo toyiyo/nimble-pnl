@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -264,6 +265,8 @@ const Transactions = () => {
         <div className="absolute bottom-0 left-0 w-24 md:w-48 h-24 md:h-48 bg-accent/5 rounded-full blur-3xl -z-0" />
       </div>
 
+      <PagePurpose page="/transactions" />
+
       {/* Enhanced Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 md:gap-4">
         <Card className="transition-all hover:shadow-lg hover:scale-[1.02]">
@@ -282,7 +285,7 @@ const Transactions = () => {
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-2xl md:text-3xl font-bold text-red-500">{formatCurrency(totalDebits)}</div>
-                <div className="text-xs md:text-sm text-muted-foreground mt-1">Total Debits</div>
+                <div className="text-xs md:text-sm text-muted-foreground mt-1">Money out (debits)</div>
               </div>
               <TrendingDown className="h-8 w-8 md:h-10 md:w-10 text-red-500/40" />
             </div>
@@ -293,7 +296,7 @@ const Transactions = () => {
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-2xl md:text-3xl font-bold text-green-500">{formatCurrency(totalCredits)}</div>
-                <div className="text-xs md:text-sm text-muted-foreground mt-1">Total Credits</div>
+                <div className="text-xs md:text-sm text-muted-foreground mt-1">Money in (credits)</div>
               </div>
               <TrendingUp className="h-8 w-8 md:h-10 md:w-10 text-green-500/40" />
             </div>

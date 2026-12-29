@@ -19,7 +19,7 @@ This guide covers everything on the Expenses and Print Checks pages — recordin
 
 ## View your balance and uncommitted expenses
 
-Go to **Expenses** in the main navigation.
+In the menu, open **Money In & Out** and select **Expenses**.
 
 At the top of the page you will see three summary cards:
 

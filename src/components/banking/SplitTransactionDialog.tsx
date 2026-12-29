@@ -18,6 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { BankLineHint } from '@/components/accounting-guide/BankLineHint';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -182,6 +183,15 @@ export function SplitTransactionDialog({
               </div>
             </div>
           </div>
+
+          {!isEditMode && (
+            <BankLineHint
+              lineId={transaction.id}
+              amount={transaction.amount}
+              texts={[transaction.description, transaction.merchant_name, transaction.normalized_payee]}
+              isTransfer={transaction.is_transfer}
+            />
+          )}
 
           {/* Balance Indicator */}
           <div className="space-y-2">

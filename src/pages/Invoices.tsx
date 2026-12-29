@@ -1,3 +1,4 @@
+import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
@@ -122,6 +123,7 @@ export default function Invoices() {
           </CardHeader>
         </Card>
 
+        <PagePurpose page="/invoices" />
         <PaymentSetupCard setup={paymentSetup} canManage={canManage} />
         <PaymentSetupSheet setup={paymentSetup} restaurantId={selectedRestaurant?.restaurant_id || null} />
 

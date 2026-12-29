@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { PageHeader } from '@/components/PageHeader';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -77,11 +78,13 @@ export default function ChartOfAccounts() {
           title="Chart of Accounts" 
           subtitle="Manage your accounting categories"
         />
-        <Card className="mt-8">
+        <PagePurpose page="/chart-of-accounts" className="mt-6" />
+        <Card className="mt-6">
           <CardHeader>
             <CardTitle>Set Up Your Chart of Accounts</CardTitle>
             <CardDescription>
-              Create a standard chart of accounts with categories specifically designed for restaurants
+              Start here. One click makes a list of categories for a restaurant, such as Food Cost and Rent. You can
+              change the list later.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -115,6 +118,8 @@ export default function ChartOfAccounts() {
           Add Account
         </Button>
       </div>
+
+      <PagePurpose page="/chart-of-accounts" className="mb-6" />
 
       {/* Labor Cost Categorization Info */}
       <Alert className="mb-6 bg-gradient-to-r from-blue-500/10 to-indigo-500/10 border-blue-500/20">

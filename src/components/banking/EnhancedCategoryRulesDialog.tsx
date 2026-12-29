@@ -25,6 +25,7 @@ import { useChartOfAccounts } from "@/hooks/useChartOfAccounts";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelector";
 import { SearchableAccountSelector } from "@/components/banking/SearchableAccountSelector";
+import { SplitRuleNote } from "@/components/accounting-guide/BankLineHint";
 import { SplitCategoryInput } from "@/components/banking/SplitCategoryInput";
 import { Badge } from "@/components/ui/badge";
 import { canChangeRules } from "@/lib/ruleAccess";
@@ -1059,6 +1060,7 @@ export const EnhancedCategoryRulesDialog = ({
                   {/* Category Selection */}
                   {formData.isSplitRule ? (
                     <div className="space-y-2">
+                      {activeTab === 'bank' && <SplitRuleNote />}
                       <SplitCategoryInput
                         splits={formData.splitCategories}
                         onChange={(splits) => setFormData({ ...formData, splitCategories: splits })}

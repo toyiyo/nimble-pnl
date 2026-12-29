@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from '@/integrations/supabase/types';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { useAccountingSetup } from '@/hooks/useAccountingGuide';
 import { usePermissions } from '@/hooks/usePermissions';
+import { hasStartedBooks } from '@/lib/accounting/setupSteps';
 import { SUBSCRIPTION_FEATURES, SubscriptionTier } from '@/lib/subscriptionPlans';
 
 export interface OnboardingStep {
@@ -112,7 +114,9 @@ export function useOnboardingStatus(): OnboardingStatus {
   const canViewInventory = hasCapability('view:inventory');
   const canViewTransactions = hasCapability('view:transactions');
 
-  const { data: status, isLoading, error, refetch } = useQuery({
+  const accounting = useAccountingSetup();
+
+  const { data: status, isLoading: isStatusLoading, error, refetch } = useQuery({
     queryKey: ['onboarding-status', restaurantId, canViewInventory, canViewTransactions],
     queryFn: async () => {
       if (!restaurantId) {
@@ -269,6 +273,17 @@ export function useOnboardingStatus(): OnboardingStatus {
     refetchOnWindowFocus: true, // Refetch when window regains focus
   });
 
+  // One step for the books. The accounting page has the full checklist.
+  const accountingStep: OnboardingStep = {
+    id: 'accounting',
+    label: 'Start Your Books',
+    description: 'A checklist shows each step: categories, rules, sales, loans and the month close.',
+    path: '/accounting',
+    category: 'finance',
+    ctaText: 'Open the Checklist',
+    isCompleted: accounting.data ? hasStartedBooks(accounting.data) : false,
+  };
+
   const steps: OnboardingStep[] = [
     {
       id: 'pos',
@@ -343,8 +358,12 @@ export function useOnboardingStatus(): OnboardingStatus {
       featureKey: 'financial_intelligence',
       requiredTier: SUBSCRIPTION_FEATURES.financial_intelligence.requiredTier,
     },
+    // Without an answer the step would show as not done, so it waits for one.
+    ...(accounting.data ? [accountingStep] : []),
   ];
 
+  // The drawer counts the steps, so it waits for all of them.
+  const isLoading = isStatusLoading || accounting.isLoading;
   const completedCount = steps.filter(s => s.isCompleted).length;
   const totalCount = steps.length;
   const percentage = Math.round((completedCount / totalCount) * 100);

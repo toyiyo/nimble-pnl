@@ -6,6 +6,8 @@ import { FeatureGate } from '@/components/subscription';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { Landmark } from 'lucide-react';
+import { useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -14,6 +16,18 @@ export default function Loans() {
   const { selectedRestaurant } = useRestaurantContext();
   const { hasCapability, hasAllCapabilities, isResolved } = usePermissions();
   const restaurantId = selectedRestaurant?.restaurant_id;
+  const [params, setParams] = useSearchParams();
+  const lineId = params.get('line');
+  const opensForm = params.get('add') === '1';
+  const start = useMemo(() => (lineId || opensForm ? { lineId } : null), [lineId, opensForm]);
+  const clearStart = useCallback(() => {
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      updated.delete('line');
+      updated.delete('add');
+      return updated;
+    }, { replace: true });
+  }, [setParams]);
 
   if (!isResolved) return <div className="p-6"><Skeleton className="h-56 w-full rounded-xl" /></div>;
   if (!restaurantId) return <p className="p-6 text-[14px] text-muted-foreground">Select a restaurant to see its loans.</p>;
@@ -32,7 +46,10 @@ export default function Loans() {
           subtitle="What the business owes, and the split of each payment."
         />
         <PagePurpose page="/loans" />
-        <LoansPanel key={restaurantId} restaurantId={restaurantId} canEdit={hasCapability('edit:transactions')} />
+        <LoansPanel
+          key={restaurantId} restaurantId={restaurantId} canEdit={hasCapability('edit:transactions')}
+          start={start} onStarted={clearStart}
+        />
       </div>
     </FeatureGate>
   );

@@ -97,11 +97,19 @@ describe('the command', () => {
   const run = (args = ['--plan', PLAN_PATH, '--ledger', 'ledger.md'], cwd = repo) =>
     spawnSync('node', [script, ...args], { cwd, encoding: 'utf8' });
   const writeLedger = (...lines: string[]) => write('ledger.md', ledger(...lines));
+  const setOriginMain = () => git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const DEFAULT_LEDGER = '.superpowers/sdd/plan/progress.md';
+  const header = (plan = PLAN_PATH) => `Factory-Plan: ${plan}`;
+  const record = (...lines: string[]) => commit(['chore: record', '', ...lines].join('\n'));
+  const planOnly = (cwd = repo) => run(['--plan', PLAN_PATH], cwd);
 
   beforeEach(() => {
     repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'factory-next-')));
-    git('init', '-q');
+    git('init', '-q', '-b', 'main');
     write(PLAN_PATH, PLAN);
+    git('add', PLAN_PATH);
+    commit('plan');
+    setOriginMain();
   });
   afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
@@ -130,6 +138,7 @@ describe('the command', () => {
 
   it('gives a task and no check claim with no complete line and no BASE line', () => {
     commit('start');
+    setOriginMain();
     writeLedger();
     expect(run().stdout).toContain('next: task 1');
   });
@@ -168,7 +177,7 @@ describe('the command', () => {
 
   it('exits 2 for a missing option, a missing file and a plan with no task', () => {
     writeLedger();
-    expect(run(['--plan', PLAN_PATH]).status).toBe(2);
+    expect(run([]).status).toBe(2);
     expect(run(['--plan', PLAN_PATH, '--ledger', 'none.md']).status).toBe(2);
     write(PLAN_PATH, '# Plan');
     expect(run().status).toBe(2);
@@ -188,5 +197,88 @@ describe('the command', () => {
     writeLedger(done(1, head), done(2, head), done(3, head));
     write(RELEASE_PATH, '{');
     expect(run().status).toBe(1);
+  });
+
+  it('continues in a clone with no ledger from the records in git', () => {
+    git('switch', '-q', '-c', 'feature');
+    commit('feat: task 1');
+    record(header(), done(1, 'fffffff'));
+    const clone = `${repo}-clone`;
+    try {
+      execFileSync('git', ['clone', '-q', '--branch', 'feature', repo, clone]);
+      execFileSync('git', ['update-ref', 'refs/remotes/origin/main', 'origin/main'], { cwd: clone });
+      const result = planOnly(clone);
+      expect(result.stderr).toBe('');
+      expect(result.stdout).toContain('next: task 2');
+    } finally {
+      rmSync(clone, { recursive: true, force: true });
+    }
+  });
+
+  it('does not count a record of another plan', () => {
+    record(header('docs/other.md'), done(1));
+    setOriginMain();
+    expect(planOnly().stdout).toContain('next: task 1');
+  });
+
+  it('reads each record of one squash message', () => {
+    record(
+      '* chore: record task 1',
+      '',
+      header(),
+      done(1),
+      '',
+      '* chore: record task 2',
+      '',
+      header(),
+      done(2),
+      '',
+      header('docs/other.md'),
+      done(3),
+    );
+    expect(planOnly().stdout).toContain('next: task 3');
+  });
+
+  it('adds the records to the complete lines of the default ledger', () => {
+    const first = commit('task 1');
+    record(header(), done(2, 'fffffff'));
+    write(DEFAULT_LEDGER, ledger(done(1, first)));
+    const result = planOnly();
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('next: task 3');
+
+    commit('half of task 3');
+    expect(planOnly().stdout).toContain('next: check 3');
+  });
+
+  it('gives check for commits after the merge base with no ledger and no record', () => {
+    git('switch', '-q', '-c', 'feature');
+    commit('half of task 1');
+    const result = planOnly();
+    expect(result.stdout).toContain('next: check 1');
+    expect(result.stdout).toContain('half of task 1');
+    expect(result.stdout).not.toContain(' plan\n');
+  });
+
+  it('tells the agent to look at git status before a task', () => {
+    expect(planOnly().stdout).toContain('Look at git status first.');
+  });
+
+  it('exits 1 with no record, no BASE line and no origin/main', () => {
+    git('update-ref', '-d', 'refs/remotes/origin/main');
+    const result = planOnly();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('origin/main');
+    expect(result.stdout).toBe('');
+  });
+
+  it('reads the records for a plan path from a subdirectory', () => {
+    record(header(), done(1));
+    expect(run(['--plan', 'plan.md'], path.join(repo, 'docs')).stdout).toContain('next: task 2');
+  });
+
+  it('checks the identity of the default ledger', () => {
+    write(DEFAULT_LEDGER, '# SDD ledger — plan: docs/other.md');
+    expect(planOnly().status).toBe(2);
   });
 });

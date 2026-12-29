@@ -588,7 +588,7 @@ const reviewResults = await parallel([
           { label: 'review:codex', phase: 'Review', schema: FINDINGS },
           { nullOnCrash: true },
         )
-      : Promise.resolve({ status: 'completed', findings: [] }),
+      : Promise.resolve({ status: 'failed', findings: [], reason: 'no review: codex is not available' }),
 ])
 
 // Visibility: a non-skippable Claude reviewer that returned null (both attempts
@@ -616,11 +616,15 @@ const DEFERRED = statusSchema(
   ['deferred'],
 )
 
+// No Codex review is not the same as no findings. The run continues and says so.
+const codexResult = reviewResults[REVIEWERS.length]
+if (codexResult?.status !== 'completed') log(`⚠️ Phase 7a: no Codex review this run — ${codexResult?.reason || 'the agent returned no result'}`)
+
 // 7b: fold findings (single agent holds all results) -> fix actionable critical/major.
 const reviewerNames = [...REVIEWERS.map((d) => d.key), 'codex']
 const foldInput = JSON.stringify(
   reviewResults
-    .map((r, i) => (r ? { reviewer: reviewerNames[i] || `#${i}`, status: r.status, findings: r.findings || [] } : null))
+    .map((r, i) => (r ? { reviewer: reviewerNames[i] || `#${i}`, status: r.status, reason: r.reason, findings: r.findings || [] } : null))
     .filter(Boolean),
 )
 const fold = await runAgent(

@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 import { useRecipes, type Recipe } from '@/hooks/useRecipes';
 import { useProducts, Product } from '@/hooks/useProducts';
 import { Button } from '@/components/ui/button';
@@ -34,6 +35,7 @@ import { MetricIcon } from '@/components/MetricIcon';
 import { PageHeader } from '@/components/PageHeader';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { RecipeCreateFromExistingDialog } from '@/components/RecipeCreateFromExistingDialog';
+import type { RecipePrefill } from '@/utils/recipePrefill';
 
 export default function Recipes() {
   const { user } = useAuth();
@@ -45,11 +47,11 @@ export default function Recipes() {
   const { unmappedItems } = useUnmappedSaleItems(selectedRestaurant?.restaurant_id || null);
   const [searchTerm, setSearchTerm] = useState('');
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
-  const [editingRecipe, setEditingRecipe] = useState<any>(null);
-  const [deletingRecipe, setDeletingRecipe] = useState<any>(null);
+  const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
+  const [deletingRecipe, setDeletingRecipe] = useState<Recipe | null>(null);
   const [isFromExistingOpen, setIsFromExistingOpen] = useState(false);
   const [createFromBasePayload, setCreateFromBasePayload] = useState<{
-    prefill: any;
+    prefill: RecipePrefill;
     basedOn: { id: string; name: string };
   } | null>(null);
   const [createFromBaseRecipeId, setCreateFromBaseRecipeId] = useState<string | null>(null);
@@ -145,7 +147,7 @@ export default function Recipes() {
     }
   }, [searchParams, setSearchParams, recipes]);
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     console.log('Selected restaurant object:', restaurant);
     setSelectedRestaurant(restaurant);
   };

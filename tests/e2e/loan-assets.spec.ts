@@ -142,6 +142,8 @@ test('the owner records a loan, splits a payment and posts an allowance month', 
   });
   if (entry.error) throw entry.error;
   await page.reload();
+  // The URL keeps the tab, so the page opens on Review again.
+  await page.getByRole('tab', { name: 'Equipment' }).click();
   await expect(page.getByText('Disposals with no journal entry (1)')).toBeVisible();
   await shot(page, '7c-disposal');
   await page.getByRole('button', { name: 'Link the entry of Test Oven' }).click();

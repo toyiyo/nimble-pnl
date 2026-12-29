@@ -103,7 +103,7 @@ test.describe('Prep Production E2E Flow', () => {
     await expect(page.getByRole('dialog')).not.toBeVisible({ timeout: 10000 });
 
     // Step 4: Verify inventory was updated correctly
-    await page.getByRole('button', { name: 'Inventory' }).click();
+    await page.getByRole('button', { name: 'Inventory', exact: true }).click();
 
     // Find the chicken breast product card and check stock
     const chickenCard = page.getByRole('heading', { name: 'CHICKEN-BREAST' }).locator('..').locator('..');

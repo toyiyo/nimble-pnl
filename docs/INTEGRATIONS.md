@@ -58,8 +58,9 @@ await syncTransactions(bankId);
 
 3. **`stripe-sync-transactions`** - Syncs transactions for a bank account
    - **Input**: `{ bankId }`
-   - **Output**: `{ synced, skipped, message }`
-   - **Features**: Bulk import, automatic AI categorization, duplicate detection
+   - **Output**: `{ synced, updated, needsReview, rekeyed, deferred, skipped, ... }`
+   - **Features**: Bulk import, automatic AI categorization, duplicate detection, changes of stored transactions
+   - **Stored transactions**: see [Changes of a stored transaction](#changes-of-a-stored-transaction)
 
 4. **`stripe-refresh-balance`** - Updates account balance
    - **Input**: `{ bankId }`
@@ -94,6 +95,40 @@ Sync Transactions → Fetch from Stripe → AI Categorization → Store in DB
   ↓
 Real-time Subscription → Update UI
 ```
+
+### Changes of a stored transaction
+
+A Stripe transaction keeps its ID when it goes from `pending` to `posted` or `void`.
+Its amount can change. The sync reads the history that Stripe gives (up to 180 days) and sends each
+changed transaction to the database function `apply_bank_feed_updates`.
+
+| Stripe reports | The stored line |
+|---|---|
+| `posted`, same amount | Gets the status, `posted_date` and `raw_data` |
+| A new amount | Gets the amount too. Its entry posts again with the same category. |
+| `void` | The sync reverses the entry and excludes the line with the reason `The bank canceled this transaction (Stripe status: void)`. |
+
+- A line keeps the status `reconciled`. An excluded line stays excluded, and a deleted
+  line stays deleted.
+- The sync does not change the amount or the entry of these lines:
+  - a line in a closed month
+  - a reconciled line
+  - a transfer
+  - a line with an expense, payroll, loan, asset or deposit match
+  - a line with a split
+- **Changes from the bank** on the Banking page shows these lines, with the next step.
+- The sync does not change a line that is older than the release (`bank_feed_start`).
+  The owner reads a report (`preview_bank_feed_repair`) and confirms it
+  (`apply_bank_feed_repair`).
+- `get_old_pending_bank_lines(restaurant, days)` is a read-only report of the lines
+  that are still `pending`. With the service role, a null restaurant gives all restaurants.
+- A second run with the same data changes nothing. Two runs at the same time are safe:
+  the database function locks the lines in `id` order and decides again under the lock.
+
+**Release order:** apply the migration first, then deploy `stripe-sync-transactions`.
+
+Design: `docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md`. Model:
+`specs/tla/ledger-bank-feed/`. Race check: `dev-tools/bank-feed-race.sh`.
 
 ### Best Practices
 
@@ -2217,7 +2252,7 @@ const { mutate: syncTransactions, isLoading } = useMutation({
     return data;
   },
   onSuccess: (data) => {
-    toast({ title: "Synced", description: `${data.synced} transactions imported` });
+    toast({ title: "Synced", description: `${data.synced} new, ${data.updated} updated, ${data.needsReview} need your review.` });
   },
   onError: (error) => {
     toast({ title: "Sync failed", description: error.message, variant: "destructive" });

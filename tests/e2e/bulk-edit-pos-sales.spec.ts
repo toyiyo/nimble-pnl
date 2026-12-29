@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { exposeSupabaseHelpers, generateTestUser, signUpAndCreateRestaurant } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 import { daysAgo } from '../helpers/dateUtils';
 
 test.describe('POS Sales Bulk Edit', () => {
@@ -18,10 +19,10 @@ test.describe('POS Sales Bulk Edit', () => {
     const saleDates = [daysAgo(5), daysAgo(3), daysAgo(2)];
 
     const sales = await page.evaluate(async (dates) => {
-      const user = await (window as any).__getAuthUser();
+      const user = await (window as unknown as E2EHelperWindow).__getAuthUser();
       if (!user?.id) throw new Error('No user session');
 
-      const restaurantId = await (window as any).__getRestaurantId(user.id);
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId(user.id);
       if (!restaurantId) throw new Error('No restaurant');
 
       const salesToCreate = [
@@ -54,7 +55,7 @@ test.describe('POS Sales Bulk Edit', () => {
         },
       ];
 
-      const { data, error } = await (window as any).__supabase
+      const { data, error } = await (window as unknown as E2EHelperWindow).__supabase
         .from('unified_sales')
         .insert(salesToCreate)
         .select();
@@ -133,11 +134,11 @@ test.describe('POS Sales Bulk Edit', () => {
     const saleDates = [daysAgo(2), daysAgo(1)];
 
     await page.evaluate(async (dates) => {
-      const user = await (window as any).__getAuthUser();
-      const restaurantId = await (window as any).__getRestaurantId(user.id);
+      const user = await (window as unknown as E2EHelperWindow).__getAuthUser();
+      const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId(user.id);
 
       // Create a revenue account
-      const { data: account, error: accountError } = await (window as any).__supabase
+      const { data: account, error: accountError } = await (window as unknown as E2EHelperWindow).__supabase
         .from('chart_of_accounts')
         .upsert({
           restaurant_id: restaurantId,
@@ -153,7 +154,7 @@ test.describe('POS Sales Bulk Edit', () => {
       if (accountError) throw new Error(`Failed to create account: ${accountError.message}`);
 
       // Create test sales
-      const { data: salesData, error: salesError } = await (window as any).__supabase
+      const { data: salesData, error: salesError } = await (window as unknown as E2EHelperWindow).__supabase
         .from('unified_sales')
         .insert([
           {

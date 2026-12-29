@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { invalidateBankLedgerQueries } from "@/lib/bankLedgerQueries";
 
 export interface SyncBankTransactionsInput {
   bankId: string;
@@ -13,6 +14,10 @@ interface SyncBankTransactionsResult {
   sync: {
     needsReauth?: unknown[];
     synced?: number;
+    updated?: number;
+    needsReview?: number;
+    /** The sync did not store all transactions. The next sync tries again. */
+    updateFailed?: boolean;
     message?: string;
   };
   balance: {
@@ -55,6 +60,9 @@ export function useSyncBankTransactions() {
     onSuccess: (data: SyncBankTransactionsResult, variables) => {
       const syncData = data.sync;
       const balanceData = data.balance;
+      const { synced = 0, updated = 0, needsReview = 0 } = syncData ?? {};
+      const hasChanges = synced + updated + needsReview > 0;
+      const counts = `${synced} new, ${updated} updated, ${needsReview} need your review.`;
       const needsReauth: unknown[] = syncData?.needsReauth ?? [];
 
       // A bank that needs reauth never gets to claim success, even when
@@ -67,13 +75,19 @@ export function useSyncBankTransactions() {
           description: `${variables.institutionName} needs to be reconnected before it can sync. Reconnect to resume.`,
           variant: "destructive",
         });
-      } else if (syncData.synced > 0) {
+      } else if (syncData?.updateFailed) {
+        toast({
+          title: "Sync not complete",
+          description: hasChanges ? `${syncData.message} ${counts}` : syncData.message,
+          variant: "destructive",
+        });
+      } else if (hasChanges) {
         toast({
           title: "Sync complete",
-          description: `Imported ${syncData.synced} new transactions across ${balanceData?.refreshed || 0} account(s)`,
+          description: counts,
         });
       } else {
-        // synced === 0 and nothing needs reauth: nothing new happened —
+        // Nothing is new, changed or in review, and nothing needs reauth —
         // never claim "Sync complete" for zero rows (design §1, problem #2).
         toast({
           title: "No new transactions",
@@ -81,12 +95,11 @@ export function useSyncBankTransactions() {
         });
       }
 
-      queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-      // Both cache keys: 'connectedBanks' backs useStripeFinancialConnections
+      // The list has both bank keys: 'connectedBanks' backs useStripeFinancialConnections
       // (Banking, Accounting), 'connected-banks' backs the separate
       // useConnectedBanks hook (Dashboard, FI, reconciliation) — design §5.3.
-      queryClient.invalidateQueries({ queryKey: ['connectedBanks'] });
-      queryClient.invalidateQueries({ queryKey: ['connected-banks'] });
+      void invalidateBankLedgerQueries(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['bank-feed-repair'] });
     },
     onError: (error: Error) => {
       toast({

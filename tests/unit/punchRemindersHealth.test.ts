@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import { createHealthResponder } from '../../supabase/functions/_shared/punchRemindersHealth';
 
@@ -39,5 +41,16 @@ describe('createHealthResponder', () => {
     const respond = createHealthResponder(check, () => 0);
     await Promise.all([respond(), respond()]);
     expect(check).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('punch-reminders-health entry file', () => {
+  it('answers through the shared health responder', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../../supabase/functions/punch-reminders-health/index.ts'),
+      'utf8',
+    );
+    expect(source).toContain('createHealthResponder(');
+    expect(source).toContain('respond()');
   });
 });

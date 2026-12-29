@@ -113,7 +113,8 @@ total breaks the proof and opens the checklist item.
 - `get_old_reconciled_marks` and `clear_old_reconciled_marks` are the way out for a
   bank line that has an old flag and no category. The checklist item names the function.
 - A clearing account is an account with one of the roles `transfer_clearing`,
-  `card_receivable`, `cash_receivable`, `delivery_receivable` or `net_pay_payable`.
+  `card_receivable`, `cash_receivable`, `delivery_receivable`, `customer_deposits`,
+  `customer_receivable` or `net_pay_payable`.
   A balance that is not 0.00 is open until the owner writes the reason.
 - `ledger_split_closed_periods` deletes the closed rows that touch the month and
   adds rows for the days outside it. Close and reopen both use it. It runs in the

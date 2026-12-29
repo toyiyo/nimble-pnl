@@ -106,7 +106,7 @@ const keepPreviousRestaurant = (restaurantId: string | null) =>
 
 /** Each write posts or reverses an entry. These queries read the entries or the bank lines. */
 const STALE_AFTER_WRITE = [
-  'bank-transactions', 'bank-transactions-split', 'bank-transaction-splits', 'chart-of-accounts', 'journal-entries',
+  'bank-transactions', 'bank-transactions-split', 'bank-transaction-splits', 'bank-feed-changes', 'chart-of-accounts', 'journal-entries',
   'income-statement', 'balance-sheet', 'trial-balance', 'cash-flow',
 ] as const;
 

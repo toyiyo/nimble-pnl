@@ -58,14 +58,15 @@ export function usePendingOutflowMatches(pendingOutflowId?: string, options?: { 
 }
 
 // Both confirmMatch and unlinkMatch change the same pending-outflow /
-// bank-transaction pair, so both must invalidate the same six query keys.
+// bank-transaction pair, so both must invalidate the same query keys.
 export function invalidatePendingOutflowMatchQueries(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
-  queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
-  queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
-  queryClient.invalidateQueries({ queryKey: ['income-statement'] });
-  queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
-  queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
+  void queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
+  void queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+  void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
+  void queryClient.invalidateQueries({ queryKey: ['bank-feed-changes'] });
+  void queryClient.invalidateQueries({ queryKey: ['income-statement'] });
+  void queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
+  void queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
 }
 
 interface ConfirmMatchInput {
@@ -118,8 +119,17 @@ export function usePendingOutflowMutations() {
       if (error) throw error;
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['pending-outflows'] });
+      // The amount, the date and the category change the lines that can match this expense.
+      // Each card has its own query, so refresh only this expense and the list of all matches.
+      void queryClient.invalidateQueries({
+        queryKey: ['pending-outflow-matches', data.restaurant_id],
+        predicate: ({ queryKey }) => queryKey[2] === undefined || queryKey[2] === data.id,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['bank-transactions', data.restaurant_id, 'expense-match-lines', data.id],
+      });
       toast.success('Expense updated successfully');
     },
     onError: (error) => {

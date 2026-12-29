@@ -60,6 +60,9 @@ vi.mock('@/hooks/useToastConnection', () => ({
 vi.mock('@/hooks/useSlingConnection', () => ({
   useSlingConnection: () => ({ isConnected: false, loading: false }),
 }));
+vi.mock('@/hooks/useRevelConnection', () => ({
+  useRevelConnection: () => ({ isConnected: false, loading: false, connection: null }),
+}));
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));

@@ -7,6 +7,7 @@
 
 import { SupabaseClient } from '@supabase/supabase-js';
 import { quoteForOrFilter } from '@/lib/utils';
+import type { Tables } from '@/integrations/supabase/types';
 
 export interface InventoryTransactionQuery {
   restaurantId: string;
@@ -43,9 +44,9 @@ export interface InventoryTransactionResult {
   created_at: string;
   transaction_date: string | null;
   performed_by: string;
-  product?: any; // Supabase returns array, we'll handle it
-  supplier?: any;
-  performed_by_user?: any;
+  // Many-to-one embed: PostgREST returns one object. The untyped client infers an array, so the map takes [0].
+  product?: Pick<Tables<'products'>, 'id' | 'name' | 'sku' | 'category' | 'uom_recipe'>;
+  supplier?: Pick<Tables<'suppliers'>, 'id' | 'name'> | null;
 }
 
 /**
@@ -150,7 +151,7 @@ export async function fetchInventoryTransactions(
   }
 
   // Transform the data to normalize joined objects
-  return (data || []).map((item: any) => ({
+  return (data || []).map((item) => ({
     ...item,
     product: Array.isArray(item.product) ? item.product[0] : item.product,
     supplier: Array.isArray(item.supplier) ? item.supplier[0] : item.supplier,

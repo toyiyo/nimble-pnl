@@ -611,6 +611,52 @@ describe('useAiChat', () => {
       expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_p']);
     });
 
+    it.each([[WRITE_TOOL], ['update_shift'], ['update_employee']])(
+      'shows a new card when the server answers a confirm of %s with a preview',
+      async (tool) => {
+        toolResponder = () => jsonResponse(200, { ok: true, data: { preview: true, preview_token: 'tok' } });
+        streamResponder = (n) => {
+          if (n === 1) return sseResponse([start(), toolCall('call_p', tool, { preview: true }), end()]);
+          if (n === 3) return sseResponse([start(), toolCall('call_c', tool, { preview: true, confirmed: true }), end()]);
+          if (n === 5) return sseResponse([start(), toolCall('call_d', tool, { confirmed: true }), end()]);
+          return sseResponse([start(), delta('Please approve.'), end()]);
+        };
+        const { result } = renderChat();
+
+        await previewTurn(result);
+        await approve(result, 'call_p');
+
+        // The first card stays handled, and the new preview gets its own card.
+        expect(result.current.pendingWrites.map((w) => w.callId)).toEqual(['call_c']);
+        expect(result.current.pendingWrites[0].args).toEqual({});
+
+        // The new card approves one more write.
+        toolResponder = () => jsonResponse(200, { ok: true, data: { changed: true } });
+        await approve(result, 'call_c');
+        expect(toolBodies.map((b) => b.arguments)).toEqual([
+          { preview: true },
+          { preview: true, confirmed: true },
+          { confirmed: true },
+        ]);
+        expect(result.current.pendingWrites).toEqual([]);
+      }
+    );
+
+    it('shows no card when a call with preview and confirmed completes the write', async () => {
+      streamResponder = (n) => {
+        if (n === 1) return sseResponse([start(), toolCall('call_p', WRITE_TOOL, { preview: true }), end()]);
+        if (n === 3) return sseResponse([start(), toolCall('call_c', WRITE_TOOL, { preview: true, confirmed: true }), end()]);
+        return sseResponse([start(), delta('OK.'), end()]);
+      };
+      const { result } = renderChat();
+
+      await previewTurn(result);
+      await approve(result, 'call_p');
+
+      expect(toolBodies).toHaveLength(2);
+      expect(result.current.pendingWrites).toEqual([]);
+    });
+
     it('shows no card for a write result with no preview marker and no preview flag', async () => {
       streamResponder = (n) =>
         n === 1

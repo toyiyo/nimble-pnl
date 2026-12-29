@@ -1045,7 +1045,6 @@ async function executeGetBankTransactions(
 }
 
 /**
-/**
  * Fetch get_daily_sales_totals and shape it into orders and items sold.
  * summarizeDailySales throws when the order_count column is missing.
  * The RPC gives 1 row for each sale date. PostgREST max_rows cuts a long

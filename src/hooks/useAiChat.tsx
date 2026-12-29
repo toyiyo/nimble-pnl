@@ -297,13 +297,16 @@ export function lastTurnWritePreviews(
       const name = call.function?.name;
       if (!name || !isWriteTool(name) || !liveCallIds.has(call.id)) continue;
       const args = parseToolArguments(call.function.arguments);
-      if (!args || args.confirmed) continue;
+      if (!args) continue;
       // The result of this call is the first tool row with its id after this
       // assistant row. A later response can use the same id again.
       const result = successfulResult(turn.slice(i + 1).find((t) => t.role === 'tool' && t.tool_call_id === call.id));
       // The server gives a preview for a write call with no confirm, also when
       // the call has no preview flag. The result then has preview: true.
-      if (!result || !(args.preview || isPreviewData(result.data))) continue;
+      // A call with a confirm can also get a preview back. Only the server
+      // marker shows it, because the preview flag does not stop every write.
+      const isPreview = isPreviewData(result?.data) || (args.preview && !args.confirmed);
+      if (!result || !isPreview) continue;
       previews.push({ key: `${m.id}:${call.id}`, callId: call.id, toolName: name, args: stripControlKeys(args), result });
     }
   });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
-import { ROUNDING_NOTE, pivotSegmentRows, type SegmentExportRow } from '@/lib/accounting/segmentStatement';
+import { monthNames, undividedCauses, ROUNDING_NOTE, pivotSegmentRows, type SegmentExportRow } from '@/lib/accounting/segmentStatement';
 import { buildFranchiseWorkbook, buildSegmentSheet, buildSegmentWorkbook, labelsFromWorkbook } from '@/lib/accounting/segmentWorkbook';
 import { layoutFromJson, layoutFromLabels } from '@/lib/accounting/exportLayout';
 
@@ -58,6 +58,20 @@ describe('pivotSegmentRows', () => {
     expect(statement.undividedMonths).toEqual(['2026-05']);
   });
 
+  it('separates sales with no brand from brands with no sales', () => {
+    const share = (month: string, sales: number[]) => line(9, 'share', `Share of net sales ${month}`, [0, 0, 1, 1], sales, { line_key: `share:${month}` });
+    const months = pivotSegmentRows([
+      ...share('2026-01', [0, 0, 900, 900]), ...share('2026-02', [0, 0, 0, 0]), ...share('2026-03', [-20, 0, 900, 880]), ...share('2026-04', [50, -50, 0, 0]),
+    ]);
+    expect(undividedCauses(months)).toEqual({ withoutBrand: ['2026-01'], withoutSales: ['2026-02', '2026-03', '2026-04'] });
+    expect(monthNames(['2026-01', '2026-02', '2026-03'])).toBe('January 2026, February 2026 and March 2026');
+    const text = buildSegmentSheet(months, options).flat().filter((c) => typeof c === 'string' && c.startsWith('Not divided'));
+    expect(text).toEqual([
+      'Not divided: the sales of January 2026 have no brand, location or department. The total is correct. The amounts stay in Shared.',
+      'Not divided: no column has sales above zero in February 2026, March 2026 and April 2026. The amounts stay in Shared.',
+    ]);
+  });
+
   it('gives an empty statement for no rows', () => {
     expect(pivotSegmentRows([])).toEqual({ columns: [], lines: [], shares: [], undividedMonths: [] });
   });
@@ -82,7 +96,7 @@ describe('the Excel export', () => {
   it('writes the percentages and names the months that are not divided', () => {
     const sheet = buildSegmentSheet(statement, options);
     expect(sheet.find((r) => r[1] === 'Share of net sales 2026-03')).toEqual(['', 'Share of net sales 2026-03', 0.6667, 0.3333, 0, 1]);
-    expect(sheet.flat().some((c) => typeof c === 'string' && c.includes('2026-05') && c.includes('Shared'))).toBe(true);
+    expect(sheet.flat().some((c) => typeof c === 'string' && c.includes('May 2026') && c.includes('Shared'))).toBe(true);
   });
 
   it('says that Shared amounts round in each report, only when they are divided', () => {

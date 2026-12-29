@@ -3906,7 +3906,48 @@
 - **Mistake:** Full E2E runs failed one time each on `tip-auto-include.spec.ts:143` and `tips-complete-flow.spec.ts:91`. Both also fail on origin/main. The branch changes no tip file.
 - **Correction:** None in PR #917 (operator decision). Root causes: `Tips.tsx` `mergeManualHours` makes a new `hoursByEmployee` object on each run, so `TipReviewScreen.tsx` resets hand-edited shares. `TOAST_LIMIT = 1` lets "Settings saved" replace "Draft saved".
 - **Rule:** Before you call an E2E failure a flake, run it on origin/main. The first cause is a product bug: a hand edit of a tip can disappear. Fix it in its own PR.
+- **Update [2026-12-15]:** PR #918 fixes the first cause (the hand edit). The `TOAST_LIMIT = 1` cause of `tips-complete-flow.spec.ts:91` stays open.
 
+## Category: Development Workflow (tip review hand edit, PR #918)
+
+### [2026-12-15] Fix a reset-on-identity bug in the child, not in each parent path
+- **Mistake:** The first design fixed `mergeManualHours` in `Tips.tsx` so that it keeps the object identity. The Phase 2.5 frontend reviewer found 3 more page paths that make a new `previewShares` array with equal values. The parent fix alone did not stop the bug.
+- **Correction:** `TipReviewScreen.tsx` now keys the reset on `JSON.stringify(initialShares)` and adjusts state during render. It deletes the `useEffect(..., [initialShares])`. No parent file changes.
+- **Rule:** When a child resets local state from a prop array, key the reset on the values, not on the identity. Before you fix the parent, count every path that can make a new array.
+
+### [2026-12-15] An E2E wait on a value that a fallback also gives does not prove final state
+- **Mistake:** The plan added a wait for `$50.00` before the hand edit in `tip-auto-include.spec.ts`. The sound-logic reviewer found that the even-split fallback also shows `$50.00` before the punches load. The hours then change, and the edit resets.
+- **Correction:** Commit a722c34 waits for the auto-include banner. The banner needs the punch hours, so it shows only after the final shares.
+- **Rule:** Wait on a signal that only the final data can make. Check that no fallback or default path shows the same value first.
+
+### [2026-12-15] Cloud sessions: the triage audit and `gh pr checks` need GraphQL
+- **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` fail with HTTP 403 in a cloud session. GraphQL is not available there, and `--repo` does not help.
+- **Correction:** Read CI with `gh api repos/<owner>/<repo>/commits/<sha>/check-runs`. Read thread state with `gh api .../pulls/<n>/ccr/review_threads`. The workflow agent ran the audit logic with a REST transport and got 0 unanswered.
+- **Rule:** In a cloud session, use the REST routes for Phase 9. Do not report the audit exit 2 as a triage failure.
+
+---
+
+## Category: Development Workflow (hour exceptions, PR #915)
+
+### [2026-12-14] Cloud Supabase recipe: three more details (confirms "Cloud Sessions")
+- **Mistake:** After a container restart, `dockerd` failed with "timeout waiting for containerd to start". ECR pulls returned 403. The realtime image failed with `:eafnosupport` (no IPv6).
+- **Correction:** Start `containerd &`, then `dockerd --containerd=/run/containerd/containerd.sock`. Pull each image from `mirror.gcr.io/supabase/...` and tag it with the `public.ecr.aws/...` name. For CLI 2.65.5 (the CI version), rebuild the realtime image with `socket_opts: [:inet]` in `runtime.exs`. The edge-runtime image also pulls from the mirror, but the runtime still needs `deno.land`, which the proxy blocks.
+- **Rule:** In a cloud session, use `mirror.gcr.io` for Supabase images. When only edge-function E2E specs cannot run, and the branch does not change them, name them in the PR body and make the CI E2E job their gate. Do not skip them.
+
+### [2026-12-14] A new migration must sort after the newest migration on main
+- **Mistake:** The design used `20261128130000`, the date of the design. Main already had later migrations, so the file would apply out of order.
+- **Correction:** I changed it to `20261214120000` after the merge of `origin/main`. On 2026-12-17, main had `20261215*` commission migrations, so a second merge changed it to `20261217120000`.
+- **Rule:** Run `ls supabase/migrations | tail -1` on the merged branch before you name a migration. Use a timestamp after that file.
+
+### [2026-12-14] A column-level UPDATE grant needs a REVOKE first
+- **Mistake:** `GRANT UPDATE (col, ...) TO authenticated` alone did not limit updates. Supabase default privileges give `authenticated` ALL on a new table.
+- **Correction:** The migration runs `REVOKE ALL ... FROM authenticated` before the table and column grants. A pgTAP case checks that an UPDATE of `restaurant_id` fails with 42501.
+- **Rule:** For a column-level grant on a new table, revoke ALL from `anon` and `authenticated` first. Add a pgTAP case for a column that is not granted.
+
+### [2026-12-14] A dialog Save button must block a second submit (QA bug B1)
+- **Mistake:** QA found that a fast second click on Save in the hour exception dialog sent a second insert. The unit tests did not click two times.
+- **Correction:** Commit `5b18221` disables Save while the mutation is pending.
+- **Rule:** For each create dialog, disable the submit while `isPending` is true. Add a unit test that clicks two times.
 ### [2026-12-18] Two PRs merged with the same migration versions and broke main
 - **Mistake:** PR #919 and PR #920 both used `20261217120000`, `20261217120100` and `20261217120200`. Each PR passed CI alone. On main, `supabase db push` failed with `duplicate key value violates unique constraint "schema_migrations_pkey"`, and every PR CI run failed in pgTAP, E2E and `migrationVersionUniqueness.test.ts`.
 - **Correction:** PR #914 moved the six #919 files to `20261217130000` .. `20261217130500` in the same order. Each file was idempotent, so the production deploy can apply them after the failed run.
@@ -3945,9 +3986,129 @@
 - **Correction:** The 9d and done-gate agents ran the same `runCli` through a REST adapter. It uses `pulls/{n}/ccr/review_threads` and the REST comments, reviews and check-runs routes.
 - **Rule:** In a cloud session, use only `gh api` REST routes for PR triage and checks. Add a REST mode to `dev-tools/pr-triage.js`, so each run does not need a new adapter.
 
+### [2026-12-26] Unit tests sent requests to the production Supabase project
+- **Mistake:** Seven test files did not mock one hook that a later change added to the component. The committed `.env` has the production address, so each run sent requests to production. The tests passed, because React Query keeps the error.
+- **Correction:** `vitest.config.ts` sets a safe `VITE_SUPABASE_URL`, `tests/setup.ts` guards `fetch`, and the seven files mock the hook or the client.
+- **Rule:** A passed test does not show that no request left the machine. When you add a data hook to a component, add its mock to each test that mounts the component. `supabase-js` keeps the `fetch` that exists when the client starts, so a later `vi.stubGlobal('fetch')` does not change the client.
+
+### [2026-12-26] A value that moves between two days needs a queue mark for a day with no row
+- **Mistake:** The design marked both days on a change. The start of sales posting still found days in `unified_sales` only, so a payment day with no sale was never due.
+- **Correction:** `save_sales_posting_settings`, the migration and `get_pos_tender_names` also read the Toast payment days.
+- **Rule:** When one amount posts on two days, list every function that finds days. Test each one with a day that has only a payment.
+
+### [2026-12-26] Parallel pgTAP runs on one database deadlock
+- **Mistake:** Three or more parallel shards gave `deadlock detected`, because some tests alter shared tables.
+- **Correction:** Each failed file passed when it ran alone. Rows of a browser test also failed one test that counts all rows.
+- **Rule:** Reset the database after a browser test. Run a failed file again alone before you look for a fault.
+
+---
+
+## Category: React Query (sales posting clarity)
+
+### [2026-12-26] A queued mutation can write to the restaurant of a later selection
+- **Mistake:** A `scope` put quick saves in a queue. The `mutationFn` read `restaurantId` from its closure. After a restaurant switch, the observer gave the new options to the pending mutation, so the save went to the new restaurant. RLS does not stop this for an owner of both.
+- **Correction:** Each mutation has a `mutationKey` with the restaurant id, so the observer resets. The page also has `key={restaurantId}`. A unit test switches the restaurant while a save waits.
+- **Rule:** When a mutation can wait (`scope`, offline, retry), put the tenant id in its `mutationKey` or in its variables. Do not read it only from the closure.
+
+### [2026-12-26] A fix after the review can be the worst defect of the branch
+- **Mistake:** The first review pass did not see the queue, because it was a fix for a finding of that pass.
+- **Correction:** The second pass on only the new code found it.
+- **Rule:** Confirms Phase 7d: always review the code that you write after the review.
+
+### [2026-12-26] A callback on `mutate` does not run after the component goes away
+- **Mistake:** The start toast was in the callback of `mutate`. The setup guide unmounts after the start, so the toast did not show.
+- **Correction:** The toast moved to `onSuccess` of `useMutation`.
+- **Rule:** If a success hides the component that started the write, put the message in the `useMutation` options.
+
+---
+
 ## Category: Database (claim functions with LIMIT)
 
 ### [2026-12-26] `UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)` can exceed n
 - **Mistake:** `claim_focus_sync_batch` and `claim_revel_sync_batch` used this form. With a nested loop semi join, the subquery runs again for each outer row. Each run skips the changed rows and returns the next due row. `p_limit = 1` claimed 5 of 5 rows.
 - **Correction:** Select the ids in `WITH picked AS MATERIALIZED (...)`, then `UPDATE ... FROM picked`.
 - **Rule:** Never put a `LIMIT` with a row lock inside `IN (...)`. To make the bad plan in pgTAP, also set `enable_sort` to `off`, and insert the oldest row first. Add a control that runs the old statement, so the test cannot pass with a safe plan.
+
+### [2026-12-26] `LIMIT 1` is not fast for a role that the policy refuses
+- **Mistake:** The first idea for a slow row check was to change `count: 'exact'` to `limit(1)` only. The policy hides each row from a role without the right, so `LIMIT 1` finds no row and calls the policy for the full table. 20,000 rows took 650 ms for a chef.
+- **Correction:** The hook sends no request when `usePermissions` shows that the role cannot read the table. A count that the screen shows uses a SQL function that checks the right one time.
+- **Rule:** Measure a query on a table with a per-row policy as a permitted role and as a refused role. Search each caller on the same screen, because a shared hook can hide a second exact count.
+
+## Category: Expense match (React Query and search SQL)
+
+### [2026-12-26] A broad query key refreshes one query for each card
+- **Mistake:** A review fix added `invalidateQueries({ queryKey: ['pending-outflow-matches'] })` to the expense update. Each expense card has its own query with that key. One change of a note sent one RPC for each card on the page.
+- **Correction:** Commit 0656f280 refreshes only the query of the changed expense and the query of the full list.
+- **Rule:** Before you add a refresh of a key prefix, count the active queries under it. If each row has a query, limit the refresh to the changed id.
+
+### [2026-12-26] A failed refresh that keeps the old rows must say so
+- **Mistake:** A review fix changed `isError` to `isError && !data` to keep the rows. The dialog then showed an old category with no message, and the match stayed available.
+- **Correction:** The hook returns `refreshFailed`. The dialog shows a text and a "Try again" button, and the confirm button is off.
+- **Rule:** To keep rows after an error is good. To hide the error is not. Turn off an action that depends on fresh rows.
+
+### [2026-12-26] A `row_number()` before a `LIMIT` stops the top-N sort
+- **Mistake:** A cleanup moved a sort into `row_number() ... AS position`. The time of the search went from 85 ms to 190 ms with 20,000 lines.
+- **Correction:** The sort keys are now columns. The page and the final `SELECT` sort on them.
+- **Rule:** Measure an SQL function again after each cleanup, on an idle machine, against the version before it.
+
+### [2026-12-27] An action on an ID must check the values that the user saw
+- **Mistake:** `accept_bank_feed_change` took only the transaction ID. A sync could change the review row after the screen loaded, and the user then accepted an amount that the user did not see.
+- **Correction:** The screen sends the new status and the new amount. The function compares them before the lock and again after it.
+- **Rule:** When a background job can change a row, send the values that the screen showed. Refuse the action when they differ.
+
+### [2026-12-27] The token of the next repair part must come from the approved rows
+- **Mistake:** Each repair part made a new token from the rows of that moment. A row that a sync added during the repair changed without the approval of the owner.
+- **Correction:** `next_token` holds only the rows of the approved preview. A new row stops the next part, and the owner reads a new preview.
+- **Rule:** In a repair with parts, calculate each token from the approved set, not from the current set.
+
+### [2026-12-27] A lock without a check after it is not sufficient
+- **Mistake:** `set_reconciliation_lines_cleared` got a lock on the bank rows, but it did not check the entry after the wait. A mark could stay on a reversed entry.
+- **Correction:** The function reads the rows again after the lock, and it refuses the mark. The race script shows the order.
+- **Rule:** After each lock that can wait, read the state again. Prove it with two sessions.
+
+### [2026-12-27] A next step on a screen must exist in the app
+- **Mistake:** A text told the user to undo a deposit match. No screen has that action. The unit test checked only the page name.
+- **Correction:** The text now names an action that works, and a pgTAP test follows that action to its end.
+- **Rule:** Before you write a next step, find its button in the code.
+
+### [2026-12-28] An E2E check for absence needs a check for presence first
+- **Mistake:** A test said that "Undo Exclude" was absent. It looked for a button, but the list has a menu item, so the test could not fail.
+- **Correction:** One helper opens the menu and checks both states with the same role.
+- **Rule:** Before you assert that a control is absent, assert with the same selector that it is present in the opposite state.
+
+### [2026-12-28] An equal copy with a newer version is still news
+- **Mistake:** The sync skipped a copy with the same values, so it lost the newer version. A slow run could then store an older copy.
+- **Correction:** The sync stores the newer version in the line and in the review row.
+- **Rule:** When a version decides which copy wins, store the version also when no value changes.
+
+### [2026-12-28] A reply to a reviewer is a claim that needs a test
+- **Mistake:** A reply said that the screen never takes the focus from a different control. One of the two focus calls had no such check.
+- **Correction:** Both calls check the focus, and a unit test covers each one.
+- **Rule:** Before you write "never" or "always" in a reply, find each code path and its test.
+
+## Category: Brand setup guide (2026-12-28)
+
+### [2026-12-28] A function that sets a waiting status needs a rollback when a different job calls it
+- **Mistake:** The design said that an old plan of `retag_sales_days` "can only cause an extra read". `_post_pos_sales_day` sets a posted day to `waiting_closed_month` when the month closes after the list.
+- **Correction:** Each day has its own block. If the day does not post, the block raises and rolls back. `SalesDayRetag_NoRollback` shows the bug in TLA+.
+- **Rule:** Before a new caller uses a posting function, list each status that the function can write. Decide what the new caller does with each one.
+
+### [2026-12-29] A narrow action that calls a general post must check its own limit
+- **Mistake:** `retag_sales_days` promised to change only the brand. The list checked this, but the post read the sales again. A sale that arrived between them posted too.
+- **Correction:** The function compares the total of each account before and after the post, and rolls back a day that differs. `SalesDayRetag_AnyChange` shows the bug.
+- **Rule:** When a general function does the write, check the promise after the write, in the same transaction.
+
+### [2026-12-28] Measure a preview that builds each day of a month
+- **Mistake:** The first preview of 62 register days took 8.9 seconds, and the API stops after 8. `sales_role_account` ran for each item, and a bank rule started the register rule search for each item.
+- **Correction:** Read the account one time for each category, and test `applies_to` first. The preview takes 2.5 seconds.
+- **Rule:** Measure each SQL function that loops over days with a large restaurant before you build the screen.
+
+### [2026-12-28] The first step of a guide is state, not a derived value
+- **Mistake:** The guide calculated its first step on each render. The second saved name moved the owner to the next step without a click.
+- **Correction:** Calculate the first step one time after the load, and give it to `useState` in a child component.
+- **Rule:** A value that a saved answer can change must not decide which step shows.
+
+### [2026-12-28] A new table must refuse the tax preparer
+- **Mistake:** Two new tables and one function let the tax preparer read them. `91_tax_preparer_tables.test.sql` found it in the full run, not in the tests of the package.
+- **Correction:** Add the restrictive policy `tax_preparer_no_access`, and give the function an edit capability.
+- **Rule:** Run `91_*` together with the tests of your package when you add a table or a `SECURITY DEFINER` function.

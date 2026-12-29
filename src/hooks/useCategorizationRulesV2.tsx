@@ -2,17 +2,20 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
+import type { TablesUpdate } from "@/integrations/supabase/types";
 
 export type MatchType = 'exact' | 'contains' | 'starts_with' | 'ends_with' | 'regex';
 export type TransactionType = 'debit' | 'credit' | 'any';
 export type AppliesTo = 'bank_transactions' | 'pos_sales' | 'both';
 
-export interface SplitCategory {
+// A type alias (not an interface) so that a SplitCategory[] fits the Json
+// column type of split_categories.
+export type SplitCategory = {
   category_id: string;
   amount?: number;
   percentage?: number;
   description?: string;
-}
+};
 
 export interface CategorizationRule {
   id: string;
@@ -34,7 +37,9 @@ export interface CategorizationRule {
   connected_bank_id?: string | null;
   /** Bank rules: the vendor of a rule that the app proposed. */
   vendor_key?: string | null;
-  
+  /** The segment column of the row. `select('*')` returns it. */
+  segment_id?: string | null;
+
   // Target category (for simple rules, required for non-split rules)
   category_id?: string;
   
@@ -116,7 +121,7 @@ export function useCategorizationRulesV2(appliesTo?: AppliesTo) {
     queryFn: async () => {
       if (!selectedRestaurant?.restaurant_id) throw new Error('No restaurant selected');
 
-      let query = (supabase as any)
+      let query = supabase
         .from('categorization_rules')
         .select(`
           *,
@@ -145,7 +150,7 @@ export function useCreateRuleV2() {
 
   return useMutation({
     mutationFn: async (params: CreateRuleParams) => {
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('categorization_rules')
         .insert({
           restaurant_id: params.restaurantId,
@@ -197,7 +202,7 @@ export function useUpdateRuleV2() {
 
   return useMutation({
     mutationFn: async (params: UpdateRuleParams) => {
-      const updates: any = { updated_at: new Date().toISOString() };
+      const updates: TablesUpdate<'categorization_rules'> = { updated_at: new Date().toISOString() };
       
       if (params.ruleName !== undefined) updates.rule_name = params.ruleName;
       if (params.descriptionPattern !== undefined) updates.description_pattern = params.descriptionPattern;
@@ -217,7 +222,7 @@ export function useUpdateRuleV2() {
       if (params.isActive !== undefined) updates.is_active = params.isActive;
       if (params.autoApply !== undefined) updates.auto_apply = params.autoApply;
 
-      const { data, error } = await (supabase as any)
+      const { data, error } = await supabase
         .from('categorization_rules')
         .update(updates)
         .eq('id', params.ruleId)
@@ -300,7 +305,7 @@ export function useDeleteRuleV2() {
 
   return useMutation({
     mutationFn: async (ruleId: string) => {
-      const { error } = await (supabase as any)
+      const { error } = await supabase
         .from('categorization_rules')
         .delete()
         .eq('id', ruleId);
@@ -349,7 +354,7 @@ async function drainApplyRules(
   let applied = 0;
 
   for (let n = 0; n < MAX_APPLY_BATCHES; n++) {
-    const { data, error } = await (supabase as any).rpc(rpcName, {
+    const { data, error } = await supabase.rpc(rpcName, {
       p_restaurant_id: restaurantId,
       p_batch_limit: batchLimit
     });
@@ -358,10 +363,9 @@ async function drainApplyRules(
       throw new Error(`Failed to apply rules to ${label}: ${error.message}`);
     }
 
-    // Coerced because this RPC is called untyped: an absent applied_count would
-    // make `applied` NaN and surface as "NaN rows" in the toast, and an absent
-    // total_count would never satisfy the exit test, burning all
-    // MAX_APPLY_BATCHES round-trips before giving up.
+    // The `?? 0` fallbacks are for a missing row or a missing count. Without
+    // them, `applied` becomes NaN and the toast shows "NaN rows". Also, the
+    // exit test never passes, so the loop makes all MAX_APPLY_BATCHES calls.
     const batch = data?.[0];
     applied += Number(batch?.applied_count ?? 0);
     if (Number(batch?.total_count ?? 0) === 0) break;
@@ -423,6 +427,7 @@ export function useApplyRulesV2() {
         description: data.message,
       });
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
       queryClient.invalidateQueries({ queryKey: ['unified-sales'] });
       queryClient.invalidateQueries({ queryKey: ['unified-sales-grouped'] });
       queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });

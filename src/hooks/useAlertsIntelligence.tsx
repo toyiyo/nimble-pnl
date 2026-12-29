@@ -410,11 +410,11 @@ export const useAlertsIntelligence = (restaurantId: string | null) => {
         predictions
       });
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching alerts intelligence:', error);
       toast({
         title: "Error loading alerts intelligence",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {

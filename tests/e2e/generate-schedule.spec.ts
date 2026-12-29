@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { signUpAndCreateRestaurant, exposeSupabaseHelpers, generateTestUser } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
 
 test.describe('AI Schedule Generation', () => {
   test('shows Generate with AI button in planner header', async ({ page }) => {
@@ -7,12 +8,12 @@ test.describe('AI Schedule Generation', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     // Seed at least one employee so the planner renders fully
     await page.evaluate(
-      ({ emps, restId }) => (window as any).__insertEmployees(emps, restId),
+      ({ emps, restId }) => (window as unknown as E2EHelperWindow).__insertEmployees(emps, restId),
       {
         emps: [
           { name: 'Alice Johnson', position: 'Server', status: 'active', is_active: true, compensation_type: 'hourly', hourly_rate: 1500 },
@@ -40,12 +41,12 @@ test.describe('AI Schedule Generation', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     // Seed two employees so the Employees section is populated
     await page.evaluate(
-      ({ emps, restId }) => (window as any).__insertEmployees(emps, restId),
+      ({ emps, restId }) => (window as unknown as E2EHelperWindow).__insertEmployees(emps, restId),
       {
         emps: [
           { name: 'Alice Johnson', position: 'Server', status: 'active', is_active: true, compensation_type: 'hourly', hourly_rate: 1500 },
@@ -98,12 +99,12 @@ test.describe('AI Schedule Generation', () => {
     await signUpAndCreateRestaurant(page, testUser);
     await exposeSupabaseHelpers(page);
 
-    const restaurantId = await page.evaluate(() => (window as any).__getRestaurantId());
+    const restaurantId = await page.evaluate(() => (window as unknown as E2EHelperWindow).__getRestaurantId());
     expect(restaurantId).toBeTruthy();
 
     // Seed one employee so the planner renders properly
     await page.evaluate(
-      ({ emps, restId }) => (window as any).__insertEmployees(emps, restId),
+      ({ emps, restId }) => (window as unknown as E2EHelperWindow).__insertEmployees(emps, restId),
       {
         emps: [
           { name: 'Carol Davis', position: 'Bartender', status: 'active', is_active: true, compensation_type: 'hourly', hourly_rate: 1600 },

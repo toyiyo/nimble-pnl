@@ -47,7 +47,7 @@ export const useInventoryAudit = () => {
       });
 
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error logging inventory transaction:', error);
       toast({
         title: "Audit Log Error",
@@ -222,7 +222,7 @@ export const useInventoryAudit = () => {
       }
 
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error updating stock with audit:', error);
       toast({
         title: "Error",

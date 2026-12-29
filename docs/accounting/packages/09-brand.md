@@ -3,14 +3,15 @@
 Goal: one set of books gives a P&L for each brand. The dimension is general. A
 restaurant can use it for a brand, a location or a department.
 
-Database tests: `supabase/tests/89_ledger_segments.test.sql` (T89) and
-`supabase/tests/89_segment_reports.test.sql` (R89).
+Database tests: `supabase/tests/89_ledger_segments.test.sql` (T89),
+`supabase/tests/89_segment_reports.test.sql` (R89) and `supabase/tests/89_segment_sources.test.sql` (S89).
+The setup guide: `docs/superpowers/specs/2026-12-28-brand-setup-guide-design.md`.
 
 ## Success criteria
 
 | # | Criterion | Proof |
 |---|---|---|
-| 1 | The order for the brand of a line is: user, rule, register item, account default, Shared. | T89 "order" |
+| 1 | The order for the brand of a line is: user, rule, source of the line, account default, Shared. | T89 "order", S89 "register", "bank", "payee" |
 | 2 | An asset, liability or equity line is always Shared. | T89 "balance sheet account" |
 | 3 | The user can choose Shared. This choice also wins. | T89 "user picks Shared" |
 | 4 | A change of the brand reverses the entry and posts a new one. The old entry does not change. | T89 "set" |
@@ -29,6 +30,11 @@ Database tests: `supabase/tests/89_ledger_segments.test.sql` (T89) and
 | 19 | The owner can give the Shared amounts of one account to one brand. | R89 "direct" |
 | 20 | The owner sets the statement section of an account. Automatic uses the account type. A user without `edit:chart_of_accounts` changes nothing. | `supabase/tests/89_account_section.test.sql`, `tests/unit/segmentAccountsPanel.test.tsx` |
 | 15 | A user of a different restaurant, a staff member and an anonymous caller get no data and change nothing. | T89 and R89 "access" |
+| 21 | One answer covers a full register or a full bank account. | S89 "register", "bank" |
+| 22 | The change of past entries covers register days too. A day that cannot post keeps its status and its entry. | S89 "days", TLA+ `RetagNeverWaits` |
+| 23 | The preview of a month writes nothing, and it counts the same entries as the change. | S89 "preview" |
+| 24 | A restaurant with no names has no tab, and the income statement gives the way in. | `tests/unit/financialStatementsTabs.test.tsx`, `tests/e2e/brand-setup.spec.ts` |
+| 25 | A co-brand with two registers finishes the setup with fewer than 10 choices, plus the exceptions. No raw code shows. | `tests/e2e/brand-setup.spec.ts` |
 | 16 | The connector gives the brand on the income statement and on bank transactions. | `tests/unit/accountingSegmentsTool.test.ts` |
 
 ## What exists now
@@ -54,7 +60,9 @@ Database tests: `supabase/tests/89_ledger_segments.test.sql` (T89) and
 |---|---|
 | User | `ledger_segment_choices`: one row for each bank transaction and account. `account_id` NULL means all accounts of the transaction. `segment_id` NULL means Shared. |
 | Rule | `categorization_rules.segment_id`. NULL means that the rule has no brand. |
-| Register item | `ledger_segment_items`: an item name or a register category. An item wins over a category. A row for one register wins over a row for all registers. |
+| Register item | `ledger_segment_items`: an item name or a register category. An item wins over a category. For the same item or category, a row for one register wins over a row for all registers. |
+| Full register | `ledger_segment_items` with `match_type` `register`. NULL means that the register sells more than one brand, so the next level counts. |
+| Payee, bank account | `ledger_segment_bank_sources`. The payee wins over the bank account. `money_in_only` keeps the costs of the account Shared. |
 | Account default | `chart_of_accounts.default_segment_id`. |
 
 `resolve_segment(p_restaurant_id, p_account_id, p_transaction_id, p_rule_id,
@@ -75,16 +83,16 @@ hides it from the lists for a new choice.
 - `ledger_segment_choices` is `UNIQUE NULLS NOT DISTINCT (transaction_id, account_id)`.
   A row for one account wins over the row with `account_id` NULL. Only
   `set_transaction_segment` writes this table.
-- `ledger_segment_items` and `ledger_export_layouts` have RLS. A read needs
+- `ledger_segment_items`, `ledger_segment_bank_sources`, `ledger_segment_setup` and `ledger_export_layouts` have RLS. A read needs
   `view:transactions` or `view:financial_statements`. A write needs `edit:chart_of_accounts`.
 
 | Function | Capability |
 |---|---|
-| `set_transaction_segment`, `retag_ledger_segments` | `edit:transactions` |
+| `set_transaction_segment`, `retag_ledger_segments`, `retag_sales_days` | `edit:transactions` |
 | `get_transaction_segments` | `view:transactions` |
-| `get_segment_pos_candidates` | `edit:chart_of_accounts` |
+| `get_segment_registers`, `get_segment_register_items`, `get_segment_bank_accounts`, `get_segment_cost_candidates`, `preview_ledger_segments` | `edit:chart_of_accounts` |
 | `get_income_statement_by_segment`, `get_segment_export` | `view:financial_statements` |
-| `resolve_segment`, `ledger_repost_segments` | closed to clients |
+| `resolve_segment`, `ledger_repost_segments`, `ledger_segment_changes`, `sales_day_segment_changes` | closed to clients |
 
 ### Decided trade-offs
 
@@ -104,8 +112,8 @@ hides it from the lists for a new choice.
 - The share of a brand counts only sales that have that brand in the ledger. Sales that
   `shared_segment_id` gives to a brand are not in the base.
 - A rule change applies to new entries. The owner runs the retag for old entries.
-- The retag covers `bank_transaction` entries. Package 2 posts a sales day again
-  from its own source, with the new brand.
+- `retag_ledger_segments` covers `bank_transaction` entries. `retag_sales_days` covers register days.
+  Package 2 also posts a sales day again from its own source, with the new brand.
 
 ### Writers
 
@@ -191,11 +199,12 @@ line for each label. The spreadsheet does not go to the repository or to the ser
 
 ### Screens
 
-- A tab `By brand` on the Financial Statements page. A labelled switch shows the amounts
+- A tab `By brand`, `By location` or `By department` on the Financial Statements page. A restaurant with no names has no tab.
+  One line below its income statement opens the setup guide. A labelled switch shows the amounts
   before or after the division. The percentages show below the column titles. The
-  table scrolls horizontally, and its first column stays in view. With no brands, the
-  tab shows an action to add one. The tab has the export button.
-- A dialog with tabs: Brands, Register items, Accounts, Rules, Past entries, Export layout.
+  table scrolls horizontally, and its first column stays in view. The tab has the export button.
+- The setup guide: names, registers, bank accounts, suppliers, and the check of the past entries. Each answer saves at once.
+- All settings: a dialog with the lists of the guide, and Ledger accounts, Rules, Past entries, Excel layout.
   Only a user with `edit:chart_of_accounts` sees it. The lists have a search field and a limit.
 - A brand field in the detail sheet of a bank transaction, one for each account. It
   shows after the categorization and saves at once, separately from the category. It
@@ -218,6 +227,9 @@ OK    LedgerBrand_LockPerEntry: violation (expected violation)   Deadlock reache
 OK    LedgerBrand_TwoSnapshots: violation (expected violation)   Invariant ReportAddsUp is violated.
 ---- 4/4 configs matched their EXPECT
 ```
+
+The settings of a register, a bank account and a payee are more inputs of `Resolve(r)`. The variable `rule` stands for each of them.
+So this spec does not change. `retag_sales_days` has its own spec, `specs/tla/ledger-brand/SalesDayRetag.tla`.
 
 Two rules for the code follow from it:
 

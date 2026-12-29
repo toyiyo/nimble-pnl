@@ -250,7 +250,7 @@ export default function POSSales() {
   const { mutate: categorizePosSale } = useCategorizePosSale(selectedRestaurant?.restaurant_id || null);
   const { mutate: splitPosSale } = useSplitPosSale();
   const { accounts } = useChartOfAccounts(selectedRestaurant?.restaurant_id || null);
-  const [saleToSplit, setSaleToSplit] = useState<any>(null);
+  const [saleToSplit, setSaleToSplit] = useState<UnifiedSaleItem | null>(null);
   const [editingCategoryForSale, setEditingCategoryForSale] = useState<string | null>(null);
   const [showRulesDialog, setShowRulesDialog] = useState(false);
   const [saleForRuleSuggestion, setSaleForRuleSuggestion] = useState<UnifiedSaleItem | null>(null);

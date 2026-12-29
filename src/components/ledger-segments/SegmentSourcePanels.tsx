@@ -1,23 +1,18 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 
-import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
-  useSegmentAccounts, useSegmentCandidates, useSegmentRules, useSetAccountSegment, useSetItemSegment, useSetRuleSegment,
-  type LedgerSegment,
+  useSegmentAccounts, useSegmentRules, useSetAccountSegment, useSetRuleSegment, type LedgerSegment,
 } from '@/hooks/useLedgerSegments';
 
 import type { LayoutSection } from '@/lib/accounting/exportLayout';
-import { cn } from '@/lib/utils';
+import { kindWords, sharedLabel } from '@/lib/accounting/segmentSetup';
 
 import { PanelState } from './PanelState';
 import { SegmentSelect } from './SegmentSelect';
+import { MAX_ROWS, SearchList, SourceRow } from './SettingList';
 
-/** The lists show this number of rows. The search finds the other rows. */
-const MAX_ROWS = 75;
-const SEARCH_DELAY_MS = 300;
 const AUTOMATIC = 'automatic';
 const SECTION_NAMES: Record<LayoutSection, string> = {
   sales: 'Sales',
@@ -56,93 +51,9 @@ interface SourcePanelProps {
   segments: readonly LedgerSegment[];
 }
 
-interface SearchListProps {
-  intro: string;
-  search: string;
-  onSearch: (value: string) => void;
-  placeholder: string;
-  count: number;
-  children: ReactNode;
-}
-
-function SearchList({ intro, search, onSearch, placeholder, count, children }: SearchListProps) {
-  return (
-    <div className="space-y-4">
-      <p className="text-[13px] text-muted-foreground">{intro}</p>
-      <Input
-        type="search"
-        aria-label={placeholder}
-        placeholder={placeholder}
-        value={search}
-        onChange={(event) => onSearch(event.target.value)}
-        className="h-10 text-[14px] bg-muted/30 border-border/40 rounded-lg focus-visible:ring-1 focus-visible:ring-border"
-      />
-      {children}
-      {count >= MAX_ROWS && (
-        <p className="text-[13px] text-muted-foreground">The list shows the first {MAX_ROWS} rows. Use the search to find more.</p>
-      )}
-    </div>
-  );
-}
-
-interface SourceRowProps {
-  title: string;
-  detail?: string;
-  /** Put the controls below the title. */
-  stacked?: boolean;
-  children: ReactNode;
-}
-
-function SourceRow({ title, detail, stacked = false, children }: SourceRowProps) {
-  return (
-    <li
-      className={cn(
-        'flex flex-col gap-2 rounded-lg border border-border/40 bg-background p-3',
-        !stacked && 'sm:flex-row sm:items-center sm:justify-between',
-      )}
-    >
-      <div className="min-w-0">
-        <p className="truncate text-[14px] font-medium text-foreground">{title}</p>
-        {detail && <p className="truncate text-[13px] text-muted-foreground">{detail}</p>}
-      </div>
-      {children}
-    </li>
-  );
-}
-
-export function SegmentItemsPanel({ restaurantId, segments }: SourcePanelProps) {
-  const [search, setSearch] = useState('');
-  const { data = [], isLoading, error } = useSegmentCandidates(restaurantId, useDebouncedValue(search.trim(), SEARCH_DELAY_MS), MAX_ROWS);
-  const setItem = useSetItemSegment(restaurantId);
-  return (
-    <SearchList
-      intro="Set a register category first. Then set the items that differ from their category. A change applies to new sales days. To apply it to past days, use Post now for the sales. It covers the last 31 days."
-      search={search} onSearch={setSearch} placeholder="Search register items" count={data.length}
-    >
-      <PanelState isLoading={isLoading} error={error} isEmpty={data.length === 0} emptyText="No register items in the last 90 days.">
-        <ul className="space-y-2">
-          {data.map((item) => (
-            <SourceRow
-              key={`${item.match_type}:${item.match_value}`}
-              title={item.label}
-              detail={item.match_type === 'category' ? 'Category' : `Item${item.pos_category ? ` in ${item.pos_category}` : ''}`}
-            >
-              <SegmentSelect
-                segments={segments} noneLabel="Not set" ariaLabel={`Assignment of ${item.label}`}
-                value={item.is_set ? item.segment_id : undefined}
-                onChange={(segmentId) => setItem.mutate({ item, segmentId })}
-              />
-            </SourceRow>
-          ))}
-        </ul>
-      </PanelState>
-    </SearchList>
-  );
-}
-
 export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProps) {
   const [search, setSearch] = useState('');
-  const { data, isLoading, error } = useSegmentAccounts(restaurantId);
+  const { data, isLoading, error, refetch } = useSegmentAccounts(restaurantId);
   const setAccount = useSetAccountSegment(restaurantId);
   const rows = useMemo(() => {
     const text = search.trim().toLowerCase();
@@ -152,21 +63,21 @@ export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProp
   }, [data, search]);
   return (
     <SearchList
-      intro="The first choice sets new lines, if no user, rule or register item sets them. The second choice tells the report what to do with the Shared amounts of the account. It does not change the ledger. The third choice sets the section of the income statement."
+      intro={`Each account has three choices. (1) Who gets a new amount when nothing else decides it. (2) What the report does with amounts that are for all ${kindWords(segments).many}: divide them by sales, or give them all to one ${kindWords(segments).one}. Your books do not change. (3) The section of the income statement.`}
       search={search} onSearch={setSearch} placeholder="Search accounts" count={rows.length}
     >
-      <PanelState isLoading={isLoading} error={error} isEmpty={rows.length === 0} emptyText="No accounts found.">
+      <PanelState isLoading={isLoading} error={error} onRetry={() => refetch()} isEmpty={rows.length === 0} emptyText="No accounts found.">
         <ul className="space-y-2">
           {rows.map((account) => (
             <SourceRow key={account.id} title={account.account_name} detail={account.account_code} stacked>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <SegmentSelect
-                  segments={segments} noneLabel="New lines: Shared" allowShared={false} ariaLabel={`New lines of ${account.account_name}`}
+                  segments={segments} noneLabel={sharedLabel(segments)} allowShared={false} ariaLabel={`New amounts of ${account.account_name}`}
                   value={account.default_segment_id}
                   onChange={(segmentId) => setAccount.mutate({ id: account.id, default_segment_id: segmentId ?? null })}
                 />
                 <SegmentSelect
-                  segments={segments} noneLabel="Divide by sales" allowShared={false} ariaLabel={`Shared amounts of ${account.account_name}`}
+                  segments={segments} noneLabel="Divide by sales" allowShared={false} ariaLabel={`Amounts of ${account.account_name} for all ${kindWords(segments).many}`}
                   value={account.shared_segment_id}
                   onChange={(segmentId) => setAccount.mutate({ id: account.id, shared_segment_id: segmentId ?? null })}
                 />
@@ -185,7 +96,7 @@ export function SegmentAccountsPanel({ restaurantId, segments }: SourcePanelProp
 
 export function SegmentRulesPanel({ restaurantId, segments }: SourcePanelProps) {
   const [search, setSearch] = useState('');
-  const { data, isLoading, error } = useSegmentRules(restaurantId);
+  const { data, isLoading, error, refetch } = useSegmentRules(restaurantId);
   const setRule = useSetRuleSegment(restaurantId);
   const rows = useMemo(() => {
     const text = search.trim().toLowerCase();
@@ -193,10 +104,10 @@ export function SegmentRulesPanel({ restaurantId, segments }: SourcePanelProps) 
   }, [data, search]);
   return (
     <SearchList
-      intro="A rule wins over a register item and over an account default."
+      intro={`A rule gives a category to a new bank line or sale. It can also give the ${kindWords(segments).one}. A rule wins over a register, a bank account and a supplier.`}
       search={search} onSearch={setSearch} placeholder="Search rules" count={rows.length}
     >
-      <PanelState isLoading={isLoading} error={error} isEmpty={rows.length === 0} emptyText="No active category rules found.">
+      <PanelState isLoading={isLoading} error={error} onRetry={() => refetch()} isEmpty={rows.length === 0} emptyText="No active category rules found.">
         <ul className="space-y-2">
           {rows.map((rule) => (
             <SourceRow key={rule.id} title={rule.rule_name}>

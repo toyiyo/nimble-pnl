@@ -264,8 +264,8 @@ export default function RestaurantSettings() {
     if (!selectedRestaurant) return;
     const fetchOtRules = async () => {
       setOtRulesLoading(true);
-      const { data, error } = await (supabase
-        .from('overtime_rules' as any) as any)
+      const { data, error } = await supabase
+        .from('overtime_rules')
         .select('weekly_threshold_hours, weekly_ot_multiplier, daily_threshold_hours, daily_ot_multiplier, daily_double_threshold_hours, daily_double_multiplier, exclude_tips_from_ot_rate')
         .eq('restaurant_id', selectedRestaurant.restaurant_id)
         .maybeSingle();
@@ -334,8 +334,8 @@ export default function RestaurantSettings() {
 
     setOtSaving(true);
     try {
-      const { error } = await (supabase
-        .from('overtime_rules' as any) as any)
+      const { error } = await supabase
+        .from('overtime_rules')
         .upsert({
           restaurant_id: selectedRestaurant.restaurant_id,
           weekly_threshold_hours: weeklyThreshold,

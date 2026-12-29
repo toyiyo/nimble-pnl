@@ -1,4 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
+
+const mockRpc = vi.hoisted(() => vi.fn());
+
+vi.mock('@/integrations/supabase/client', () => ({
+  supabase: { rpc: mockRpc },
+}));
+
 import { collectShiftIssues, assertNotLockedClient, LockedShiftError } from '@/lib/shiftMutationPipeline';
 import { ShiftInterval } from '@/lib/shiftInterval';
 import type { Shift, ConflictCheck } from '@/types/scheduling';
@@ -152,10 +159,9 @@ describe('collectShiftIssues', () => {
   });
 
   it('defaults to checkConflictsImperative when no checker is injected', async () => {
-    // Cannot easily assert the real RPC ran without a live Supabase client,
-    // but we can pin that omitting `checkConflicts` does not throw synchronously
-    // and instead attempts the real network call (which will reject in this
-    // test environment without a mocked client) — proving the DI default wired up.
+    // The default checker calls the two conflict RPCs and passes their error on.
+    const rpcError = new Error('RPC_FAILED');
+    mockRpc.mockResolvedValue({ data: null, error: rpcError });
     const interval = ShiftInterval.fromTimestamps(
       '2026-01-16T15:00:00.000Z',
       '2026-01-16T23:00:00.000Z',
@@ -169,7 +175,12 @@ describe('collectShiftIssues', () => {
         interval,
         shifts: [],
       }),
-    ).rejects.toBeTruthy();
+    ).rejects.toBe(rpcError);
+
+    expect(mockRpc.mock.calls.map(([name]) => name).sort()).toEqual([
+      'check_availability_conflict',
+      'check_timeoff_conflict',
+    ]);
   });
 });
 

@@ -277,7 +277,7 @@ export function useOnboardingStatus(): OnboardingStatus {
   const accountingStep: OnboardingStep = {
     id: 'accounting',
     label: 'Start Your Books',
-    description: 'A checklist shows each step: categories, rules, sales, loans and the month close.',
+    description: 'A checklist shows each step: categories, bank rules, sales, payroll and loans.',
     path: '/accounting',
     category: 'finance',
     ctaText: 'Open the Checklist',

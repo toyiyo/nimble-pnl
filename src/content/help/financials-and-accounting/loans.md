@@ -1,7 +1,7 @@
 ---
 title: "Record a Loan and Split Its Payments"
 category: "financials-and-accounting"
-summary: "Add a loan one time. The app then splits each payment in interest, which is a cost, and principal, which makes your debt smaller."
+summary: "Add a loan one time. The app then splits each payment into interest, which is a cost, and principal, which makes your debt smaller."
 audience: ["owner", "manager", "accountant"]
 order: 62
 keywords: ["loan", "interest", "principal", "debt", "lender", "split payment"]

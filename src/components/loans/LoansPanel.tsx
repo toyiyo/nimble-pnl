@@ -148,7 +148,7 @@ export function LoansPanel({ restaurantId, canEdit, start = null, onStarted }: R
             First, select Add loan. You need the lender, the start date and the yearly rate. They are in your loan agreement.
           </p>
           <p className="text-[13px] text-muted-foreground">
-            The app then finds the payments in your bank lines, and splits each one in interest and principal.
+            The app then finds the payments in your bank lines, and splits each one into interest and principal.
           </p>
         </div>
       ) : (

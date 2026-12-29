@@ -58,8 +58,8 @@ export function hintText(
     case 'loan':
       return {
         text: hasLoan
-          ? 'This looks like a loan payment. Loans splits it in interest (a cost) and principal (it makes your debt smaller).'
-          : 'This looks like a loan payment. Add the loan one time. The app then splits each payment in interest and principal, which makes your debt smaller.',
+          ? 'This looks like a loan payment. Loans splits it into interest (a cost) and principal (it makes your debt smaller).'
+          : 'This looks like a loan payment. Add the loan one time. The app then splits each payment into interest and principal, which makes your debt smaller.',
         button: hasLoan ? 'Split this payment' : 'Add the loan',
         page: '/loans',
         path: `/loans?line=${encodeURIComponent(lineId)}`,

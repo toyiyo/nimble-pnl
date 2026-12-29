@@ -126,28 +126,16 @@ function buildSummary(
   const uniquePhrases = canPhrases.filter((phrase, index) => canPhrases.indexOf(phrase) === index);
   const canStr = joinList(uniquePhrases, 'and');
 
-  // Per sidebar group, how much of it this role reaches — "Accounting: 3 of
-  // 12 pages" — the same roll-up shape PR 2's header needs. A group the role
-  // fully reaches has nothing worth naming in the "can't" half. Counted by
-  // unique `path`, not by row: `team`/`collaborators` are two AREA_DEFINITIONS
-  // rows sharing one sidebar page (/team), and this text says "pages".
-  const totalByGroup = new Map<string, Set<string>>();
-  const reachedByGroup = new Map<string, Set<string>>();
-  for (const row of AREA_DEFINITIONS) {
-    const total = totalByGroup.get(row.uiGroup) ?? new Set<string>();
-    total.add(row.path);
-    totalByGroup.set(row.uiGroup, total);
-
-    if (rowLevel(row, grants) !== null) {
-      const reached = reachedByGroup.get(row.uiGroup) ?? new Set<string>();
-      reached.add(row.path);
-      reachedByGroup.set(row.uiGroup, reached);
-    }
-  }
+  // Per sidebar group, how much of it this role reaches — "Books: 3 of 8
+  // pages". A group the role fully reaches has nothing worth naming in the
+  // "can't" half. The preview is the menu of the role, so the text and the
+  // preview give the same count. /help is open to each role.
+  const preview = buildNavPreview(grants);
   const blocked: string[] = [];
-  for (const [group, total] of totalByGroup) {
-    const reached = reachedByGroup.get(group)?.size ?? 0;
-    if (reached < total.size) blocked.push(`${group}: ${reached} of ${total.size} pages`);
+  for (const { label, items } of navigationGroups) {
+    const total = items.filter((item) => item.path !== '/help').length;
+    const reached = preview.find((group) => group.label === label)?.items.length ?? 0;
+    if (reached < total) blocked.push(`${label}: ${reached} of ${total} pages`);
   }
   if (!flags.includes('view:costs')) blocked.push('costs and margins');
 

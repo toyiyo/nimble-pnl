@@ -108,8 +108,8 @@ export const PAGE_TEXTS = {
     article: 'payroll-in-the-books',
   },
   '/loans': {
-    summary: 'See what you owe, and split each loan payment in interest and debt.',
-    purpose: 'Here you record a loan one time. The app then splits each payment in interest and principal.',
+    summary: 'See what you owe, and split each loan payment into interest and debt.',
+    purpose: 'Here you record a loan one time. The app then splits each payment into interest and principal.',
     example: 'You pay the bank $1,500. $400 is interest, which is a cost. $1,100 makes your debt smaller, so it is not a cost.',
     words: [
       { word: 'Principal', meaning: 'the part of a payment that makes your debt smaller.' },

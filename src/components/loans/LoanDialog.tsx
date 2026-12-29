@@ -103,7 +103,7 @@ export function LoanDialog({ open, onOpenChange, loan, startValues, accounts, de
         <TextField id="loan-bank-text" label="Text on the bank line" value={form.bankText} onChange={set('bankText')} hint="Optional. Empty uses the lender name." />
         <ChoiceField id="loan-fee-account" label="Fee account" value={form.fee} onChange={set('fee')} options={optional('expense')} />
         <ChoiceField id="loan-escrow-account" label="Escrow account" value={form.escrow} onChange={set('escrow')} options={optional('asset')} hint="Escrow is money that the lender keeps for you, for example for taxes." />
-        <TextField id="loan-opening" label="Balance before this record" money value={form.opening} onChange={set('opening')} hint="Only for an older loan. This does not post an entry." />
+        <TextField id="loan-opening" label="Balance before this record" money value={form.opening} onChange={set('opening')} hint="For a loan from before these books: the balance on the last statement of the lender. The app needs it to calculate the interest. This does not post an entry." />
         <TextField id="loan-opening-date" label="Date of that balance" type="date" value={form.openingDate} onChange={set('openingDate')} />
         {loan && (
           <ChoiceField

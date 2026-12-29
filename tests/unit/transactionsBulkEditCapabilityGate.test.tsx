@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 // canBulkEditTransactions gate (design: 2026-08-20-bulk-categorize-capability-guard).
 // A custom role can hold the `transactions` area at level `view` only. That
@@ -173,7 +174,7 @@ describe('Transactions page — bulk edit capability gate (canBulkEditTransactio
     hasCapabilityMock.mockReturnValue(true);
     hasSelectionMock = true;
 
-    render(<Transactions />);
+    render(<Transactions />, { wrapper: MemoryRouter });
 
     expect(findSelectButton()).not.toBeInTheDocument();
     expect(findBulkActionBar()).not.toBeInTheDocument();
@@ -184,7 +185,7 @@ describe('Transactions page — bulk edit capability gate (canBulkEditTransactio
     hasCapabilityMock.mockReturnValue(false);
     hasSelectionMock = true;
 
-    render(<Transactions />);
+    render(<Transactions />, { wrapper: MemoryRouter });
 
     expect(findSelectButton()).not.toBeInTheDocument();
     expect(findBulkActionBar()).not.toBeInTheDocument();
@@ -196,7 +197,7 @@ describe('Transactions page — bulk edit capability gate (canBulkEditTransactio
     hasCapabilityMock.mockReturnValue(true);
     hasSelectionMock = true;
 
-    render(<Transactions />);
+    render(<Transactions />, { wrapper: MemoryRouter });
 
     expect(findSelectButton()).toBeInTheDocument();
     expect(findBulkActionBar()).toBeInTheDocument();
@@ -207,7 +208,7 @@ describe('Transactions page — bulk edit capability gate (canBulkEditTransactio
     hasCapabilityMock.mockReturnValue(true);
     hasSelectionMock = false;
 
-    render(<Transactions />);
+    render(<Transactions />, { wrapper: MemoryRouter });
 
     expect(findSelectButton()).toBeInTheDocument();
     expect(findBulkActionBar()).not.toBeInTheDocument();

@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 // The Expenses page header rendered an unconditional "Print Checks" button
 // that navigates to `/print-checks`, unlike the render-site gate applied to
@@ -19,7 +20,8 @@ vi.mock('@/hooks/usePermissions', () => ({
   }),
 }));
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router-dom', async (original) => ({
+  ...(await original<typeof import('react-router-dom')>()),
   useNavigate: () => vi.fn(),
 }));
 
@@ -81,7 +83,7 @@ describe('Expenses page – /print-checks header button capability gate', () => 
     isResolvedMock = true;
     hasCapabilityMock.mockImplementation((cap: string) => cap !== 'edit:pending_outflows');
 
-    render(<Expenses />);
+    render(<Expenses />, { wrapper: MemoryRouter });
 
     expect(screen.queryByRole('button', { name: /print checks/i })).not.toBeInTheDocument();
   });
@@ -90,7 +92,7 @@ describe('Expenses page – /print-checks header button capability gate', () => 
     isResolvedMock = false;
     hasCapabilityMock.mockImplementation(() => true);
 
-    render(<Expenses />);
+    render(<Expenses />, { wrapper: MemoryRouter });
 
     expect(screen.queryByRole('button', { name: /print checks/i })).not.toBeInTheDocument();
   });
@@ -99,7 +101,7 @@ describe('Expenses page – /print-checks header button capability gate', () => 
     isResolvedMock = true;
     hasCapabilityMock.mockImplementation((cap: string) => cap === 'edit:pending_outflows');
 
-    render(<Expenses />);
+    render(<Expenses />, { wrapper: MemoryRouter });
 
     expect(screen.getByRole('button', { name: /print checks/i })).toBeInTheDocument();
   });

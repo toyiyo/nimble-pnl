@@ -43,7 +43,7 @@ export default function Loans() {
           iconVariant="blue"
           title="Loans"
           restaurantName={selectedRestaurant.restaurant?.name}
-          subtitle="What the business owes, and the split of each payment."
+          subtitle="Record each loan one time. The app splits its payments."
         />
         <PagePurpose page="/loans" />
         <LoansPanel

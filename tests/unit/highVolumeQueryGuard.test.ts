@@ -63,6 +63,9 @@ const ALLOWLIST = new Set([
   'src/hooks/useTopVendors.tsx',
   'src/hooks/useUnifiedSales.tsx',
   'src/hooks/useWeekStaffingSuggestions.ts',
+  // Reads one bank line by id (`.eq('id', lineId).maybeSingle()`), for the start
+  // values of the loan form. Never a scan of the table.
+  'src/hooks/useLoans.ts',
   'src/lib/expenseDataFetcher.ts',
   'src/pages/Banking.tsx',
   // Fetches one punch by id (`.eq('id', punchId).maybeSingle()`), for the

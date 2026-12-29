@@ -230,6 +230,7 @@ describe('useClaimOpenShift', () => {
         variant: 'destructive',
       }),
     );
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
     expect(invalidateSpy).not.toHaveBeenCalled();
   });
 });

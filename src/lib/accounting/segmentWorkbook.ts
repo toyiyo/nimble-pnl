@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 
 import type { LayoutLabel } from './exportLayout';
-import { ROUNDING_NOTE, type SegmentStatementData } from './segmentStatement';
+import { monthNames, ROUNDING_NOTE, undividedCauses, type SegmentStatementData } from './segmentStatement';
 
 export interface SegmentSheetOptions {
   title: string;
@@ -37,7 +37,7 @@ const BLOCK_TITLES: Partial<Record<string, string>> = {
 };
 
 function sheetRows(statement: SegmentStatementData, options: SegmentSheetOptions): SheetRow[] {
-  const { columns, lines, shares, undividedMonths } = statement;
+  const { columns, lines, shares } = statement;
   const rows: SheetRow[] = [
     { cells: [options.title] },
     { cells: [options.restaurantName] },
@@ -66,8 +66,12 @@ function sheetRows(statement: SegmentStatementData, options: SegmentSheetOptions
     rows.push({ isShare: true, cells: ['', share.label, ...columns.map((column) => share.cells[column.key]?.amount ?? 0)] });
   }
   if (options.divided && shares.length > 0) rows.push({ cells: ['', ROUNDING_NOTE] });
-  if (undividedMonths.length > 0) {
-    rows.push({ cells: ['', `Not divided, because net sales are not positive. The amounts stay in Shared: ${undividedMonths.join(', ')}`] });
+  const { withoutBrand, withoutSales } = undividedCauses(statement);
+  if (withoutBrand.length > 0) {
+    rows.push({ cells: ['', `Not divided: the sales of ${monthNames(withoutBrand)} have no brand, location or department. The total is correct. The amounts stay in Shared.`] });
+  }
+  if (withoutSales.length > 0) {
+    rows.push({ cells: ['', `Not divided: no column has sales above zero in ${monthNames(withoutSales)}. The amounts stay in Shared.`] });
   }
   return rows;
 }

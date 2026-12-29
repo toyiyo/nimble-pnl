@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -95,6 +95,8 @@ const emptyFormData: RuleFormData = {
   autoApply: false,
 };
 
+const FORM_SCROLL_DELAY_MS = 100;
+
 export const EnhancedCategoryRulesDialog = ({
   open,
   onOpenChange,
@@ -122,7 +124,15 @@ export const EnhancedCategoryRulesDialog = ({
   const applyRules = useApplyRulesV2();
   const aiSuggestRules = useAISuggestRules();
 
-  const FORM_SCROLL_DELAY_MS = 100;
+  const scrollTimer = useRef<ReturnType<typeof setTimeout>>();
+  const scrollToForm = useCallback(() => {
+    clearTimeout(scrollTimer.current);
+    scrollTimer.current = setTimeout(() => {
+      document.getElementById('rule-form')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, FORM_SCROLL_DELAY_MS);
+  }, []);
+  // The timer must not run after the dialog goes away.
+  useEffect(() => () => clearTimeout(scrollTimer.current), []);
 
   // Handle prefilled rule data
   useEffect(() => {
@@ -135,14 +145,9 @@ export const EnhancedCategoryRulesDialog = ({
       setFormData({ ...emptyFormData, ...prefilledRule });
       setShowNewRule(true);
       // Scroll to form after a delay
-      setTimeout(() => {
-        const formElement = document.getElementById('rule-form');
-        if (formElement) {
-          formElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-      }, FORM_SCROLL_DELAY_MS);
+      scrollToForm();
     }
-  }, [open, prefilledRule]);
+  }, [open, prefilledRule, scrollToForm]);
 
   const handleSupplierChange = async (value: string, isNew: boolean) => {
     if (isNew) {
@@ -289,12 +294,7 @@ export const EnhancedCategoryRulesDialog = ({
     setShowNewRule(true);
 
     // Scroll to the form smoothly after a short delay to ensure it's rendered
-    setTimeout(() => {
-      const formElement = document.getElementById('rule-form');
-      if (formElement) {
-        formElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-    }, FORM_SCROLL_DELAY_MS);
+    scrollToForm();
   };
 
   const handleSaveEdit = async () => {

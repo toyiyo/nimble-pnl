@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { signUpAndCreateRestaurant, generateTestUser, exposeSupabaseHelpers } from '../helpers/e2e-supabase';
+import type { E2EHelperWindow } from '../helpers/e2e-supabase';
+import type { Tables } from '../../src/integrations/supabase/types';
 
 /**
  * E2E Test: Manual Sale Tip Not Doubled
@@ -107,11 +109,11 @@ test.describe('Manual Sale Tip Not Doubled', () => {
     });
 
     // Poll the database until all 3 rows are inserted (1 sale + 1 tip + 1 tax)
-    let results: any[] = [];
+    let results: Pick<Tables<'unified_sales'>, 'item_name' | 'item_type' | 'adjustment_type' | 'total_price'>[] = [];
     await expect(async () => {
       results = await page.evaluate(async () => {
-        const supabase = (window as any).__supabase;
-        const restaurantId = await (window as any).__getRestaurantId();
+        const supabase = (window as unknown as E2EHelperWindow).__supabase;
+        const restaurantId = await (window as unknown as E2EHelperWindow).__getRestaurantId();
 
         const { data, error } = await supabase
           .from('unified_sales')
@@ -126,20 +128,20 @@ test.describe('Manual Sale Tip Not Doubled', () => {
     }).toPass({ timeout: 10000 });
 
     // Verify the sale row has item_type='sale'
-    const saleRow = results.find((r: any) => r.item_name === 'DB Check Burger');
+    const saleRow = results.find((r) => r.item_name === 'DB Check Burger');
     expect(saleRow).toBeTruthy();
     expect(saleRow.item_type).toBe('sale'); // Bug: currently null
     expect(saleRow.adjustment_type).toBeNull();
     expect(Number(saleRow.total_price)).toBe(100);
 
     // Verify the tip row has item_type='tip', NOT default 'sale'
-    const tipRow = results.find((r: any) => r.adjustment_type === 'tip');
+    const tipRow = results.find((r) => r.adjustment_type === 'tip');
     expect(tipRow).toBeTruthy();
     expect(tipRow.item_type).toBe('tip'); // Bug: currently null (or 'sale' default)
     expect(Number(tipRow.total_price)).toBe(20);
 
     // Verify the tax row has item_type='tax', NOT default 'sale'
-    const taxRow = results.find((r: any) => r.adjustment_type === 'tax');
+    const taxRow = results.find((r) => r.adjustment_type === 'tax');
     expect(taxRow).toBeTruthy();
     expect(taxRow.item_type).toBe('tax'); // Bug: currently null (or 'sale' default)
     expect(Number(taxRow.total_price)).toBe(8);

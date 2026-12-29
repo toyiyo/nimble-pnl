@@ -5,9 +5,14 @@ import { AccountsTab } from '@/components/sales-posting/AccountsTab';
 import { DaysTab } from '@/components/sales-posting/DaysTab';
 import { DepositsTab } from '@/components/sales-posting/DepositsTab';
 import { GiftCardAccountPanel } from '@/components/sales-posting/GiftCardAccountPanel';
+import { HowItWorks } from '@/components/sales-posting/HowItWorks';
 import { ImportCheckTab } from '@/components/sales-posting/ImportCheckTab';
+import { LoadError, LoadState } from '@/components/sales-posting/LoadState';
+import { PostingStatusLine } from '@/components/sales-posting/PostingStatusLine';
 import { SettingsForm } from '@/components/sales-posting/SettingsForm';
+import { SetupGuide, WHO_STARTS } from '@/components/sales-posting/SetupGuide';
 import { SourcesPanel } from '@/components/sales-posting/SourcesPanel';
+import { HELP_TEXT, PRIMARY_BUTTON } from '@/components/sales-posting/styles';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -20,6 +25,7 @@ import {
   useCardDepositsToCheck,
   useDepositsCategorizedAsSales,
   useGiftCardAccountPreview,
+  useHasDepositMatchRule,
   useImportCheck,
   usePosSalesDays,
   usePosTenderNames,
@@ -30,6 +36,7 @@ import {
 } from '@/hooks/useSalesPosting';
 import { useToast } from '@/hooks/use-toast';
 import { addDaysToDateStr } from '@/lib/restaurantClock';
+import { depositsThatNeedYou, hasCardSales, POST_NOW_DAYS, postingStatus, unfinishedChoices } from '@/lib/salesPostingSetup';
 import { DEPOSIT_STATUS_LABELS, needsAPerson } from '@/lib/salesPostingUi';
 
 const TABS = [
@@ -41,28 +48,42 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
+/** A new restaurant gets a new page, so no choice of the last restaurant stays. */
 export default function SalesPosting() {
+  const { selectedRestaurant } = useRestaurantContext();
+  return <RestaurantSalesPosting key={selectedRestaurant?.restaurant_id} />;
+}
+
+function RestaurantSalesPosting() {
   const { selectedRestaurant } = useRestaurantContext();
   const { hasCapability, isResolved, role } = usePermissions();
   const { today } = useRestaurantClock();
   const { toast } = useToast();
   const [tab, setTab] = useState<TabId>('days');
+  const [startedHere, setStartedHere] = useState(false);
 
   const canView = hasCapability('view:transactions');
   const canPost = hasCapability('edit:transactions');
+  const canSeeAccounts = hasCapability('view:chart_of_accounts');
   const canSetUp = hasCapability('edit:chart_of_accounts');
   const restaurantId = canView ? selectedRestaurant?.restaurant_id ?? null : null;
 
   const settings = useSalesPostingSettings(restaurantId);
   const isOn = Boolean(settings.data);
-  const days = usePosSalesDays(restaurantId, isOn);
-  const accounts = useSalesPostingAccounts(restaurantId, tab === 'accounts' || !isOn);
-  const tenders = usePosTenderNames(restaurantId, tab === 'accounts' || !isOn);
-  const deposits = useDepositsCategorizedAsSales(restaurantId, isOn && tab === 'deposits');
+  // Before a future start, the status line names the setup steps that are not done.
+  const isBeforeStart = Boolean(settings.data && settings.data.start_date > today);
+  const days = usePosSalesDays(restaurantId, isOn, !isBeforeStart);
+  const needsSetupData = isOn && (tab === 'accounts' || isBeforeStart);
+  const accounts = useSalesPostingAccounts(restaurantId, needsSetupData && canSeeAccounts);
+  const canSeeDepositMatch = hasCapability('view:banking') && hasCapability('view:pos_sales');
+  const depositMatch = useHasDepositMatchRule(restaurantId, isOn && canSeeDepositMatch);
+  const hasNoMatchRule = depositMatch.data === false;
+  const tenders = usePosTenderNames(restaurantId, needsSetupData || (isOn && hasNoMatchRule));
+  const sources = useSalesPostingSources(restaurantId, needsSetupData || (isOn && (hasNoMatchRule || tab === 'settings')));
+  const deposits = useDepositsCategorizedAsSales(restaurantId, isOn);
+  const toCheck = useCardDepositsToCheck(restaurantId, isOn);
   // The database function also accepts only the owner.
   const giftCardAccount = useGiftCardAccountPreview(restaurantId, isOn && tab === 'accounts' && role === 'owner');
-  const toCheck = useCardDepositsToCheck(restaurantId, isOn && tab === 'deposits');
-  const sources = useSalesPostingSources(restaurantId, isOn && tab === 'settings');
   const imports = useImportCheck(restaurantId, addDaysToDateStr(today, -365), today, isOn && tab === 'imports');
   const actions = useSalesPostingActions(restaurantId);
 
@@ -89,7 +110,7 @@ export default function SalesPosting() {
 
   const postNow = () =>
     actions.postDays.mutate(
-      { start: addDaysToDateStr(today, -31), end: today },
+      { start: addDaysToDateStr(today, -POST_NOW_DAYS), end: today },
       {
         onSuccess: (rows) => {
           const waiting = rows.filter((row) => needsAPerson(row.status)).length;
@@ -110,32 +131,28 @@ export default function SalesPosting() {
       onSuccess: (status) => toast({ title: DEPOSIT_STATUS_LABELS[status] ?? status }),
     });
 
-  const settingsForm = (
-    <SettingsForm
-      key={`${restaurantId}:${settings.data?.start_date ?? 'new'}`}
-      settings={settings.data ?? null}
-      defaultStartDate={`${today.slice(0, 7)}-01`}
-      canEdit={canSetUp}
-      isSaving={actions.saveSettings.isPending}
-      onSave={(input) =>
-        actions.saveSettings.mutate(input, { onSuccess: () => toast({ title: 'The settings are saved' }) })
-      }
-    />
-  );
-
-  const accountsTab = (
-    <TabState queries={[accounts, tenders]}>
-      <AccountsTab
-        accounts={accounts.data ?? []}
-        tenders={tenders.data ?? []}
-        canEdit={canSetUp}
-        isSaving={actions.saveAccounts.isPending || actions.addAccount.isPending || actions.saveTenderKind.isPending}
-        onSaveAccounts={actions.saveAccounts.mutate}
-        onAddAccount={actions.addAccount.mutate}
-        onSaveTender={actions.saveTenderKind.mutate}
-      />
-    </TabState>
-  );
+  const statusQueries = [
+    days, deposits, toCheck,
+    ...(canSeeDepositMatch ? [depositMatch] : []),
+    ...(isBeforeStart || hasNoMatchRule ? [tenders, sources] : []),
+    ...(isBeforeStart && canSeeAccounts ? [accounts] : []),
+  ];
+  const status = settings.data && postingStatus({
+    isLoading: statusQueries.some((query) => query.isLoading),
+    hasError: statusQueries.some((query) => query.error),
+    startDate: settings.data.start_date,
+    today,
+    days: days.data ?? [],
+    deposits: depositsThatNeedYou(deposits.data ?? [], toCheck.data ?? []),
+    unfinishedSteps: isBeforeStart
+      ? unfinishedChoices({
+          accounts: accounts.data ?? [],
+          tenders: tenders.data ?? [],
+          sources: sources.data ?? [],
+        }).map((step) => step.title)
+      : [],
+    needsDepositMatch: hasNoMatchRule && hasCardSales(tenders.data ?? [], sources.data ?? []),
+  });
 
   return (
     <div className="p-6 space-y-6">
@@ -144,11 +161,11 @@ export default function SalesPosting() {
         iconVariant="blue"
         title="Sales Posting"
         restaurantName={selectedRestaurant?.restaurant?.name}
-        subtitle="Put each day of register sales in your books."
+        subtitle="Your register gives the sales in your books. Your bank deposits only pay them."
         actions={
           isOn && canPost ? (
             <Button
-              className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium"
+              className={PRIMARY_BUTTON}
               onClick={postNow}
               disabled={actions.postDays.isPending}
             >
@@ -161,15 +178,34 @@ export default function SalesPosting() {
 
       {settings.error && <LoadError message={settings.error.message} />}
 
-      {!settings.error && !isOn && (
-        <div className="space-y-6">
-          {settingsForm}
-          {accountsTab}
-        </div>
+      {!settings.error && !isOn && !canSeeAccounts && (
+        <>
+          <HowItWorks />
+          <p className={HELP_TEXT}>{WHO_STARTS}</p>
+        </>
+      )}
+
+      {!settings.error && !isOn && canSeeAccounts && (
+        <SetupGuide
+          restaurantId={restaurantId}
+          today={today}
+          canSetUp={canSetUp}
+          canPost={canPost}
+          canSeeDepositMatch={canSeeDepositMatch}
+          onStart={() => setStartedHere(true)}
+        />
       )}
 
       {!settings.error && isOn && (
         <div className="space-y-6">
+          {status && (
+            <PostingStatusLine
+              status={status}
+              takesFocus={startedHere}
+              onOpenDays={() => setTab('days')}
+              onOpenDeposits={() => setTab('deposits')}
+            />
+          )}
           <div role="tablist" aria-label="Sales posting" className="flex items-center overflow-x-auto border-b border-border/40">
             {TABS.map(({ id, label }) => (
               <button
@@ -191,7 +227,7 @@ export default function SalesPosting() {
           </div>
           <div id="sales-tab-panel" role="tabpanel" aria-labelledby={`sales-tab-${tab}`}>
             {tab === 'days' && (
-              <TabState queries={[days]}>
+              <LoadState queries={[days]}>
                 <DaysTab
                   days={days.data ?? []}
                   canEdit={canPost}
@@ -201,11 +237,24 @@ export default function SalesPosting() {
                   onOpenAccounts={() => setTab('accounts')}
                   onOpenSources={() => setTab('settings')}
                 />
-              </TabState>
+              </LoadState>
             )}
             {tab === 'accounts' && (
               <div className="space-y-6">
-                {accountsTab}
+                {!canSeeAccounts && <p className={HELP_TEXT}>You need access to the chart of accounts to see this tab.</p>}
+                {canSeeAccounts && <LoadState queries={[accounts, tenders, sources]}>
+                  <AccountsTab
+                    accounts={accounts.data ?? []}
+                    tenders={tenders.data ?? []}
+                    sources={sources.data ?? []}
+                    canEdit={canSetUp}
+                    isSaving={actions.isSavingAccounts}
+                    onSaveAccounts={actions.saveAccounts.mutate}
+                    onAddAccount={actions.addAccount.mutate}
+                    onResetCategories={actions.resetCategories.mutate}
+                    onSaveTender={actions.saveTenderKind.mutate}
+                  />
+                </LoadState>}
                 {giftCardAccount.data && giftCardAccount.data.accounts > 0 && (
                   <GiftCardAccountPanel
                     preview={giftCardAccount.data}
@@ -216,7 +265,7 @@ export default function SalesPosting() {
               </div>
             )}
             {tab === 'deposits' && (
-              <TabState queries={[deposits, toCheck]}>
+              <LoadState queries={[deposits, toCheck]}>
                 <DepositsTab
                   deposits={deposits.data ?? []}
                   toCheck={toCheck.data ?? []}
@@ -225,50 +274,41 @@ export default function SalesPosting() {
                   onPost={postDeposits}
                   onConfirmMatch={confirmDepositMatch}
                 />
-              </TabState>
+              </LoadState>
             )}
             {tab === 'imports' && (
-              <TabState queries={[imports]}>
+              <LoadState queries={[imports]}>
                 <ImportCheckTab checks={imports.data?.checks ?? []} refunds={imports.data?.refunds ?? []} />
-              </TabState>
+              </LoadState>
             )}
             {tab === 'settings' && (
               <div className="space-y-6">
-                {settingsForm}
-                <TabState queries={[sources]}>
+                {settings.data && (
+                  <SettingsForm
+                    key={settings.data.start_date}
+                    restaurantId={restaurantId}
+                    settings={settings.data}
+                    canEdit={canSetUp && canPost}
+                    isSaving={actions.saveSettings.isPending}
+                    onSave={(input) =>
+                      actions.saveSettings.mutate(input, { onSuccess: () => toast({ title: 'The settings are saved' }) })
+                    }
+                  />
+                )}
+                <LoadState queries={[sources]}>
                   <SourcesPanel
                     sources={sources.data ?? []}
                     canEdit={canSetUp && canPost}
                     isSaving={actions.saveSource.isPending}
                     onSave={actions.saveSource.mutate}
                   />
-                </TabState>
+                </LoadState>
+                <HowItWorks />
               </div>
             )}
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-interface TabStateProps {
-  queries: { isLoading: boolean; error: Error | null }[];
-  children: React.ReactNode;
-}
-
-function TabState({ queries, children }: Readonly<TabStateProps>) {
-  const failed = queries.find((query) => query.error);
-  if (failed?.error) return <LoadError message={failed.error.message} />;
-  if (queries.some((query) => query.isLoading)) return <Skeleton className="h-64 w-full rounded-xl" />;
-  return <>{children}</>;
-}
-
-function LoadError({ message }: Readonly<{ message: string }>) {
-  return (
-    <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-6 text-center">
-      <p className="text-[14px] font-medium text-destructive">Sales Posting could not load.</p>
-      <p className="text-[13px] text-muted-foreground mt-1">{message}</p>
     </div>
   );
 }

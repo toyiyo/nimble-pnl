@@ -1,0 +1,23 @@
+{
+  "apiVersion": "syntheticmonitoring.ext.grafana.app/v1alpha1",
+  "kind": "Check",
+  "metadata": {
+    "name": "punch-reminders-health"
+  },
+  "spec": {
+    "job": "punch-reminders-health",
+    "target": "https://ncdujvdgqtaunuyigflp.supabase.co/functions/v1/punch-reminders-health",
+    "enabled": true,
+    "frequency": 60000,
+    "timeout": 10000,
+    "probes": ["NorthVirginia", "Oregon"],
+    "basicMetricsOnly": true,
+    "alertSensitivity": "none",
+    "settings": {
+      "http": {
+        "method": "GET",
+        "validStatusCodes": [200]
+      }
+    }
+  }
+}

@@ -1,0 +1,45 @@
+# The one alert for punch reminders: all probes fail for 10 minutes.
+apiVersion: rules.alerting.grafana.app/v1beta1
+kind: AlertRule
+metadata:
+  name: punch-reminders-health
+  annotations:
+    grafana.app/folder: punch-reminders
+spec:
+  title: "Punch reminders health check fails"
+  trigger:
+    interval: 1m
+  for: 10m
+  noDataState: Alerting
+  execErrState: Alerting
+  labels:
+    feature: punch_reminders
+  annotations:
+    summary: "The punch reminder health endpoint fails from all probes for 10 minutes."
+  notificationSettings:
+    type: SimplifiedRouting
+    receiver: grafana-default-email
+  expressions:
+    A:
+      datasourceUID: grafanacloud-prom
+      relativeTimeRange:
+        from: 5m
+        to: 0s
+      model:
+        # The value is 0 only when each probe fails.
+        expr: max(probe_success{job="punch-reminders-health"})
+        instant: true
+    B:
+      model:
+        type: reduce
+        expression: A
+        reducer: last
+    C:
+      source: true
+      model:
+        type: threshold
+        expression: B
+        conditions:
+          - evaluator:
+              type: lt
+              params: [1]

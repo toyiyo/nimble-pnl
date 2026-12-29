@@ -1,7 +1,7 @@
 -- Tests for a full register, a bank account and a payee as the source of a brand, and for past register days.
 -- Design: docs/superpowers/specs/2026-12-28-brand-setup-guide-design.md. Invented data only.
 BEGIN;
-SELECT plan(79);
+SELECT plan(85);
 SET LOCAL role TO postgres;
 
 SELECT has_table('public', 'ledger_segment_bank_sources', 'the table for bank accounts and payees exists');
@@ -214,6 +214,38 @@ SELECT is((SELECT concat_ws(' ', r->>'changed', r->>'blocked', r->>'remaining', 
            FROM (SELECT retag_sales_days(pg_temp.rest(), '2026-02-10', '2026-02-10', true) AS r) q),
   '0 1 0 posted', 'days: a day that cannot post keeps its status');
 ROLLBACK TO late_close;
+
+-- A register sync adds a sale after the list: the stub gives the day as open.
+SAVEPOINT late_sale;
+CREATE OR REPLACE FUNCTION sales_day_segment_changes(p_restaurant_id uuid, p_start date, p_end date)
+RETURNS TABLE (sale_date date, pos_source text, entry_id uuid, state text, new_lines jsonb) LANGUAGE sql STABLE AS $$
+  SELECT '2026-03-03'::date, 'toast'::text, NULL::uuid, 'open'::text, NULL::jsonb $$;
+UPDATE unified_sales SET total_price = 85 WHERE restaurant_id = pg_temp.rest() AND sale_date = '2026-03-03';
+SELECT is((SELECT concat_ws(' ', r->>'changed', r->>'blocked', r->>'remaining', pg_temp.net(pg_temp.s('1')), pg_temp.net(pg_temp.s('2')))
+           FROM (SELECT retag_sales_days(pg_temp.rest(), '2026-03-03', '2026-03-03', true) AS r) q),
+  '0 1 0 180.00 90.00', 'days: a sale that arrives after the list does not post with the brand');
+SELECT ok(EXISTS (SELECT 1 FROM pos_sales_day_changes WHERE restaurant_id = pg_temp.rest() AND sale_date = '2026-03-03' AND pos_source = 'toast'),
+  'days: that sale stays in the queue of Sales Posting');
+UPDATE unified_sales SET total_price = 80 WHERE restaurant_id = pg_temp.rest() AND sale_date = '2026-03-03';
+SELECT is(retag_sales_days(pg_temp.rest(), '2026-03-03', '2026-03-03', true)->>'changed', '1', 'days: with the same sales, the same day gets its brand');
+ROLLBACK TO late_sale;
+
+-- A posted day keeps its card account only while that account is active.
+SAVEPOINT card_account;
+INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
+  (pg_temp.a('13'), pg_temp.rest(), 'A13', 'Card Sales Old', 'asset', 'cash', 'debit'), (pg_temp.a('14'), pg_temp.rest(), 'A14', 'Card Sales New', 'asset', 'cash', 'debit');
+INSERT INTO ledger_account_roles (restaurant_id, role, account_id) VALUES (pg_temp.rest(), 'card_receivable', pg_temp.a('13'));
+UPDATE pos_tender_kinds SET kind = 'card' WHERE restaurant_id = pg_temp.rest() AND pos_source = 'toast';
+SELECT count(*) FROM post_pos_sales_days(pg_temp.rest(), '2026-03-03', '2026-03-03');
+SELECT is(pg_temp.net(NULL, '13') + pg_temp.net(pg_temp.s('2'), '13'), -80.00, 'days: the card money is in the old card account');
+UPDATE ledger_account_roles SET account_id = pg_temp.a('14') WHERE restaurant_id = pg_temp.rest() AND role = 'card_receivable';
+UPDATE ledger_segment_items SET segment_id = pg_temp.s('1') WHERE restaurant_id = pg_temp.rest() AND match_type = 'register' AND pos_system = 'toast';
+SELECT is(retag_sales_days(pg_temp.rest(), '2026-03-03', '2026-03-03') - 'confirm',
+  '{"to_change": 1, "changed": 0, "remaining": 1, "closed": 0, "blocked": 0}'::jsonb, 'days: a new card account does not stop the change of the brand');
+UPDATE chart_of_accounts SET is_active = false WHERE id = pg_temp.a('13');
+SELECT is(retag_sales_days(pg_temp.rest(), '2026-03-03', '2026-03-03', true) - 'confirm',
+  '{"to_change": 0, "changed": 0, "remaining": 0, "closed": 0, "blocked": 1}'::jsonb, 'days: a day that must leave an old card account is for Sales Posting');
+ROLLBACK TO card_account;
 
 -- A refund of Square has no item, and the difference has no item.
 INSERT INTO square_refunds (restaurant_id, refund_id, payment_id, amount_money, status, created_at)

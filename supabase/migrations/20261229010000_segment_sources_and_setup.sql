@@ -293,7 +293,10 @@ RETURNS TABLE (sale_date date, pos_source text, entry_id uuid, state text, new_l
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   WITH days AS MATERIALIZED (
     SELECT d.sale_date, d.pos_source, d.journal_entry_id, d.status, d.approved_difference, d.posted_lines, s.difference_limit, s.sources,
-           build_pos_sales_day_lines(p_restaurant_id, d.sale_date, d.pos_source) AS built
+           build_pos_sales_day_lines(p_restaurant_id, d.sale_date, d.pos_source) AS built,
+           EXISTS (SELECT 1 FROM jsonb_to_recordset(d.posted_lines) AS l(kind text, account_id uuid)
+                   JOIN chart_of_accounts a ON a.id = l.account_id AND a.is_active AND a.account_type = 'asset'
+                   WHERE l.kind = 'card') AS keeps_card
     FROM pos_sales_days d
     JOIN journal_entries je ON je.id = d.journal_entry_id AND je.reversed_by_entry_id IS NULL
     JOIN sales_posting_settings s ON s.restaurant_id = d.restaurant_id
@@ -301,8 +304,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
       AND (s.sources->>d.pos_source)::boolean IS NOT FALSE
   ), sums AS (
     -- A positive amount is new, a negative amount is posted. A posted day keeps its
-    -- card account (_post_pos_sales_day), so that account is no difference.
-    SELECT d.sale_date, d.pos_source, x.kind, CASE WHEN x.kind <> 'card' THEN x.account_id END AS account_id, x.segment_id,
+    -- card account while that account is active (_post_pos_sales_day), so a new choice
+    -- is no difference then.
+    SELECT d.sale_date, d.pos_source, x.kind, CASE WHEN x.kind <> 'card' OR NOT d.keeps_card THEN x.account_id END AS account_id, x.segment_id,
            sum(x.credit - x.debit) AS amount
     FROM days d
     CROSS JOIN LATERAL (
@@ -340,9 +344,10 @@ $$;
 
 -- The same contract as retag_ledger_segments, for register days. _post_pos_sales_day
 -- reads the sales and the brands again under the lock of the day. The month can
--- close after the list, so each day has its own block: a day that cannot post
--- keeps its status, its entry and its queue rows
--- (specs/tla/ledger-brand/SalesDayRetag_NoRollback.cfg).
+-- close after the list, and a sync can add a sale. So each day has its own block:
+-- a day that cannot post, or that gets a different total in an account, keeps its
+-- status, its entry and its queue rows (specs/tla/ledger-brand/SalesDayRetag_NoRollback.cfg
+-- and SalesDayRetag_AnyChange.cfg). Sales Posting then posts the new sale.
 CREATE FUNCTION public.retag_sales_days(
   p_restaurant_id uuid, p_start date, p_end date, p_confirm boolean DEFAULT false, p_limit integer DEFAULT 31)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
@@ -353,6 +358,7 @@ DECLARE
   v_blocked  integer;
   v_day      record;
   v_result   jsonb;
+  v_before   jsonb;
   v_accounts uuid[] := '{}';
   v_changed  integer := 0;
   v_done     integer := 0;
@@ -382,9 +388,23 @@ BEGIN
       EXIT WHEN v_done > 0 AND clock_timestamp() - v_started > interval '4 seconds';
       v_done := v_done + 1;
       BEGIN
+        SELECT d.posted_lines INTO v_before FROM pos_sales_days d
+        WHERE d.restaurant_id = p_restaurant_id AND d.sale_date = v_day.d AND d.pos_source = v_day.s;
         v_result := _post_pos_sales_day(p_restaurant_id, v_day.d, v_day.s, 'user');
         IF v_result->>'status' <> 'posted' THEN
           RAISE EXCEPTION 'The day did not post: %', v_result->>'status' USING ERRCODE = 'LG006';
+        END IF;
+        IF EXISTS (
+          SELECT 1 FROM (
+            SELECT l.account_id, l.credit - l.debit AS amount
+            FROM pos_sales_days d
+            CROSS JOIN LATERAL jsonb_to_recordset(d.posted_lines) AS l(account_id uuid, debit numeric, credit numeric)
+            WHERE d.restaurant_id = p_restaurant_id AND d.sale_date = v_day.d AND d.pos_source = v_day.s
+            UNION ALL
+            SELECT l.account_id, l.debit - l.credit
+            FROM jsonb_to_recordset(v_before) AS l(account_id uuid, debit numeric, credit numeric)) x
+          GROUP BY x.account_id HAVING sum(x.amount) <> 0) THEN
+          RAISE EXCEPTION 'The sales of the day changed' USING ERRCODE = 'LG006';
         END IF;
         v_accounts := v_accounts || ARRAY(SELECT jsonb_array_elements_text(COALESCE(v_result->'accounts', '[]'))::uuid);
         v_changed := v_changed + 1;

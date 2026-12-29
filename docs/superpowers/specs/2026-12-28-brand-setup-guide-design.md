@@ -190,6 +190,7 @@ The order of the settings is not a race. The spec has the same actors, locks and
 - `NoLostSale`: the books never miss a sale that nothing posts later.
 - `SalesDayRetag_NoRollback`: without the rollback, `RetagNeverWaits` breaks.
 - `SalesDayRetag_OldRead`: with the sales of the list, `NoLostSale` breaks.
+- `SalesDayRetag_AnyChange`: without the check of the account totals, `RetagKeepsSales` breaks. A sync can add a sale between the list and the lock. The function then rolls back that day, and Sales Posting posts the sale.
 
 ```text
 OK    SalesDayRetag: pass (expected pass; 92 distinct states found)

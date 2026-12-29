@@ -14,7 +14,8 @@
 EXTENDS Naturals
 
 CONSTANTS RollbackOnWait,   \* the retag rolls back a day that did not post
-          PostAfterLock     \* the retag reads the day again under the lock
+          PostAfterLock,    \* the retag reads the day again under the lock
+          BrandOnly         \* the retag rolls back a day with different sales
 
 VARIABLES sales, queue, entry, status, waitedBy, closed, lock, period, rpc, rseen, rtook, cpc, cseen, spc
 
@@ -57,9 +58,10 @@ RetagPeriod ==
   /\ UNCHANGED <<sales, queue, entry, status, waitedBy, closed, lock, rseen, rtook, cpc, cseen, spc>>
 RetagCommit ==
   /\ rpc = "commit" /\ rpc' = "done" /\ lock' = "free" /\ period' = period \ {"retag"}
-  /\ IF ~closed
+  /\ IF BrandOnly /\ rseen # entry.sales THEN UNCHANGED <<entry, status, waitedBy, queue>>
+     ELSE IF ~closed
        THEN /\ entry' = [sales |-> rseen, brand |-> "A"] /\ status' = "posted" /\ queue' = (IF rtook = 1 THEN 0 ELSE queue)
-            /\ UNCHANGED waitedBy
+            /\ waitedBy' = (IF rseen # entry.sales THEN "retagSale" ELSE waitedBy)
        ELSE IF RollbackOnWait
          THEN UNCHANGED <<entry, status, waitedBy, queue>>
          ELSE /\ status' = "waiting" /\ waitedBy' = "retag" /\ queue' = (IF rtook = 1 THEN 0 ELSE queue)
@@ -89,4 +91,6 @@ Spec == Init /\ [][Next]_vars
 RetagNeverWaits == waitedBy # "retag"
 \* Bad outcome 2: the books miss a sale, and nothing posts it later.
 NoLostSale == (rpc = "done" /\ cpc = "idle" /\ queue = 0 /\ status = "posted") => entry.sales = sales
+\* Bad outcome 3: the change of the brand posts a new sale, which the owner did not see.
+RetagKeepsSales == waitedBy # "retagSale"
 =============================================================================

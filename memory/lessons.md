@@ -4070,6 +4070,11 @@
 - **Correction:** Each day has its own block. If the day does not post, the block raises and rolls back. `SalesDayRetag_NoRollback` shows the bug in TLA+.
 - **Rule:** Before a new caller uses a posting function, list each status that the function can write. Decide what the new caller does with each one.
 
+### [2026-12-29] A narrow action that calls a general post must check its own limit
+- **Mistake:** `retag_sales_days` promised to change only the brand. The list checked this, but the post read the sales again. A sale that arrived between them posted too.
+- **Correction:** The function compares the total of each account before and after the post, and rolls back a day that differs. `SalesDayRetag_AnyChange` shows the bug.
+- **Rule:** When a general function does the write, check the promise after the write, in the same transaction.
+
 ### [2026-12-28] Measure a preview that builds each day of a month
 - **Mistake:** The first preview of 62 register days took 8.9 seconds, and the API stops after 8. `sales_role_account` ran for each item, and a bank rule started the register rule search for each item.
 - **Correction:** Read the account one time for each category, and test `applies_to` first. The preview takes 2.5 seconds.

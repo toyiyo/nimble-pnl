@@ -43,6 +43,8 @@ interface Opts {
   /** A string, so a test can give a mode that the types do not permit. */
   claimMode?: string | null;
   claimError?: string;
+  /** The data that the claim checked, when it is not the same as the candidate. */
+  claimData?: Partial<PunchCandidateRow>;
   channels?: { email: boolean; push: boolean };
   managers?: Array<{ user_id: string; email: string | null }>;
   managersError?: string;
@@ -74,7 +76,20 @@ function makeEnv(opts: Opts = {}) {
       calls.push(`claim:${shiftId}`);
       if (opts.claimError) return { data: null, error: { message: opts.claimError } };
       const mode = opts.claimMode === undefined ? 'on' : opts.claimMode;
-      return { data: mode ? { id: `row-${shiftId}`, mode: mode as PunchReminderMode } : null, error: null };
+      if (!mode) return { data: null, error: null };
+      const row = (opts.candidates ?? [candidate()]).find((c) => c.shift_id === shiftId) ?? candidate();
+      const {
+        restaurant_name, employee_name, employee_user_id, employee_email,
+        start_time, end_time, timezone, has_old_open_punch,
+      } = { ...row, ...opts.claimData };
+      return {
+        data: {
+          id: `row-${shiftId}`, mode: mode as PunchReminderMode,
+          restaurant_name, employee_name, employee_user_id, employee_email,
+          start_time, end_time, timezone, has_old_open_punch,
+        },
+        error: null,
+      };
     }),
     finish: vi.fn(async (id, outcome) => {
       calls.push(`finish:${id}:${outcome}`);
@@ -409,5 +424,31 @@ describe('runPunchReminders: budget and logs', () => {
     expect(env.logs.length).toBeGreaterThan(0);
     expect(text).not.toContain('Maria');
     expect(text).not.toContain('@');
+  });
+});
+
+describe('runPunchReminders: data of the claim', () => {
+  const claimData: Partial<PunchCandidateRow> = {
+    employee_name: 'Ana Ruiz',
+    employee_user_id: 'user-new',
+    employee_email: 'ana@example.com',
+    start_time: '2026-07-15T14:00:00Z',
+  };
+
+  it('writes the message from the claim result, not from the candidate', async () => {
+    const env = makeEnv({ claimData });
+    await runPunchReminders(env.deps);
+    expect(env.pushCalls[0].userIds).toEqual(['user-new']);
+    expect(env.emailCalls[0].to).toBe('ana@example.com');
+    // 14:00Z is 9:00 in Chicago.
+    expect(env.pushCalls[0].body).toContain('9:00');
+    expect(env.pushCalls[0].body).not.toContain('10:00');
+  });
+
+  it('keeps the managers as the targets of a manager reminder', async () => {
+    const env = makeEnv({ candidates: [candidate({ kind: 'clock_in_manager' })], claimData });
+    await runPunchReminders(env.deps);
+    expect(env.pushCalls[0].userIds).toEqual(['user-mgr']);
+    expect(env.emailCalls[0].subject).toContain('Ana');
   });
 });

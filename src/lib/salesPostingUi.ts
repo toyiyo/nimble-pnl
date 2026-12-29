@@ -49,6 +49,35 @@ export const TENDER_KIND_LABELS: Record<TenderKind, string> = {
   discount: 'Discount',
 };
 
+/** What each kind means, for a person who is not an accountant. */
+export const TENDER_KIND_HELP: Record<TenderKind, string> = {
+  card: 'A credit card, a debit card or a phone wallet. The card company keeps a fee and pays you some days later.',
+  cash: 'Bills and coins that you put in the bank.',
+  delivery: 'A company such as DoorDash or Uber Eats. The guest pays that company, and it pays you later.',
+  gift_card: 'The guest uses a gift card that you sold before. No new money comes in.',
+  discount: 'Not a payment. You gave the guest a lower price, for example with a coupon.',
+};
+
+/** What each main account holds. The key is the role, with the qualifier when it has one. */
+export const ACCOUNT_HELP: Record<string, string> = {
+  sales: 'The food and drinks that you sell.',
+  'sales/service_charge': 'Only if your register adds a service charge.',
+  'sales/fee': 'Only if your register adds a delivery fee.',
+  'sales/delivery_markup': 'Only if you charge more for delivery orders.',
+  discounts: 'Lower prices, for example coupons.',
+  refunds: 'Money that you give back to guests.',
+  sales_tax_payable: 'Tax that you collect and owe to the state.',
+  tips_payable: 'Tips that you collect and owe to your team.',
+  gift_card_liability: 'Gift cards that you sold and that guests did not use yet.',
+  card_receivable: 'Card sales that the card company did not pay you yet.',
+  cash_receivable: 'Cash from the register that is not in the bank yet.',
+  delivery_receivable: 'Orders that the delivery partner did not pay you yet.',
+  customer_deposits: 'Money that guests pay before the day of the order.',
+  customer_receivable: 'Orders that guests pay on a later day.',
+  card_fees: 'What the card company keeps from each deposit.',
+  cash_over_short: 'Small differences between the payments and the sales.',
+};
+
 /** The status of post_card_deposits and get_deposits_categorized_as_sales. */
 export const DEPOSIT_STATUS_LABELS: Record<string, string> = {
   posted: 'Posted',
@@ -97,6 +126,9 @@ export function depositReasonLabel(reason: string, detail?: string | null): stri
   const label = DEPOSIT_REASON_LABELS[reason] ?? reason;
   return detail ? `${label} (${detail})` : label;
 }
+
+/** The page reads the oldest days that wait, up to this number. */
+export const WAITING_DAYS_LIMIT = 30;
 
 /** A day with one of these statuses needs a person. */
 export const WAITING_STATUSES = ['waiting_source', 'waiting_setup', 'waiting_acceptance', 'waiting_difference', 'waiting_reconciled', 'waiting_closed_month', 'error'] as const;

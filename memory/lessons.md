@@ -3944,3 +3944,68 @@
 - **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` use GraphQL. Both fail with HTTP 403 in the cloud container.
 - **Correction:** The 9d and done-gate agents ran the same `runCli` through a REST adapter. It uses `pulls/{n}/ccr/review_threads` and the REST comments, reviews and check-runs routes.
 - **Rule:** In a cloud session, use only `gh api` REST routes for PR triage and checks. Add a REST mode to `dev-tools/pr-triage.js`, so each run does not need a new adapter.
+
+### [2026-12-26] Unit tests sent requests to the production Supabase project
+- **Mistake:** Seven test files did not mock one hook that a later change added to the component. The committed `.env` has the production address, so each run sent requests to production. The tests passed, because React Query keeps the error.
+- **Correction:** `vitest.config.ts` sets a safe `VITE_SUPABASE_URL`, `tests/setup.ts` guards `fetch`, and the seven files mock the hook or the client.
+- **Rule:** A passed test does not show that no request left the machine. When you add a data hook to a component, add its mock to each test that mounts the component. `supabase-js` keeps the `fetch` that exists when the client starts, so a later `vi.stubGlobal('fetch')` does not change the client.
+
+### [2026-12-26] A value that moves between two days needs a queue mark for a day with no row
+- **Mistake:** The design marked both days on a change. The start of sales posting still found days in `unified_sales` only, so a payment day with no sale was never due.
+- **Correction:** `save_sales_posting_settings`, the migration and `get_pos_tender_names` also read the Toast payment days.
+- **Rule:** When one amount posts on two days, list every function that finds days. Test each one with a day that has only a payment.
+
+### [2026-12-26] Parallel pgTAP runs on one database deadlock
+- **Mistake:** Three or more parallel shards gave `deadlock detected`, because some tests alter shared tables.
+- **Correction:** Each failed file passed when it ran alone. Rows of a browser test also failed one test that counts all rows.
+- **Rule:** Reset the database after a browser test. Run a failed file again alone before you look for a fault.
+
+---
+
+## Category: React Query (sales posting clarity)
+
+### [2026-12-26] A queued mutation can write to the restaurant of a later selection
+- **Mistake:** A `scope` put quick saves in a queue. The `mutationFn` read `restaurantId` from its closure. After a restaurant switch, the observer gave the new options to the pending mutation, so the save went to the new restaurant. RLS does not stop this for an owner of both.
+- **Correction:** Each mutation has a `mutationKey` with the restaurant id, so the observer resets. The page also has `key={restaurantId}`. A unit test switches the restaurant while a save waits.
+- **Rule:** When a mutation can wait (`scope`, offline, retry), put the tenant id in its `mutationKey` or in its variables. Do not read it only from the closure.
+
+### [2026-12-26] A fix after the review can be the worst defect of the branch
+- **Mistake:** The first review pass did not see the queue, because it was a fix for a finding of that pass.
+- **Correction:** The second pass on only the new code found it.
+- **Rule:** Confirms Phase 7d: always review the code that you write after the review.
+
+### [2026-12-26] A callback on `mutate` does not run after the component goes away
+- **Mistake:** The start toast was in the callback of `mutate`. The setup guide unmounts after the start, so the toast did not show.
+- **Correction:** The toast moved to `onSuccess` of `useMutation`.
+- **Rule:** If a success hides the component that started the write, put the message in the `useMutation` options.
+
+---
+
+## Category: Database (claim functions with LIMIT)
+
+### [2026-12-26] `UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)` can exceed n
+- **Mistake:** `claim_focus_sync_batch` and `claim_revel_sync_batch` used this form. With a nested loop semi join, the subquery runs again for each outer row. Each run skips the changed rows and returns the next due row. `p_limit = 1` claimed 5 of 5 rows.
+- **Correction:** Select the ids in `WITH picked AS MATERIALIZED (...)`, then `UPDATE ... FROM picked`.
+- **Rule:** Never put a `LIMIT` with a row lock inside `IN (...)`. To make the bad plan in pgTAP, also set `enable_sort` to `off`, and insert the oldest row first. Add a control that runs the old statement, so the test cannot pass with a safe plan.
+
+### [2026-12-26] `LIMIT 1` is not fast for a role that the policy refuses
+- **Mistake:** The first idea for a slow row check was to change `count: 'exact'` to `limit(1)` only. The policy hides each row from a role without the right, so `LIMIT 1` finds no row and calls the policy for the full table. 20,000 rows took 650 ms for a chef.
+- **Correction:** The hook sends no request when `usePermissions` shows that the role cannot read the table. A count that the screen shows uses a SQL function that checks the right one time.
+- **Rule:** Measure a query on a table with a per-row policy as a permitted role and as a refused role. Search each caller on the same screen, because a shared hook can hide a second exact count.
+
+## Category: Expense match (React Query and search SQL)
+
+### [2026-12-26] A broad query key refreshes one query for each card
+- **Mistake:** A review fix added `invalidateQueries({ queryKey: ['pending-outflow-matches'] })` to the expense update. Each expense card has its own query with that key. One change of a note sent one RPC for each card on the page.
+- **Correction:** Commit 0656f280 refreshes only the query of the changed expense and the query of the full list.
+- **Rule:** Before you add a refresh of a key prefix, count the active queries under it. If each row has a query, limit the refresh to the changed id.
+
+### [2026-12-26] A failed refresh that keeps the old rows must say so
+- **Mistake:** A review fix changed `isError` to `isError && !data` to keep the rows. The dialog then showed an old category with no message, and the match stayed available.
+- **Correction:** The hook returns `refreshFailed`. The dialog shows a text and a "Try again" button, and the confirm button is off.
+- **Rule:** To keep rows after an error is good. To hide the error is not. Turn off an action that depends on fresh rows.
+
+### [2026-12-26] A `row_number()` before a `LIMIT` stops the top-N sort
+- **Mistake:** A cleanup moved a sort into `row_number() ... AS position`. The time of the search went from 85 ms to 190 ms with 20,000 lines.
+- **Correction:** The sort keys are now columns. The page and the final `SELECT` sort on them.
+- **Rule:** Measure an SQL function again after each cleanup, on an idle machine, against the version before it.

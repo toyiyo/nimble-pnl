@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import Stripe from "https://esm.sh/stripe@14.21.0?target=deno";
+import { stripeBalanceToDollars } from "../_shared/stripeBalanceDollars.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -152,6 +153,14 @@ serve(async (req) => {
         if (account.balance) {
           console.log(`[VERIFY-SESSION] Storing balance for bank ${bankId}`);
 
+          // Use one currency for the two amounts and the saved label.
+          const currency = Object.keys(account.balance.current ?? {})[0] ?? 'usd';
+          const balance = stripeBalanceToDollars(
+            account.balance.current,
+            account.balance.cash?.available,
+            currency,
+          );
+
           const { error: balanceError } = await supabaseAdmin
             .rpc('upsert_stripe_bank_balance', {
               p_connected_bank_id: bankId,
@@ -159,9 +168,9 @@ serve(async (req) => {
               p_account_name: account.display_name,
               p_account_type: account.subcategory || account.category,
               p_account_mask: account.last4,
-              p_current_balance: account.balance.current?.[Object.keys(account.balance.current)[0]] || 0,
-              p_available_balance: account.balance.cash?.available?.[Object.keys(account.balance.cash.available)[0]] ?? null,
-              p_currency: Object.keys(account.balance.current || {})[0]?.toUpperCase() || 'USD',
+              p_current_balance: balance.current,
+              p_available_balance: balance.available,
+              p_currency: currency.toUpperCase(),
               p_is_active: true,
               p_as_of_date: new Date(account.balance.as_of * 1000).toISOString(),
             });

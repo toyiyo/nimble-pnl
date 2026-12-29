@@ -25,6 +25,7 @@ afterEach(() => {
 });
 
 const confirmMatchMutateAsync = vi.fn();
+const refresh = vi.hoisted(() => ({ failed: false, retry: vi.fn() }));
 
 vi.mock('@/hooks/usePendingOutflows', () => ({
   usePendingOutflowMutations: () => ({
@@ -32,40 +33,31 @@ vi.mock('@/hooks/usePendingOutflows', () => ({
   }),
 }));
 
-vi.mock('@/hooks/useBankTransactions', () => ({
-  useBankTransactionsWithRelations: () => ({
-    data: [
+vi.mock('@/hooks/useExpenseMatchLines', () => ({
+  useExpenseMatchLines: () => ({
+    lines: [
       {
-        id: 'txn-1',
-        restaurant_id: 'rest-1',
-        connected_bank_id: 'bank-1',
-        transaction_date: '2026-05-20',
-        posted_date: '2026-05-20',
+        bank_transaction_id: 'txn-1',
+        line_date: '2026-05-20',
         amount: -100,
+        payee: 'Acme Supply',
         description: 'Vendor payment',
-        merchant_name: 'Acme Supply',
-        normalized_payee: 'acme supply',
+        institution_name: 'First National',
         category_id: null,
-        suggested_category_id: null,
-        suggested_payee: null,
-        supplier_id: null,
-        expense_invoice_upload_id: null,
-        status: 'active',
-        is_categorized: false,
-        is_reconciled: false,
-        is_split: false,
-        is_transfer: false,
-        transfer_pair_id: null,
-        excluded_reason: null,
-        ai_confidence: null,
-        ai_reasoning: null,
-        notes: null,
-        created_at: '2026-05-20T00:00:00Z',
-        updated_at: '2026-05-20T00:00:00Z',
-        connected_bank: { id: 'bank-1', institution_name: 'First National' },
+        category_name: null,
+        has_loan_or_asset: false,
+        total_count: 1,
       },
     ],
+    totalCount: 1,
+    search: '',
+    canShowMore: false,
+    showMore: vi.fn(),
     isLoading: false,
+    isError: false,
+    refreshFailed: refresh.failed,
+    isUpdating: false,
+    refetch: refresh.retry,
   }),
 }));
 
@@ -101,6 +93,7 @@ function captureRejection(reason: unknown): void {
 
 beforeEach(() => {
   confirmMatchMutateAsync.mockReset();
+  refresh.failed = false;
   capturedRejections.length = 0;
   process.on('unhandledRejection', captureRejection);
 });
@@ -136,6 +129,19 @@ describe('ManualMatchDialog — error handling on a failed confirm', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(capturedRejections).toHaveLength(0);
+  });
+
+  it('does not match a line when the last refresh failed', async () => {
+    refresh.failed = true;
+    const user = userEvent.setup();
+    render(<ManualMatchDialog isOpen onClose={vi.fn()} pendingOutflow={pendingOutflow} restaurantId="rest-1" />);
+
+    await user.click(screen.getByRole('button', { name: /Acme Supply/ }));
+    expect(screen.getByText('The refresh failed. These lines can be old.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm Match' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(refresh.retry).toHaveBeenCalledTimes(1);
   });
 
   it('shows both amounts and asks before it matches different amounts', async () => {

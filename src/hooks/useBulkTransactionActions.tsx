@@ -88,6 +88,7 @@ class PartialBulkCategorizeError extends Error {
 /** Invalidates every query the new journal entries change. Shared by the success and partial-failure paths. */
 function invalidateBulkCategorizeQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+  void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
   queryClient.invalidateQueries({ queryKey: ['income-statement'] });
   queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
   queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] });
@@ -322,6 +323,7 @@ export function useBulkDeleteTransactions() {
     },
     onSuccess: (result, variables) => {
       queryClient.invalidateQueries({ queryKey: ['bank-transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['pending-outflow-matches'] });
 
       toast.success(`${result.deleted_count || variables.transactionIds.length} transactions deleted`, {
         description: 'Transactions have been permanently removed',

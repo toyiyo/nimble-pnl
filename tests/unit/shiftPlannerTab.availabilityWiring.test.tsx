@@ -110,6 +110,11 @@ vi.mock('@/hooks/useAvailability', () => ({
   useAvailabilityExceptions: (...args: unknown[]) => useAvailabilityExceptionsSpy(...(args as [])),
 }));
 
+// useTimeOffRequests — stub so the render makes no Supabase query
+vi.mock('@/hooks/useTimeOffRequests', () => ({
+  useTimeOffRequests: () => ({ timeOffRequests: [], loading: false, error: null }),
+}));
+
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: () => ({
     selectedRestaurant: {

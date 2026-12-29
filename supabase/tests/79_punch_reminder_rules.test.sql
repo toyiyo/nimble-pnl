@@ -102,9 +102,9 @@ SELECT ok(
   AND has_table_privilege('service_role', 'public.feature_releases', 'UPDATE'),
   'service_role can write the tables');
 SELECT ok(
-  NOT has_function_privilege('anon', 'public.punch_reminder_due(timestamptz,uuid)', 'EXECUTE')
-  AND NOT has_function_privilege('authenticated', 'public.punch_reminder_due(timestamptz,uuid)', 'EXECUTE')
-  AND has_function_privilege('service_role', 'public.punch_reminder_due(timestamptz,uuid)', 'EXECUTE'),
+  NOT has_function_privilege('anon', 'public.punch_reminder_due(timestamptz,uuid,timestamptz)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.punch_reminder_due(timestamptz,uuid,timestamptz)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.punch_reminder_due(timestamptz,uuid,timestamptz)', 'EXECUTE'),
   'only service_role runs punch_reminder_due');
 SELECT ok(
   NOT has_function_privilege('anon', 'public.feature_release_mode(text,uuid)', 'EXECUTE')
@@ -113,7 +113,7 @@ SELECT ok(
   'only service_role runs feature_release_mode');
 SELECT is(
   (SELECT count(*)::int FROM pg_proc
-   WHERE oid IN ('public.punch_reminder_due(timestamptz,uuid)'::regprocedure, 'public.feature_release_mode(text,uuid)'::regprocedure)
+   WHERE oid IN ('public.punch_reminder_due(timestamptz,uuid,timestamptz)'::regprocedure, 'public.feature_release_mode(text,uuid)'::regprocedure)
      AND proconfig::text LIKE '%search_path=public, pg_temp%' AND NOT prosecdef AND provolatile = 's'),
   2, 'both functions are stable, security invoker, with a fixed search_path');
 

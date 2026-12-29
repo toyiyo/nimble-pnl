@@ -13,10 +13,10 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/sales-posting/StatusBadge';
-import { WAITING_DAYS_LIMIT } from '@/hooks/useSalesPosting';
-import { formatDateOnly } from '@/lib/dateOnly';
+import { HELP_TEXT, OUTLINE_BUTTON } from '@/components/sales-posting/styles';
+import { readableDayMessage, showDate, waitingDays } from '@/lib/salesPostingSetup';
 import { daysThatNeedAPerson, differenceLabel, registerDifference, sourceLabel, type PosSalesDay } from '@/lib/salesPostingUi';
-import { formatCurrency } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 
 interface DaysTabProps {
   days: PosSalesDay[];
@@ -28,12 +28,12 @@ interface DaysTabProps {
   onAcceptSales: (day: PosSalesDay) => void;
 }
 
-const showDate = (date: string) => formatDateOnly(date, 'MMM d, yyyy');
 const dayKey = (day: PosSalesDay) => `${day.sale_date}:${day.pos_source}`;
 
-function waitingTitle(count: number): string {
-  if (count === 1) return '1 day needs you';
-  return count < WAITING_DAYS_LIMIT ? `${count} days need you` : `${count} or more days need you`;
+function reasonOf(day: PosSalesDay): string {
+  const reason = day.status === 'waiting_difference' ? differenceLabel(day.difference) : readableDayMessage(day.message) ?? '';
+  if (!day.journal_entry_id) return reason;
+  return [reason.replace(/\.$/, ''), 'The earlier entry of this day is still in your books.'].filter(Boolean).join('. ');
 }
 
 export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts, onOpenSources, onAcceptSales }: Readonly<DaysTabProps>) {
@@ -57,7 +57,7 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts,
       {waiting.length > 0 && (
         <section aria-labelledby="waiting-days" className="space-y-2">
           <h2 id="waiting-days" className="text-[17px] font-semibold text-foreground">
-            {waitingTitle(waiting.length)}
+            {waitingDays(waiting.length)} {waiting.length === 1 ? 'needs' : 'need'} you
           </h2>
           <ul className="space-y-2">
             {waiting.map((day) => (
@@ -68,18 +68,17 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts,
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[14px] font-medium text-foreground">{showDate(day.sale_date)}</span>
-                    <span className="text-[13px] text-muted-foreground">{sourceLabel(day.pos_source)}</span>
+                    <span className={HELP_TEXT}>{sourceLabel(day.pos_source)}</span>
                     <StatusBadge status={day.status} />
                   </div>
                   <p className="text-[13px] text-muted-foreground mt-1 break-words">
-                    {day.status === 'waiting_difference' ? differenceLabel(day.difference) : day.message}
-                    {day.journal_entry_id && '. The earlier entry of this day is still in your books.'}
+                    {reasonOf(day)}
                   </p>
                 </div>
                 {day.status === 'waiting_difference' && canEdit && (
                   <Button
                     variant="outline"
-                    className="h-9 px-4 rounded-lg text-[13px] font-medium shrink-0"
+                    className={cn(OUTLINE_BUTTON, 'shrink-0')}
                     onClick={() => setDayToApprove(day)}
                     disabled={isApproving}
                     aria-label={`Accept the difference of ${showDate(day.sale_date)}, ${sourceLabel(day.pos_source)}`}
@@ -89,12 +88,12 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts,
                 )}
                 {day.status === 'waiting_acceptance' && canEdit && (
                   <div className="flex gap-2 shrink-0">
-                    <Button asChild variant="ghost" className="h-9 px-4 rounded-lg text-[13px] font-medium">
+                    <Button asChild variant="ghost" className={OUTLINE_BUTTON}>
                       <Link to="/pos-sales">Read the sales</Link>
                     </Button>
                     <Button
                       variant="outline"
-                      className="h-9 px-4 rounded-lg text-[13px] font-medium"
+                      className={OUTLINE_BUTTON}
                       onClick={() => onAcceptSales(day)}
                       disabled={isApproving}
                       aria-label={`Accept the added sales of ${showDate(day.sale_date)}, ${sourceLabel(day.pos_source)}`}
@@ -106,7 +105,7 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts,
                 {day.status === 'waiting_source' && (
                   <Button
                     variant="outline"
-                    className="h-9 px-4 rounded-lg text-[13px] font-medium shrink-0"
+                    className={cn(OUTLINE_BUTTON, 'shrink-0')}
                     onClick={onOpenSources}
                   >
                     Choose the register
@@ -115,7 +114,7 @@ export function DaysTab({ days, canEdit, isApproving, onApprove, onOpenAccounts,
                 {day.status === 'waiting_setup' && (
                   <Button
                     variant="outline"
-                    className="h-9 px-4 rounded-lg text-[13px] font-medium shrink-0"
+                    className={cn(OUTLINE_BUTTON, 'shrink-0')}
                     onClick={onOpenAccounts}
                   >
                     Choose accounts

@@ -150,7 +150,7 @@ export interface PageArea {
 }
 
 /**
- * The 34 pages' permission metadata, in sidebar order, reconstructed from
+ * The 34 pages' permission metadata, in the order of AREA_PRIORITY, reconstructed from
  * `PAGE_AREA_ROWS` (areaData.ts — split out there so its structurally
  * repetitive rows don't score as duplication against this file's actual
  * logic; see that file's header). Source of truth for `AREA_DEFINITIONS`
@@ -433,8 +433,8 @@ function deriveAreaDefinitions(): AreaDefinition[] {
 }
 
 /**
- * The 34 editor rows, in sidebar order (Main, Operations, Inventory,
- * Accounting, then Admin). Derived from `navigationGroups` joined against
+ * The 34 editor rows, in sidebar order (Main, Operations, Inventory, the
+ * three accounting groups, then Admin). Derived from `navigationGroups` joined against
  * `PAGE_AREAS` — see `deriveAreaDefinitions`.
  */
 export const AREA_DEFINITIONS: readonly AreaDefinition[] = deriveAreaDefinitions();
@@ -455,11 +455,11 @@ export const AREA_LANDING_PATHS: Record<AreaKey, string> = PAGE_AREAS.reduce(
 
 /**
  * Priority order for picking a landing path (or, in `preview.ts`, the "opens
- * here" nav item) when multiple areas are granted — mirrors
- * `AREA_DEFINITIONS`' sidebar ordering (Main, then Operations, Inventory,
- * Accounting, Admin).
+ * here" nav item) when multiple areas are granted. It has its own order, from
+ * `PAGE_AREAS`. A new menu order must not move a custom role to a different
+ * landing page.
  */
-export const AREA_PRIORITY: readonly AreaKey[] = AREA_DEFINITIONS.map((area) => area.key);
+export const AREA_PRIORITY: readonly AreaKey[] = PAGE_AREAS.map((area) => area.key);
 
 /**
  * A role's area rows collapsed into the level-per-`area_key` map that

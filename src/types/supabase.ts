@@ -15928,6 +15928,14 @@ export type Database = {
       }
       generate_po_number: { Args: { p_restaurant_id: string }; Returns: string }
       get_account_subtypes: { Args: never; Returns: Json }
+      get_accounting_attention: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
+      get_accounting_setup: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
       get_accumulated_depreciation_purchases: {
         Args: { p_restaurant_id: string }
         Returns: {

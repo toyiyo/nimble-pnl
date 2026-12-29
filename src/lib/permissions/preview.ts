@@ -31,6 +31,7 @@
  */
 
 import { navigationGroups } from '@/components/AppSidebar.nav';
+import { AREA_ROUTES, allowedPathsForAreas } from './routeAreas';
 import {
   AREA_DEFINITIONS,
   AREA_PRIORITY,
@@ -205,7 +206,31 @@ function buildNavPreview(grants: Partial<Record<AreaKey, AreaLevel>>): NavPrevie
     });
   }
 
-  return groups;
+  return withSharedPages(groups, grants);
+}
+
+/**
+ * Adds the menu pages that have no editor row of their own, for example /loans.
+ * AREA_ROUTES gives the areas that such a page needs.
+ */
+function withSharedPages(groups: NavPreviewGroup[], grants: Partial<Record<AreaKey, AreaLevel>>): NavPreviewGroup[] {
+  const rowPaths = new Set(AREA_DEFINITIONS.map((row) => row.path));
+  const allowed = new Set(allowedPathsForAreas(grants));
+  const shared = new Map(
+    AREA_ROUTES.filter((route) => !rowPaths.has(route.path) && allowed.has(route.path)).map((route) => [route.path, route])
+  );
+
+  return navigationGroups
+    .map((navGroup) => {
+      const built = groups.find((group) => group.label === navGroup.label)?.items ?? [];
+      const items = navGroup.items.flatMap(({ path, label }) => {
+        const route = shared.get(path);
+        if (route) return [{ path, label, readOnly: grants[route.area] === 'view', isLanding: false }];
+        return built.filter((item) => item.path === path);
+      });
+      return { label: navGroup.label, items };
+    })
+    .filter((group) => group.items.length > 0);
 }
 
 /**

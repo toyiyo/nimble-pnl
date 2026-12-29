@@ -41,6 +41,11 @@ all text in STE-aligned English ([STE100_STYLE.md](../../../docs/STE100_STYLE.md
 To continue a feature, find the first stage that does not have its end
 condition. Check the condition in git and in production, not in a chat summary.
 
+After a start, a compaction or a crash, run
+[factory-next](../../../dev-tools/factory-next.mjs) first, if the plan exists:
+`node dev-tools/factory-next.mjs --plan <plan> --ledger <ledger>`. Do the step
+that it prints. Do not ask the owner to continue. Push each fix immediately.
+
 ## Stage 1 - Outcome contract
 
 1. Use `superpowers:brainstorming` to find the outcome. Ask the owner about

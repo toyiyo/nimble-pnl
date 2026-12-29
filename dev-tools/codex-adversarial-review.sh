@@ -8,16 +8,26 @@
 #
 # Exits 0 with `::skip::` if the codex CLI is missing or its binary is
 # unreachable — adversarial review is best-effort. The four Claude
-# reviewers still run.
+# reviewers still run. Exits 1 if `codex exec` fails or gives no output.
 #
-# Output: dev-tools/codex-review-output.md (raw Codex stdout).
+# Output: dev-tools/codex-review-output.md (raw Codex stdout). The file exists
+# only after a review with output. All other cases print `no review`.
 
 set -euo pipefail
 
 BASE="${1:-main}"
 
+REPO_ROOT=$(git rev-parse --show-toplevel)
+cd "$REPO_ROOT"
+
+# The output file exists only after a review with output. A missing file means
+# "no review", never "no findings". Remove the old file before each exit path.
+OUTPUT="dev-tools/codex-review-output.md"
+rm -f "$OUTPUT"
+
 if ! command -v codex >/dev/null 2>&1; then
   echo "::skip:: codex CLI not on PATH — install with: brew install --cask codex && codex login"
+  echo "no review"
   exit 0
 fi
 
@@ -25,11 +35,9 @@ fi
 # Treat that as "missing" too rather than letting the script die mid-pipe.
 if ! codex --version >/dev/null 2>&1; then
   echo "::skip:: codex CLI present on PATH but not executable — try: brew reinstall --cask codex"
+  echo "no review"
   exit 0
 fi
-
-REPO_ROOT=$(git rev-parse --show-toplevel)
-cd "$REPO_ROOT"
 
 DIFF=$(git diff "origin/${BASE}...HEAD" 2>/dev/null || git diff "${BASE}...HEAD")
 
@@ -63,6 +71,18 @@ ${DIFF}
 EOF
 )
 
+TMP_OUTPUT=$(mktemp)
+trap 'rm -f "$TMP_OUTPUT"' EXIT
+
+if ! codex exec "$PROMPT" > "$TMP_OUTPUT"; then
+  echo "no review: codex exec failed"
+  exit 1
+fi
+if ! grep -q '[^[:space:]]' "$TMP_OUTPUT"; then
+  echo "no review: codex gave no output"
+  exit 1
+fi
+
 mkdir -p dev-tools
-codex exec "$PROMPT" > dev-tools/codex-review-output.md
-echo "Codex adversarial review written to dev-tools/codex-review-output.md"
+mv "$TMP_OUTPUT" "$OUTPUT"
+echo "Codex adversarial review written to $OUTPUT"

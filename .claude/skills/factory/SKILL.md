@@ -166,13 +166,14 @@ Give the owner the exact values one time.
 A scheduled cloud session does this procedure each day. A session on a computer
 can do it at any time.
 
-1. Read the step in the release file on `main`. If `started_at` is `null`, do
-   the second PR of stage 4 first.
+1. Read the step in the release file on `main`. If `started_at` is `null`, read
+   the latest mode migration. After a mode change, do the second PR of stage 4.
+   After a rollback, fix the cause. Then do the two PRs of stage 4 again.
 2. Read the counts from the endpoint. Start the window at `started_at`. The
    README gives the exception for a step older than 31 days.
 3. Add `health_percent` from Grafana to the counts. If the query gives no data,
-   the check did not run. Do not write 100.
-4. Run the script. Use exit code 0 as a pass:
+   do not write 100 and do not run the script.
+4. Run the script. Exit code 0 is a pass. For another code, read the output:
 
    ```bash
    node dev-tools/factory-gate-result.mjs --feature <feature> --step <step> --counts <file>
@@ -186,7 +187,8 @@ can do it at any time.
 |---|---|
 | Pass | Open the PR for the next step, with the gate files |
 | Only the records or the hours are too few | Do not commit the file. Do the gate again at the next run |
-| Any other failure | Roll back: open a PR that sets the mode to `off`. Tell the owner. Fix the cause and start the step again |
+| A written file fails on the value of `wrong`, `max_rows_in_run`, `health_percent` or `secrets_ok`, or on too many demo records (first use the demo rule below) | [Roll back](../../../docs/factory/releases/README.md#rollback): open a PR that sets the mode to `off`, with `started_at: null`. Tell the owner. Fix the cause and start the step again |
+| Any other failure: exit code 2, `no file written`, a missing field, an HTTP error or no Grafana data | Change no mode. Do not commit the file. Fix the input and do the gate again. If the error stays, tell the owner |
 
 | Step | Mode change | Gate files that the change needs |
 |---|---|---|
@@ -195,13 +197,19 @@ can do it at any time.
 | `first` | First restaurant to `on` | `record` and `demo` |
 | `all` | Null row to `on` | `first` |
 
-- The null row has no restaurant id. It applies to each restaurant that has no
-  row of its own.
-- A demo needs exactly 3 records. More than 3 is a failure.
-- The gate refuses a file that is more than 48 hours old. Before the `first`
-  change, make the `record` file again if it is too old.
-- A rollback of the null row does not stop a restaurant with its own row. Set
-  that row to `off` also.
+- The null row applies to each restaurant that has no row of its own. A rollback
+  of the null row does not stop the other restaurants. Set their rows to `off`
+  also.
+- `record` and `demo` run at the same time. Start `demo` when `record` has its
+  `started_at`. Then `record` is in `history`: do its gate also. Until its gate
+  file passes, `result` is `running` and `ended_at` is the time of the move.
+- To roll back a step in `history`, make it the present `step` again. Move the
+  other step to `history`.
+- Before `first` or `all`, make each gate file again when `checked_at` or
+  `window_end` is more than 48 hours old.
+- A demo needs exactly 3 records. After the third, make no more shifts in the
+  demo restaurant until `first` is on. A new file then also has 3. If a fourth
+  occurs, end the window before it. If that end is too old, roll back `demo`.
 - For the `mode_since` of `all`, ask for the step `first` with the restaurant id
   `00000000-0000-0000-0000-000000000000`. The endpoint then reads the null row.
 

@@ -179,6 +179,36 @@ describe('factory skill', () => {
     expect(check).toMatch(/evidence/i);
   });
 
+  describe('gates', () => {
+    let gates = '';
+    beforeAll(() => {
+      gates = flat(section(skill, 'Stage 6'));
+    });
+
+    it('gives the same age limit and demo count as the gate script', () => {
+      const source = read('dev-tools/factory-gate.mjs');
+      const limit = (name: string) => source.match(new RegExp(`^const ${name} = (\\d+);$`, 'm'))![1];
+      expect(gates.match(/more than (\d+) hours old/)?.[1]).toBe(limit('MAX_AGE_HOURS'));
+      expect(gates.match(/exactly (\d+) records/)?.[1]).toBe(limit('DEMO_RECORDS'));
+    });
+
+    it('changes no mode on a tool error', () => {
+      const row = gates.match(/\| Any other failure[^|]*\|[^|]*\|/)?.[0] ?? '';
+      for (const cause of ['exit code 2', '`no file written`', 'HTTP error', 'no Grafana data']) {
+        expect(row).toContain(cause);
+      }
+      expect(row).toContain('Change no mode');
+      expect(row).not.toMatch(/roll back/i);
+    });
+
+    it('clears the start time in a rollback, and names the rollback in step 1', () => {
+      const row = gates.match(/\| A written file fails[^|]*\|[^|]*\|/)?.[0] ?? '';
+      expect(row).toContain('`started_at: null`');
+      expect(row).toContain('](../../../docs/factory/releases/README.md#rollback)');
+      expect(gates).toMatch(/1\. Read the step[^|]*After a rollback[^|]*2\. Read the counts/);
+    });
+  });
+
   it('has an outcome template of one page with each section', () => {
     const template = read(TEMPLATE);
     expect([...template.matchAll(/^## (.+)$/gm)].map((match) => match[1])).toEqual([

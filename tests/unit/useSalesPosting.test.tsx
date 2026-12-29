@@ -12,6 +12,8 @@ import {
   useSalesPostingAccounts, useSalesPostingActions, useSalesPostingSettings, useSalesPostingSources, useStartDateCheck,
 } from '@/hooks/useSalesPosting';
 
+type Actions = ReturnType<typeof useSalesPostingActions>;
+
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     {children}
@@ -100,6 +102,18 @@ describe('useSalesPostingActions', () => {
     expect(rpc).toHaveBeenCalledWith('save_sales_posting_source', {
       p_restaurant_id: 'r1', p_pos_source: 'shift4', p_is_on: false,
     });
+  });
+
+  it.each([
+    ['a confirm', (a: Actions) => a.confirmDepositMatch.mutateAsync('t1')],
+    ['a post', (a: Actions) => a.postDeposits.mutateAsync(['t1'])],
+  ])('%s of a deposit refreshes the changes from the bank', async (_, write) => {
+    rpc.mockResolvedValue({ data: 1, error: null });
+    const refresh = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    const { result } = renderHook(() => useSalesPostingActions('r1'), { wrapper });
+    await act(async () => { await write(result.current); });
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ['bank-feed-changes'] });
+    refresh.mockRestore();
   });
 
   it('confirms the match of one deposit and returns its status', async () => {

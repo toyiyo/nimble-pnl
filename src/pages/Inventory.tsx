@@ -35,6 +35,7 @@ import { ScanSessionView } from '@/components/inventory/ScanSessionView';
 import { useProducts, CreateProductData, Product } from '@/hooks/useProducts';
 import { useInventoryAudit } from '@/hooks/useInventoryAudit';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { UserRestaurant } from '@/hooks/useRestaurants';
 import { useAuth } from '@/hooks/useAuth';
 import { useInventoryMetrics } from '@/hooks/useInventoryMetrics';
 import { useInventoryAlerts } from '@/hooks/useInventoryAlerts';
@@ -51,6 +52,27 @@ import { exportToCSV, generateCSVFilename } from '@/utils/csvExport';
 import { generateTablePDF } from '@/utils/pdfExport';
 import { buildQuickInventoryAudit, type QuickEntrySource } from '@/utils/quickInventoryAudit';
 import { uploadBlobBytes } from '@/lib/storageUpload';
+
+/** The fields that the grok-ocr edge function asks the model to return in `structuredData`. */
+interface GrokOcrStructuredData {
+  brand?: string;
+  productName?: string;
+  sizeValue?: string | number | null;
+  sizeUnit?: string | null;
+  packageDescription?: string;
+  supplier?: string;
+  batchLot?: string;
+  upcBarcode?: string;
+  ingredients?: string;
+  nutritionFacts?: string;
+}
+
+/** The response body of the grok-ocr edge function. */
+interface GrokOcrResponse {
+  text: string;
+  confidence: number;
+  structuredData?: GrokOcrStructuredData | null;
+}
 
 export const Inventory: React.FC = () => {
   const navigate = useNavigate();
@@ -233,7 +255,7 @@ export const Inventory: React.FC = () => {
     return filtered;
   }, [products, searchTerm, categoryFilter, stockStatusFilter, sortBy, sortDirection, inventoryMetrics]);
 
-  const handleRestaurantSelect = (restaurant: any) => {
+  const handleRestaurantSelect = (restaurant: UserRestaurant) => {
     setSelectedRestaurant(restaurant);
   };
 
@@ -582,7 +604,7 @@ export const Inventory: React.FC = () => {
       const ctx = canvas.getContext('2d')!;
       const img = new Image();
       
-      const grokOCRResult = await new Promise<{ text: string; confidence: number }>((resolve, reject) => {
+      const grokOCRResult = await new Promise<GrokOcrResponse>((resolve, reject) => {
         img.onload = async () => {
           canvas.width = img.width;
           canvas.height = img.height;
@@ -607,7 +629,7 @@ export const Inventory: React.FC = () => {
       });
       
       // Use structured data from OCR if available
-      const ocrData = (grokOCRResult as any).structuredData;
+      const ocrData = grokOCRResult.structuredData;
       
       // Step 2: Use OCR text for web search to get additional structured data (optional enhancement)
       let enhancedData = null;
@@ -624,9 +646,11 @@ export const Inventory: React.FC = () => {
         
         if (!searchResponse.error && searchResponse.data?.results?.length > 0) {
           // Step 3: Use AI to enhance product data with search results
+          // The web-search function returns { title, snippet, url }, with no content field, so searchText is empty.
+          // It holds only the line breaks from the join.
           const enhanceResponse = await supabase.functions.invoke('enhance-product-ai', {
             body: {
-              searchText: searchResponse.data.results.map((r: any) => r.content).join('\n\n'),
+              searchText: searchResponse.data.results.map((r: { content?: string }) => r.content).join('\n\n'),
               productName: searchQuery,
               brand: '',
               category: '',
@@ -645,7 +669,8 @@ export const Inventory: React.FC = () => {
       let sizeUnit = null;
       
       if (ocrData?.sizeValue && ocrData?.sizeUnit) {
-        sizeValue = parseFloat(ocrData.sizeValue);
+        // The model can return a number. parseFloat also reads a number: it converts the number to a string first.
+        sizeValue = parseFloat(ocrData.sizeValue as string);
         sizeUnit = ocrData.sizeUnit;
       } else if (enhancedData?.sizeValue) {
         sizeValue = enhancedData.sizeValue;
@@ -933,11 +958,11 @@ export const Inventory: React.FC = () => {
           });
         }
         
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error('Error updating product:', error);
         toast({
           title: "Error updating product",
-          description: error.message,
+          description: (error as Error).message,
           variant: "destructive",
         });
         return;
@@ -1632,7 +1657,7 @@ export const Inventory: React.FC = () => {
                     {/* Sort By */}
                     <div className="space-y-2">
                       <label className="text-sm font-medium">Sort By</label>
-                      <Select value={sortBy} onValueChange={(value: any) => setSortBy(value)}>
+                      <Select value={sortBy} onValueChange={(value: typeof sortBy) => setSortBy(value)}>
                         <SelectTrigger aria-label="Sort products by">
                           <SelectValue />
                         </SelectTrigger>

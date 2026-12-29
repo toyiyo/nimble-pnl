@@ -3906,6 +3906,24 @@
 - **Mistake:** Full E2E runs failed one time each on `tip-auto-include.spec.ts:143` and `tips-complete-flow.spec.ts:91`. Both also fail on origin/main. The branch changes no tip file.
 - **Correction:** None in PR #917 (operator decision). Root causes: `Tips.tsx` `mergeManualHours` makes a new `hoursByEmployee` object on each run, so `TipReviewScreen.tsx` resets hand-edited shares. `TOAST_LIMIT = 1` lets "Settings saved" replace "Draft saved".
 - **Rule:** Before you call an E2E failure a flake, run it on origin/main. The first cause is a product bug: a hand edit of a tip can disappear. Fix it in its own PR.
+- **Update [2026-12-15]:** PR #918 fixes the first cause (the hand edit). The `TOAST_LIMIT = 1` cause of `tips-complete-flow.spec.ts:91` stays open.
+
+## Category: Development Workflow (tip review hand edit, PR #918)
+
+### [2026-12-15] Fix a reset-on-identity bug in the child, not in each parent path
+- **Mistake:** The first design fixed `mergeManualHours` in `Tips.tsx` so that it keeps the object identity. The Phase 2.5 frontend reviewer found 3 more page paths that make a new `previewShares` array with equal values. The parent fix alone did not stop the bug.
+- **Correction:** `TipReviewScreen.tsx` now keys the reset on `JSON.stringify(initialShares)` and adjusts state during render. It deletes the `useEffect(..., [initialShares])`. No parent file changes.
+- **Rule:** When a child resets local state from a prop array, key the reset on the values, not on the identity. Before you fix the parent, count every path that can make a new array.
+
+### [2026-12-15] An E2E wait on a value that a fallback also gives does not prove final state
+- **Mistake:** The plan added a wait for `$50.00` before the hand edit in `tip-auto-include.spec.ts`. The sound-logic reviewer found that the even-split fallback also shows `$50.00` before the punches load. The hours then change, and the edit resets.
+- **Correction:** Commit a722c34 waits for the auto-include banner. The banner needs the punch hours, so it shows only after the final shares.
+- **Rule:** Wait on a signal that only the final data can make. Check that no fallback or default path shows the same value first.
+
+### [2026-12-15] Cloud sessions: the triage audit and `gh pr checks` need GraphQL
+- **Mistake:** `node dev-tools/pr-triage.js audit` and `gh pr checks` fail with HTTP 403 in a cloud session. GraphQL is not available there, and `--repo` does not help.
+- **Correction:** Read CI with `gh api repos/<owner>/<repo>/commits/<sha>/check-runs`. Read thread state with `gh api .../pulls/<n>/ccr/review_threads`. The workflow agent ran the audit logic with a REST transport and got 0 unanswered.
+- **Rule:** In a cloud session, use the REST routes for Phase 9. Do not report the audit exit 2 as a triage failure.
 
 ### [2026-12-18] Two PRs merged with the same migration versions and broke main
 - **Mistake:** PR #919 and PR #920 both used `20261217120000`, `20261217120100` and `20261217120200`. Each PR passed CI alone. On main, `supabase db push` failed with `duplicate key value violates unique constraint "schema_migrations_pkey"`, and every PR CI run failed in pgTAP, E2E and `migrationVersionUniqueness.test.ts`.
@@ -4009,6 +4027,41 @@
 - **Mistake:** A cleanup moved a sort into `row_number() ... AS position`. The time of the search went from 85 ms to 190 ms with 20,000 lines.
 - **Correction:** The sort keys are now columns. The page and the final `SELECT` sort on them.
 - **Rule:** Measure an SQL function again after each cleanup, on an idle machine, against the version before it.
+
+### [2026-12-27] An action on an ID must check the values that the user saw
+- **Mistake:** `accept_bank_feed_change` took only the transaction ID. A sync could change the review row after the screen loaded, and the user then accepted an amount that the user did not see.
+- **Correction:** The screen sends the new status and the new amount. The function compares them before the lock and again after it.
+- **Rule:** When a background job can change a row, send the values that the screen showed. Refuse the action when they differ.
+
+### [2026-12-27] The token of the next repair part must come from the approved rows
+- **Mistake:** Each repair part made a new token from the rows of that moment. A row that a sync added during the repair changed without the approval of the owner.
+- **Correction:** `next_token` holds only the rows of the approved preview. A new row stops the next part, and the owner reads a new preview.
+- **Rule:** In a repair with parts, calculate each token from the approved set, not from the current set.
+
+### [2026-12-27] A lock without a check after it is not sufficient
+- **Mistake:** `set_reconciliation_lines_cleared` got a lock on the bank rows, but it did not check the entry after the wait. A mark could stay on a reversed entry.
+- **Correction:** The function reads the rows again after the lock, and it refuses the mark. The race script shows the order.
+- **Rule:** After each lock that can wait, read the state again. Prove it with two sessions.
+
+### [2026-12-27] A next step on a screen must exist in the app
+- **Mistake:** A text told the user to undo a deposit match. No screen has that action. The unit test checked only the page name.
+- **Correction:** The text now names an action that works, and a pgTAP test follows that action to its end.
+- **Rule:** Before you write a next step, find its button in the code.
+
+### [2026-12-28] An E2E check for absence needs a check for presence first
+- **Mistake:** A test said that "Undo Exclude" was absent. It looked for a button, but the list has a menu item, so the test could not fail.
+- **Correction:** One helper opens the menu and checks both states with the same role.
+- **Rule:** Before you assert that a control is absent, assert with the same selector that it is present in the opposite state.
+
+### [2026-12-28] An equal copy with a newer version is still news
+- **Mistake:** The sync skipped a copy with the same values, so it lost the newer version. A slow run could then store an older copy.
+- **Correction:** The sync stores the newer version in the line and in the review row.
+- **Rule:** When a version decides which copy wins, store the version also when no value changes.
+
+### [2026-12-28] A reply to a reviewer is a claim that needs a test
+- **Mistake:** A reply said that the screen never takes the focus from a different control. One of the two focus calls had no such check.
+- **Correction:** Both calls check the focus, and a unit test covers each one.
+- **Rule:** Before you write "never" or "always" in a reply, find each code path and its test.
 
 ## Category: Brand setup guide (2026-12-28)
 

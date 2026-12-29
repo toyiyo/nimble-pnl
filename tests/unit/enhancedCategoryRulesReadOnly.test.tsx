@@ -1,6 +1,6 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 const state = vi.hoisted(() => ({ role: 'owner' }));
 
@@ -56,5 +56,41 @@ describe('EnhancedCategoryRulesDialog, who can change a rule', () => {
     state.role = 'collaborator_accountant';
     open({ prefilledRule: { ruleName: 'New', appliesTo: 'bank_transactions' } });
     expect(document.getElementById('rule-form')).toBeNull();
+  });
+});
+
+describe('EnhancedCategoryRulesDialog, the scroll to the form', () => {
+  beforeEach(() => {
+    state.role = 'owner';
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const openForm = {
+    'a prefilled rule': () => open({ prefilledRule: { ruleName: 'New', appliesTo: 'bank_transactions' } }),
+    'Edit rule': () => {
+      const view = open();
+      fireEvent.click(screen.getByRole('button', { name: /edit rule/i }));
+      return view;
+    },
+  };
+
+  it.each(Object.entries(openForm))('does not run after the dialog goes away: %s', (_, show) => {
+    const { unmount } = show();
+    unmount();
+    const find = vi.spyOn(document, 'getElementById');
+    vi.advanceTimersByTime(1000);
+    expect(find).not.toHaveBeenCalledWith('rule-form');
+  });
+
+  it.each(Object.entries(openForm))('runs while the dialog is open: %s', (_, show) => {
+    show();
+    const scroll = vi.fn();
+    document.getElementById('rule-form')!.scrollIntoView = scroll;
+    vi.advanceTimersByTime(1000);
+    expect(scroll).toHaveBeenCalledTimes(1);
   });
 });

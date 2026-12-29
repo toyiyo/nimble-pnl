@@ -5,8 +5,10 @@ import {
   rowKey,
   tombstoneKey,
   planTransactionStore,
+  postedDate,
   type StripeTxn,
   type BankRowMatch,
+  type ReviewRowMatch,
   type TombstoneMatch,
 } from '../../supabase/functions/_shared/bankTransactionRekey';
 
@@ -16,18 +18,26 @@ const txn = (id: string, o: Partial<StripeTxn> = {}): StripeTxn => ({
   account: 'fca_1',
   transacted_at: T0,
   amount: -1250,
-  description: 'Sysco Foods',
+  description: 'Acme Foods',
+  status: 'posted',
+  updated: T0,
+  status_transitions: { posted_at: T0, void_at: null },
   ...o,
 });
 const row = (id: string, sid: string, o: Partial<BankRowMatch> = {}): BankRowMatch => ({
   id,
   stripe_transaction_id: sid,
-  status: null,
   created_at: '2026-01-01T00:00:00Z',
   ta: String(T0),
   amt: '-1250',
-  descr: 'Sysco Foods',
+  descr: 'Acme Foods',
   acct: null,
+  rid: sid,
+  st: 'posted',
+  upd: String(T0),
+  pat: String(T0),
+  vat: null,
+  excluded_reason: null,
   ...o,
 });
 const tomb = (id: string, ext: string | null, o: Partial<TombstoneMatch> = {}): TombstoneMatch => ({
@@ -35,7 +45,7 @@ const tomb = (id: string, ext: string | null, o: Partial<TombstoneMatch> = {}): 
   external_transaction_id: ext,
   transaction_date: new Date(T0 * 1000).toISOString().slice(0, 10),
   amount: -12.5,
-  description: 'Sysco Foods',
+  description: 'Acme Foods',
   source: 'bank_integration',
   connected_bank_id: 'bank1',
   ...o,
@@ -46,7 +56,7 @@ const plan = (txns: StripeTxn[], rows: BankRowMatch[] = [], tombstones: Tombston
 describe('constants', () => {
   it('has the expected select projection', () => {
     expect(BANK_ROW_MATCH_SELECT).toBe(
-      'id, stripe_transaction_id, status, created_at, ta:raw_data->>transacted_at, amt:raw_data->>amount, descr:raw_data->>description, acct:raw_data->>account',
+      'id, stripe_transaction_id, created_at, ta:raw_data->>transacted_at, amt:raw_data->>amount, descr:raw_data->>description, acct:raw_data->>account, rid:raw_data->>id, st:raw_data->>status, upd:raw_data->>updated, pat:raw_data->status_transitions->>posted_at, vat:raw_data->status_transitions->>void_at, excluded_reason',
     );
     expect(MAX_REKEYS_PER_RUN).toBe(500);
   });
@@ -67,9 +77,9 @@ describe('rowKey', () => {
 
 describe('tombstoneKey', () => {
   it('uses the UTC date, cents, and normalized description', () => {
-    const t = tomb('t1', 'fctxn_old', { description: '  Sysco, Foods! #1 ' });
+    const t = tomb('t1', 'fctxn_old', { description: '  Acme, Foods! #1 ' });
     expect(tombstoneKey(t.transaction_date, t.amount, t.description)).toBe(
-      tombstoneKey(new Date(T0 * 1000).toISOString(), -12.5, 'sysco foods 1'),
+      tombstoneKey(new Date(T0 * 1000).toISOString(), -12.5, 'acme foods 1'),
     );
   });
   it('keys a 23:30Z instant on the UTC date', () => {
@@ -87,12 +97,8 @@ describe('planTransactionStore: section 3.1 table', () => {
   it('1 orphan, 1 new: 1 rekey', () => {
     const d = plan([txn('fctxn_new')], [row('r1', 'fctxn_old')]);
     expect(d).toEqual([
-      { kind: 'rekey_row', txn: txn('fctxn_new'), rowId: 'r1', previousStripeId: 'fctxn_old', previousStatus: null },
+      { kind: 'rekey_row', txn: txn('fctxn_new'), rowId: 'r1', previousStripeId: 'fctxn_old' },
     ]);
-  });
-  it('passes the row status to the rekey decision', () => {
-    const d = plan([txn('n1')], [row('r1', 'fctxn_o1', { status: 'reconciled' })]);
-    expect(d[0]).toMatchObject({ kind: 'rekey_row', previousStatus: 'reconciled' });
   });
   it('2 orphans, 2 new: 2 rekeys', () => {
     const d = plan(
@@ -166,13 +172,13 @@ describe('planTransactionStore: rules', () => {
   });
   it('matches a zero amount and an epoch timestamp on a row', () => {
     const t = { transacted_at: 0, amount: 0 };
-    expect(rowKey('0', '0', 'Sysco Foods')).not.toBeNull();
+    expect(rowKey('0', '0', 'Acme Foods')).not.toBeNull();
     const d = plan([txn('n1', t)], [row('r1', 'fctxn_o1', { ta: '0', amt: '0' })]);
     expect(d[0].kind).toBe('rekey_row');
   });
   it('matches a zero amount and an epoch timestamp on a tombstone', () => {
     const t = { transacted_at: 0, amount: 0 };
-    expect(tombstoneKey('1970-01-01', 0, 'Sysco Foods')).not.toBeNull();
+    expect(tombstoneKey('1970-01-01', 0, 'Acme Foods')).not.toBeNull();
     const d = plan(
       [txn('fctxn_a', t)],
       [],
@@ -204,6 +210,42 @@ describe('planTransactionStore: rules', () => {
   it('does not match when the key differs', () => {
     const d = plan([txn('n1', { amount: -999 })], [row('r1', 'fctxn_o1')]);
     expect(d[0].kind).toBe('insert');
+  });
+});
+
+describe('planTransactionStore: a re-key looks at the status', () => {
+  const VOID = { status: 'void', status_transitions: { posted_at: null, void_at: T0 } };
+  const PENDING = { status: 'pending', status_transitions: { posted_at: null, void_at: null } };
+  const pairs = (txns: StripeTxn[], rows: BankRowMatch[]) =>
+    plan(txns, rows).map((d) => `${d.txn.id} ${d.kind === 'rekey_row' ? d.rowId : d.kind}`);
+
+  it('gives each copy the row with its status, in both orders', () => {
+    const rows = [row('rp', 'fctxn_o1'), row('rv', 'fctxn_o2', { st: 'void' })];
+    expect(pairs([txn('v', VOID), txn('p')], rows)).toEqual(['v rv', 'p rp']);
+    expect(pairs([txn('p'), txn('v', VOID)], [...rows].reverse())).toEqual(['p rp', 'v rv']);
+  });
+  it('keeps the equal row for a later copy', () => {
+    const rows = [row('r1', 'fctxn_o1', { st: 'pending' }), row('r2', 'fctxn_o2')];
+    expect(pairs([txn('x', PENDING), txn('p')], rows)).toEqual(['x r1', 'p r2']);
+    expect(pairs([txn('v', VOID), txn('p')], rows)).toEqual(['v r1', 'p r2']);
+  });
+  it('gives a pending row to a posted copy before a canceled copy', () => {
+    const rows = [row('r1', 'fctxn_o1', { st: 'pending' })];
+    expect(pairs([txn('v', VOID), txn('p')], rows)).toEqual(['v insert', 'p r1']);
+  });
+  it('lets an old pending copy take a posted row', () => {
+    expect(pairs([txn('x', PENDING)], [row('r1', 'fctxn_o1')])).toEqual(['x r1']);
+  });
+  it('never joins a posted and a void transaction', () => {
+    expect(pairs([txn('v', VOID)], [row('r1', 'fctxn_o1')])).toEqual(['v insert']);
+    expect(pairs([txn('p')], [row('r1', 'fctxn_o1', { st: 'void' })])).toEqual(['p insert']);
+    expect(pairs([txn('x', PENDING)], [row('r1', 'fctxn_o1', { st: 'void' })])).toEqual(['x insert']);
+  });
+  it('follows a pending row, and uses a row with no status last', () => {
+    const rows = [row('r1', 'fctxn_o1', { st: null }), row('r2', 'fctxn_o2', { st: 'pending' })];
+    expect(pairs([txn('v', VOID)], rows)).toEqual(['v r2']);
+    expect(pairs([txn('p')], rows)).toEqual(['p r2']);
+    expect(pairs([txn('p')], rows.slice(0, 1))).toEqual(['p r1']);
   });
 });
 
@@ -293,5 +335,72 @@ describe('planTransactionStore: limit', () => {
     const extra = txn('fctxn_extra', { description: 'Other' });
     const d = plan([...txns, extra], rows, [tomb('t1', 'fctxn_old', { description: 'Other' })]);
     expect(d[MAX_REKEYS_PER_RUN].kind).toBe('defer_rekey');
+  });
+});
+
+describe('planTransactionStore: an existing row follows Stripe', () => {
+  const pending = { st: 'pending', pat: null } as const;
+  const kind = (t: StripeTxn, r: BankRowMatch, reviews?: ReviewRowMatch[]) =>
+    planTransactionStore({ txns: [t], rows: [r], tombstones: [], bankId: 'bank1', reviews })[0].kind;
+  const review = (o: Partial<ReviewRowMatch> = {}): ReviewRowMatch => ({
+    id: 'r1', reason: 'split', dismissed_at: null, ta: String(T0), amt: '-1250', descr: 'Acme Foods', rid: 'a',
+    st: 'posted', upd: String(T0), pat: String(T0), vat: null, ...o,
+  });
+
+  it.each([
+    ['pending to posted', txn('a'), row('r1', 'a', pending)],
+    ['pending to void', txn('a', { status: 'void', status_transitions: { posted_at: null, void_at: T0 } }), row('r1', 'a', pending)],
+    ['a new amount', txn('a', { amount: -1400 }), row('r1', 'a')],
+    ['a new description', txn('a', { description: 'ACME 12' }), row('r1', 'a')],
+    ['a new date', txn('a', { transacted_at: T0 + 60 }), row('r1', 'a')],
+    ['a re-key that stopped before the update', txn('a'), row('r1', 'a', { rid: 'fctxn_old' })],
+    ['a restored row with no raw_data', txn('a'), row('r1', 'a', { rid: null, st: null, amt: null, ta: null, descr: null, upd: null, pat: null })],
+  ])('updates the row: %s', (_, t, r) => {
+    expect(kind(t, r)).toBe('update_existing');
+  });
+
+  it('skips the same copy, and sends a newer version so that the row keeps it', () => {
+    expect(kind(txn('a'), row('r1', 'a'))).toBe('skip_existing');
+    expect(kind(txn('a', { updated: T0 + 100 }), row('r1', 'a'))).toBe('update_existing');
+    expect(kind(txn('a', { updated: undefined }), row('r1', 'a', { upd: null }))).toBe('skip_existing');
+  });
+  it('skips an older copy', () => {
+    expect(kind(txn('a', { amount: -1400, updated: T0 - 1 }), row('r1', 'a'))).toBe('skip_existing');
+  });
+  it('sends an equal copy when the row has a review', () => {
+    expect(kind(txn('a'), row('r1', 'a'), [review()])).toBe('update_existing');
+    expect(kind(txn('a'), row('r1', 'a'), [review({ id: 'r2' })])).toBe('skip_existing');
+  });
+  it.each([
+    ['waits for the owner', { reason: 'older_line' }],
+    ['a person dismissed', { dismissed_at: '2026-03-05T00:00:00Z' }],
+  ])('sends a review that %s only for a new copy', (_, o) => {
+    const stored = row('r1', 'a', pending);
+    expect(kind(txn('a'), stored, [review(o)])).toBe('skip_existing');
+    expect(kind(txn('a', { amount: -1400 }), stored, [review(o)])).toBe('update_existing');
+    expect(kind(txn('a', { updated: T0 + 100 }), stored, [review(o)])).toBe('update_existing');
+  });
+  it('sends a dismissed change again after a person excludes the line', () => {
+    const dismissed = { dismissed_at: '2026-03-05T00:00:00Z' };
+    const excluded = row('r1', 'a', { ...pending, excluded_reason: 'Personal' });
+    expect(kind(txn('a'), excluded, [review(dismissed)])).toBe('update_existing');
+    expect(kind(txn('a'), excluded, [review({ ...dismissed, reason: 'returned' })])).toBe('skip_existing');
+  });
+  it('sends a void transaction until its row is excluded', () => {
+    const t = txn('a', { status: 'void', status_transitions: { posted_at: null, void_at: T0 } });
+    const r = { st: 'void', pat: null, vat: String(T0) };
+    expect(kind(t, row('r1', 'a', r))).toBe('update_existing');
+    expect(kind(t, row('r1', 'a', { ...r, excluded_reason: 'Personal' }))).toBe('skip_existing');
+  });
+  it('leaves a transaction that a user deleted', () => {
+    expect(plan([txn('a', { amount: -1400 })], [], [tomb('t1', 'a')])[0].kind).toBe('skip_tombstoned');
+  });
+});
+
+describe('postedDate', () => {
+  it('reads status_transitions, not a top-level field', () => {
+    expect(postedDate(txn('a'))).toBe(new Date(T0 * 1000).toISOString());
+    expect(postedDate(txn('a', { posted_at: T0, status_transitions: { posted_at: null } }))).toBeNull();
+    expect(postedDate(txn('a', { status_transitions: null }))).toBeNull();
   });
 });

@@ -1,0 +1,139 @@
+/**
+ * The `factory-gate-report` endpoint. It gives the counts of one gate window to
+ * a session that has no access to the database.
+ *
+ * The response holds counts, times and one restaurant id only: no candidate
+ * list, shift id, employee id, name or error text.
+ *
+ * No Deno imports: the unit tests run this file in Node.
+ */
+import { isServiceRoleBearer } from './cronAuth.ts';
+
+export interface GateCountsArgs {
+  p_window_start: string;
+  p_window_end: string;
+  p_restaurant_id: string | null;
+  p_mode: 'record' | 'on';
+}
+
+/** One `feature_releases` row of the feature. */
+export interface ModeRow {
+  restaurant_id: string | null;
+  mode: string;
+  updated_at: string;
+}
+
+interface Dependencies {
+  secret: string | undefined;
+  fetchCounts: (args: GateCountsArgs) => Promise<unknown>;
+  /** The global row, and the row of the restaurant when the id is not null. */
+  fetchModeRows: (restaurantId: string | null) => Promise<ModeRow[]>;
+}
+
+const MIN_SECRET_LENGTH = 32;
+const MAX_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ISO_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
+
+/** The mode that the counts of each step read. */
+const MODE_OF_STEP = new Map<string, GateCountsArgs['p_mode']>([
+  ['record', 'record'],
+  ['demo', 'on'],
+  ['first', 'on'],
+]);
+
+/** The only fields of the query result that the response can hold. */
+const COUNT_FIELDS = [
+  'mode',
+  'restaurant_id',
+  'window_start',
+  'window_end',
+  'records',
+  'wrong',
+  'not_known',
+  'no_channel',
+  'max_rows_in_run',
+] as const;
+
+const json = (status: number, body: Record<string, unknown>) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  });
+
+/** The time in ms of an ISO time with a zone, or NaN. */
+function readTime(value: string | null): number {
+  const date = ISO_TIME.exec(value ?? '')?.[1];
+  if (!date) return Number.NaN;
+  // Date.parse moves 30 February to March. Thus check the date itself.
+  const day = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(day.getTime()) || !day.toISOString().startsWith(date)) return Number.NaN;
+  return Date.parse(value as string);
+}
+
+/** Read the query parameters. A string result is the name of the bad one. */
+function readInput(params: URLSearchParams): GateCountsArgs | string {
+  const mode = MODE_OF_STEP.get(params.get('step') ?? '');
+  if (!mode) return 'step';
+  const windowStart = params.get('window_start');
+  const windowEnd = params.get('window_end');
+  const start = readTime(windowStart);
+  if (Number.isNaN(start)) return 'window_start';
+  const length = readTime(windowEnd) - start;
+  if (!(length > 0 && length <= MAX_WINDOW_MS)) return 'window_end';
+  const restaurantId = params.get('restaurant_id');
+  const isValidId = mode === 'record' ? restaurantId === null : UUID.test(restaurantId ?? '');
+  if (!isValidId) return 'restaurant_id';
+  return {
+    p_window_start: windowStart as string,
+    p_window_end: windowEnd as string,
+    p_restaurant_id: restaurantId,
+    p_mode: mode,
+  };
+}
+
+/**
+ * The time when the mode of the step started, or null when the applicable row
+ * has another mode. A restaurant row has priority over the global row.
+ *
+ * The time goes up to a whole second, because the counts give whole seconds. A
+ * window that starts at this time is then not before it.
+ */
+function modeSince(rows: ModeRow[], { p_restaurant_id: id, p_mode: mode }: GateCountsArgs): string | null {
+  const row =
+    rows.find((r) => id !== null && r.restaurant_id === id) ?? rows.find((r) => r.restaurant_id === null);
+  if (!row || row.mode !== mode) return null;
+  // Date.parse drops the microseconds. Thus read them from the text.
+  const fraction = /\.(\d+)/.exec(row.updated_at)?.[1] ?? '';
+  const whole = Date.parse(row.updated_at.replace(/\.\d+/, ''));
+  const up = /[1-9]/.test(fraction) ? whole + 1000 : whole;
+  return new Date(up).toISOString().replace('.000Z', 'Z');
+}
+
+export function createGateReportResponder({ secret, fetchCounts, fetchModeRows }: Dependencies) {
+  return async (req: Request): Promise<Response> => {
+    // A short or missing secret refuses all requests. The compare takes the
+    // same time for each wrong value of the same length.
+    const isAllowed =
+      (secret?.length ?? 0) >= MIN_SECRET_LENGTH &&
+      isServiceRoleBearer(req.headers.get('Authorization'), secret as string);
+    if (!isAllowed) return new Response(null, { status: 401 });
+    if (req.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
+
+    const args = readInput(new URL(req.url).searchParams);
+    if (typeof args === 'string') return json(400, { error: `invalid_${args}` });
+
+    try {
+      const [result, rows] = await Promise.all([fetchCounts(args), fetchModeRows(args.p_restaurant_id)]);
+      if (typeof result !== 'object' || result === null) throw new Error('the query gave no row');
+      const counts = result as Record<string, unknown>;
+      return json(200, {
+        ...Object.fromEntries(COUNT_FIELDS.map((field) => [field, counts[field]])),
+        mode_since: modeSince(rows, args),
+      });
+    } catch (error) {
+      console.error('factory-gate-report: failed:', (error as Error).message.slice(0, 500));
+      return json(500, { error: 'report_failed' });
+    }
+  };
+}

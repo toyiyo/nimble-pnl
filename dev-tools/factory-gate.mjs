@@ -12,7 +12,8 @@
  *   3. Turns a feature on without the gate results that the step needs.
  *   4. Changes the demo or the first restaurant of a release.
  *   5. Uses a demo restaurant that is not on the demo list of this file.
- *   6. Adds or changes a gate file that has other data than the exact fields.
+ *   6. Adds or changes a gate file that has other data than the exact fields,
+ *      or that counts evidence from before the start of its step.
  *
  * A new function must have a new name. The gate compares the name with the
  * migrations of the base and with a list of the built-in names. The gate does
@@ -584,6 +585,29 @@ function readRestaurants(text) {
   return isString(demo) && isString(first) ? { demo, first } : null;
 }
 
+/**
+ * The start of a step: from the release file itself for its present step, and
+ * from its history for an earlier step.
+ */
+function startedAtOf(release, step) {
+  if (release?.step === step) return release.started_at;
+  const history = Array.isArray(release?.history) ? release.history : [];
+  return history.findLast((entry) => entry?.step === step)?.started_at;
+}
+
+/**
+ * A gate counts evidence from the start of its step only. The start comes from
+ * the release file of the base, because the PR can change its own copy. A
+ * replay reads data of the past, so it has no start.
+ */
+function checkWindowStart({ step, window_start: windowStart }, releaseText) {
+  if (step === 'replay') return [];
+  const startedAt = startedAtOf(parseObject(releaseText), step);
+  if (!isTime(startedAt)) return [`the release file of the base gives no started_at for the step ${step}`];
+  if (Date.parse(windowStart) >= Date.parse(startedAt)) return [];
+  return [`window_start is before the start of the step ${step}`];
+}
+
 /** The steps that must have a result before the change. Return null when no rule permits it. */
 function stepsBefore(change, restaurants) {
   if (change.restaurantId === null) return ['first'];
@@ -620,6 +644,7 @@ function checkModeChange(change, { readBase, readHead, now }) {
     if (problems.length === 0 && result.restaurant_id !== restaurantOfStep[step]) {
       problems.push(`restaurant_id is ${result.restaurant_id}, not ${restaurantOfStep[step]}`);
     }
+    if (problems.length === 0) problems.push(...checkWindowStart(result, readBase(releasePath)));
     return problems.map((problem) => `${gatePath}: ${problem}`);
   });
 }
@@ -692,7 +717,7 @@ function checkMigrationFile(file, context) {
  * Check the data in each gate file that the PR adds or changes. A result that
  * does not permit a mode change is a correct file.
  */
-function checkGateFile(file, { readHead }) {
+function checkGateFile(file, { readBase, readHead }) {
   if (!file.path.startsWith(GATES) || file.status === 'D') return [];
   const [, feature, step] = GATE_PATH.exec(file.path) ?? [];
   if (!feature) return [`${JSON.stringify(file.path)}: a gate file must be <feature>/<step>.json`];
@@ -705,6 +730,7 @@ function checkGateFile(file, { readHead }) {
     // JSON.parse drops the first value of a field that occurs two times.
     if (JSON.stringify(result) !== text.replace(/\s+/g, '')) problems.push('the file has more text than its fields');
   }
+  if (problems.length === 0) problems.push(...checkWindowStart(result, readBase(`${RELEASES}${feature}.json`)));
   return problems.map((problem) => `${file.path}: ${problem}`);
 }
 

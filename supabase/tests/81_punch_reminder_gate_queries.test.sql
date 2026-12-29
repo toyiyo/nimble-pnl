@@ -1,6 +1,8 @@
 -- Tests for the queries that collect the evidence of the punch reminder gate.
 -- Queries: docs/factory/queries/punch-reminders-replay.sql and
 --          docs/factory/queries/punch-reminders-gate.sql
+-- Function: public.punch_reminders_gate_report, which must give the counts of
+--          the gate query.
 --
 -- psql reads each query file into a variable, and PREPARE uses that text. The
 -- test thus runs the same text as the production check. `git rev-parse` finds
@@ -13,7 +15,7 @@
 \set gate_sql `cat "$(git rev-parse --show-toplevel)/docs/factory/queries/punch-reminders-gate.sql"`
 
 BEGIN;
-SELECT plan(46);
+SELECT plan(55);
 
 SET LOCAL role TO postgres;
 
@@ -273,6 +275,33 @@ SELECT is((SELECT ARRAY[mode, restaurant_id::text] FROM gate_on), ARRAY['on', pg
 -- ===== The two files =====
 SELECT is(substring(:'gate_sql' FROM '\nverdict AS \(.*?\n\)\n'), substring(:'replay_sql' FROM '\nverdict AS \(.*?\n\)\n'),
   'the verdict is the same text in the two query files');
+
+-- ===== The report function =====
+-- The function gives the counts of the gate query, without the list.
+SELECT is(public.punch_reminders_gate_report('2026-07-15 15:00+00', '2026-07-16 15:00+00', NULL, 'record'),
+  (SELECT to_jsonb(g) - 'candidates' FROM gate_record g), 'the function agrees with the query for all restaurants');
+SELECT is(public.punch_reminders_gate_report('2026-07-15 15:00+00', '2026-07-16 15:00+00', pg_temp.rst(1), 'on'),
+  (SELECT to_jsonb(g) - 'candidates' FROM gate_on g), 'the function agrees with the query for one restaurant');
+SELECT is(public.punch_reminders_gate_report('2026-07-14 15:00+00', '2026-07-15 15:00+00', NULL, 'record'),
+  (SELECT to_jsonb(g) - 'candidates' FROM gate_empty g), 'the function agrees with the query for a window with no rows');
+SELECT ok(position(substring(:'gate_sql' FROM '\n  CROSS JOIN LATERAL \(\n    -- The punch conditions.*?\n  \) a\n')
+    IN (SELECT prosrc FROM pg_proc WHERE oid = 'public.punch_reminders_gate_report'::regproc)) > 0,
+  'the function has the verdict rule of the query file');
+
+SELECT is((SELECT ARRAY[provolatile::text, prosecdef::text, array_to_string(proconfig, ';')] FROM pg_proc
+    WHERE oid = 'public.punch_reminders_gate_report'::regproc),
+  ARRAY['s', 'false', 'search_path=public, pg_temp'], 'the function is STABLE, has no definer rights and sets search_path');
+SELECT ok(NOT has_function_privilege('anon', 'public.punch_reminders_gate_report(timestamptz,timestamptz,uuid,text)', 'EXECUTE'),
+  'anon cannot run the function');
+SELECT ok(NOT has_function_privilege('authenticated', 'public.punch_reminders_gate_report(timestamptz,timestamptz,uuid,text)', 'EXECUTE'),
+  'authenticated cannot run the function');
+SELECT ok(has_function_privilege('service_role', 'public.punch_reminders_gate_report(timestamptz,timestamptz,uuid,text)', 'EXECUTE'),
+  'service_role can run the function');
+SET LOCAL role TO service_role;
+CREATE TEMP TABLE as_service AS SELECT public.punch_reminders_gate_report(
+  '2026-07-15 15:00+00', '2026-07-16 15:00+00', NULL, 'record') AS counts;
+SET LOCAL role TO postgres;
+SELECT is((SELECT (counts ->> 'records')::int FROM as_service), 29, 'service_role reads the rows');
 
 SELECT * FROM finish();
 ROLLBACK;

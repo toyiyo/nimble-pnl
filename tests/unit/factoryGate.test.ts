@@ -55,8 +55,18 @@ ON CONFLICT (feature_key, restaurant_id)
 DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();`;
 }
 
-const release = (demo = DEMO, first = FIRST, step = 'record') =>
-  JSON.stringify({ feature: 'punch_reminders', step, restaurants: { demo, first }, history: [] });
+/** A release file in which each step started before the window of `gateResult`. */
+const STARTED_AT = '2027-01-01T00:00:00Z';
+const release = (demo = DEMO, first = FIRST, step = 'record', startedAt: unknown = STARTED_AT) =>
+  JSON.stringify({
+    feature: 'punch_reminders',
+    step,
+    started_at: startedAt,
+    restaurants: { demo, first },
+    history: ['record', 'demo', 'first']
+      .filter((name) => name !== step)
+      .map((name) => ({ step: name, started_at: STARTED_AT, ended_at: STARTED_AT, result: 'passed' })),
+  });
 
 const RESTAURANT_OF_STEP: Record<string, string | null> = { record: null, demo: DEMO, first: FIRST };
 
@@ -661,9 +671,64 @@ describe('evaluate: release files', () => {
   });
 });
 
+// A gate counts evidence from the start of its step. A window that starts before
+// that time can hold rows from before the mode change.
+describe('evaluate: the start of the step', () => {
+  const file = gatePath('record');
+  const gate = (change: Record<string, unknown> = {}) => JSON.stringify(gateResult('record', change));
+  const problemsWith = (base: Files, text = gate(), head: Files = {}) =>
+    run([{ status: 'A', path: file }], { base, head: { ...head, [file]: text } }).problems;
+  const startsAt = (startedAt: unknown) => ({ [RELEASE]: release(DEMO, FIRST, 'record', startedAt) });
+  const BEFORE = `${file}: window_start is before the start of the step record`;
+  const UNKNOWN = `${file}: the release file of the base gives no started_at for the step record`;
+
+  it('passes a window that starts at started_at', () => {
+    expect(problemsWith(startsAt('2027-01-01T15:00:00Z'))).toEqual([]);
+  });
+
+  it('fails a window that starts before started_at', () => {
+    expect(problemsWith(startsAt('2027-01-01T15:00:01Z'))).toEqual([BEFORE]);
+  });
+
+  it.each<[string, Files]>([
+    ['started_at null', startsAt(null)],
+    ['started_at that is not a time', startsAt('soon')],
+    ['no release file', {}],
+    ['no entry for the step', { [RELEASE]: JSON.stringify({ step: 'demo', history: [] }) }],
+  ])('fails when the base has %s', (_name, base) => {
+    expect(problemsWith(base)).toEqual([UNKNOWN]);
+  });
+
+  it('reads started_at of an earlier step from the history', () => {
+    const base = { [RELEASE]: release(DEMO, FIRST, 'demo', null) };
+    expect(problemsWith(base)).toEqual([]);
+    expect(problemsWith(base, gate({ window_start: '2026-12-31T00:00:00Z' }))).toEqual([BEFORE]);
+  });
+
+  it('does not read started_at from the head', () => {
+    const head = { [RELEASE]: release(DEMO, FIRST, 'record', '2026-01-01T00:00:00Z') };
+    expect(problemsWith(startsAt('2027-01-02T00:00:00Z'), gate(), head)).toEqual([BEFORE]);
+  });
+
+  it('checks no start for a replay', () => {
+    const replay = gatePath('replay');
+    const text = JSON.stringify(gateResult('replay', { restaurant_id: null }));
+    expect(run([{ status: 'A', path: replay }], { head: { [replay]: text } }).problems).toEqual([]);
+  });
+
+  it('does not permit mode on with a window from before the step', () => {
+    const base = { [RELEASE]: release(DEMO, FIRST, 'record', '2027-01-02T00:00:00Z') };
+    const result = run([{ status: 'A', path: MIGRATION }], {
+      base,
+      head: { [MIGRATION]: modeChange(FIRST, 'on'), ...gateFiles('record', 'demo') },
+    });
+    expect(result.problems).toEqual([BEFORE]);
+  });
+});
+
 describe('evaluate: gate files', () => {
   const problemsFor = (file: string, text: string, status = 'A') =>
-    run([{ status, path: file }], { head: { [file]: text } }).problems;
+    run([{ status, path: file }], { base: { [RELEASE]: release() }, head: { [file]: text } }).problems;
 
   it.each(['record', 'demo', 'first'])('passes a good %s file', (step) => {
     expect(problemsFor(gatePath(step), JSON.stringify(gateResult(step), null, 2))).toEqual([]);

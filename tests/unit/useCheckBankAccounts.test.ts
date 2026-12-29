@@ -4,8 +4,8 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { useCheckBankAccounts } from '../../src/hooks/useCheckBankAccounts';
-import type { CheckBankAccount } from '../../src/hooks/useCheckBankAccounts';
+import { useCheckBankAccounts } from '@/hooks/useCheckBankAccounts';
+import type { CheckBankAccount } from '@/hooks/useCheckBankAccounts';
 import { createQueryWrapper } from './helpers/queryWrapper';
 
 // ---------------------------------------------------------------------------

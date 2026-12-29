@@ -126,6 +126,29 @@ describe('useOpenShiftClaims', () => {
     await waitFor(() => expect(result.current.error).toBe(queryError));
     expect(result.current.claims).toEqual([]);
   });
+
+  it('returns an empty list when the restaurant has no claims', async () => {
+    mockClaimsQuery({ data: [], error: null });
+    const { wrapper } = createQueryWrapper();
+
+    const { result } = renderHook(() => useOpenShiftClaims('rest-1'), { wrapper });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(mocks.from).toHaveBeenCalledWith('open_shift_claims');
+    expect(result.current.claims).toEqual([]);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('sends no query when restaurantId is null', () => {
+    const { wrapper } = createQueryWrapper();
+
+    const { result } = renderHook(() => useOpenShiftClaims(null), { wrapper });
+
+    expect(mocks.from).not.toHaveBeenCalled();
+    expect(result.current.loading).toBe(false);
+    expect(result.current.claims).toEqual([]);
+    expect(result.current.error).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------------------

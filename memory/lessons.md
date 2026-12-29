@@ -4009,3 +4009,38 @@
 - **Mistake:** A cleanup moved a sort into `row_number() ... AS position`. The time of the search went from 85 ms to 190 ms with 20,000 lines.
 - **Correction:** The sort keys are now columns. The page and the final `SELECT` sort on them.
 - **Rule:** Measure an SQL function again after each cleanup, on an idle machine, against the version before it.
+
+### [2026-12-27] An action on an ID must check the values that the user saw
+- **Mistake:** `accept_bank_feed_change` took only the transaction ID. A sync could change the review row after the screen loaded, and the user then accepted an amount that the user did not see.
+- **Correction:** The screen sends the new status and the new amount. The function compares them before the lock and again after it.
+- **Rule:** When a background job can change a row, send the values that the screen showed. Refuse the action when they differ.
+
+### [2026-12-27] The token of the next repair part must come from the approved rows
+- **Mistake:** Each repair part made a new token from the rows of that moment. A row that a sync added during the repair changed without the approval of the owner.
+- **Correction:** `next_token` holds only the rows of the approved preview. A new row stops the next part, and the owner reads a new preview.
+- **Rule:** In a repair with parts, calculate each token from the approved set, not from the current set.
+
+### [2026-12-27] A lock without a check after it is not sufficient
+- **Mistake:** `set_reconciliation_lines_cleared` got a lock on the bank rows, but it did not check the entry after the wait. A mark could stay on a reversed entry.
+- **Correction:** The function reads the rows again after the lock, and it refuses the mark. The race script shows the order.
+- **Rule:** After each lock that can wait, read the state again. Prove it with two sessions.
+
+### [2026-12-27] A next step on a screen must exist in the app
+- **Mistake:** A text told the user to undo a deposit match. No screen has that action. The unit test checked only the page name.
+- **Correction:** The text now names an action that works, and a pgTAP test follows that action to its end.
+- **Rule:** Before you write a next step, find its button in the code.
+
+### [2026-12-28] An E2E check for absence needs a check for presence first
+- **Mistake:** A test said that "Undo Exclude" was absent. It looked for a button, but the list has a menu item, so the test could not fail.
+- **Correction:** One helper opens the menu and checks both states with the same role.
+- **Rule:** Before you assert that a control is absent, assert with the same selector that it is present in the opposite state.
+
+### [2026-12-28] An equal copy with a newer version is still news
+- **Mistake:** The sync skipped a copy with the same values, so it lost the newer version. A slow run could then store an older copy.
+- **Correction:** The sync stores the newer version in the line and in the review row.
+- **Rule:** When a version decides which copy wins, store the version also when no value changes.
+
+### [2026-12-28] A reply to a reviewer is a claim that needs a test
+- **Mistake:** A reply said that the screen never takes the focus from a different control. One of the two focus calls had no such check.
+- **Correction:** Both calls check the focus, and a unit test covers each one.
+- **Rule:** Before you write "never" or "always" in a reply, find each code path and its test.

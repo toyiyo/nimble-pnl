@@ -260,6 +260,8 @@ INSERT INTO cases VALUES
    $$SELECT unmatch_payroll_bank_transaction('86c00000-0000-0000-0000-000000000160','x')$$),
   ('post_transfer_entry(uuid,date,text,numeric,uuid,uuid,uuid,text)',
    $$SELECT post_transfer_entry('86c00000-0000-0000-0000-0000000000a1','2025-03-15','x',7,'86c00000-0000-0000-0000-00000000ac08','86c00000-0000-0000-0000-00000000ac09','86c00000-0000-0000-0000-0000000010d2')$$),
+  ('bank_feed_apply_line(uuid,jsonb,text)',
+   $$SELECT bank_feed_apply_line('86c00000-0000-0000-0000-000000000150','{"id":"x","status":"posted","amount":-6000}','repair')$$),
   ('ledger_dry_run_entry(uuid,date,jsonb)',
    $$SELECT ledger_dry_run_entry('86c00000-0000-0000-0000-0000000000a1','2025-03-15',pg_temp.l('ac05','ac04',7))$$);
 

@@ -115,6 +115,12 @@ period, reference, entry row, account rows.
   the expense and then the bank line, in the order of the auto-link sweep. When the
   amounts differ it returns `amount_differs` until the caller sends `p_confirm_amount`.
 
+### Changes from the bank (`20261228030000_bank_feed_follow.sql`)
+
+A stored line follows its Stripe transaction. The rules, the blocked lines and the owner
+repair are in `docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md`. The lock order
+is the same as here. `dev-tools/bank-feed-race.sh` checks the races on a local database.
+
 ### Repairs (`20261226040200_bank_repairs.sql`)
 
 Nobody runs a repair without the owner.

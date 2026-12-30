@@ -163,8 +163,10 @@ describe('factory skill', () => {
     });
 
     it('does an old gate check again before a merge', () => {
-      expect(rules).toContain('gh pr update-branch <number>');
-      expect(rules).toContain('gh run rerun <run id>');
+      expect(rules).toContain('gh api -X PUT repos/{owner}/{repo}/pulls/<number>/update-branch');
+      expect(rules).toContain('gh api -X POST repos/{owner}/{repo}/actions/runs/<run id>/rerun');
+    // A cloud session has no GraphQL, so these commands fail there.
+    expect(rules).not.toMatch(/gh (pr|run) /);
     });
 
     it('gives a PR with a protected path to the owner and does not copy the list', () => {
@@ -233,7 +235,7 @@ describe('factory skill', () => {
       expect(row.match(/`max_rows_in_run` more than (\d+)/)?.[1]).toBe(limit('MAX_ROWS_IN_RUN'));
       expect(row.match(/`health_percent` less than (\d+)/)?.[1]).toBe(limit('MIN_HEALTH_PERCENT'));
       expect(row).toContain('`secrets_ok` `false`');
-      expect(row).toMatch(/roll back/i);
+      expect(row.split('|')[2].trim()).toMatch(/^Roll back\b/i);
     });
 
     it('uses the step all of the endpoint, not an id of zeros', () => {

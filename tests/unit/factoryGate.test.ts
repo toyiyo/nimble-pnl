@@ -820,6 +820,11 @@ describe('evaluate: a rollback from all or after done', () => {
   describe.each(names)('from %s', (name) => {
     const base = BASES[name];
 
+    it('passes when the entry of all has no start time', () => {
+      const history = [...before, { ...rolledBack[rolledBack.length - 1], started_at: null }];
+      expect(rollBack(base, file('first', null, history))).toEqual([]);
+    });
+
     it.each(['first', 'record'])('passes a rollback to %s with no start time', (step) => {
       expect(rollBack(base, file(step, null, rolledBack))).toEqual([]);
     });

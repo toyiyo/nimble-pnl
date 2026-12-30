@@ -126,7 +126,7 @@ No result is not 100. If the query shows no data, the check did not run.
 
 A cloud session reads this value through the Grafana connector. The owner adds that connector to the
 scheduled task. With no connector, the session does not write a value and the gate stays closed.
-A cloud clone is shallow. Before a gate command, run `git fetch --unshallow origin`.
+A cloud clone can be shallow. Before a gate command, run `git rev-parse --is-shallow-repository`. If it gives `true`, run `git fetch --unshallow origin`.
 
 ## Cost
 

@@ -120,11 +120,11 @@ permits `record`. It permits `on` only with the gate files of the earlier steps.
   has no mode change, so it is `null` also.
 
 **The merge.** Read the head commit, the checks and the threads immediately
-before the merge. If `main` moved, run `gh pr update-branch <number>`. A rerun
-uses the old `main`. If only the `factory-gate` check is older than 1 hour, run
-`gh run rerun <run id>`. `gh pr checks <number> --json name,completedAt,link`
-gives the time and the id. After a new check, read the head commit again. Do not
-turn on auto-merge. Merge that commit only:
+before the merge. `gh api repos/{owner}/{repo}/commits/<head commit>/check-runs`
+gives the time and the id. If `main` moved, run `gh api -X PUT repos/{owner}/{repo}/pulls/<number>/update-branch`.
+A rerun uses the old `main`. If only the `factory-gate` check is older than 1 hour, run
+`gh api -X POST repos/{owner}/{repo}/actions/runs/<run id>/rerun`. After a new check,
+read the head commit again. Do not turn on auto-merge. Merge that commit only:
 
 ```bash
 gh api -X PUT "repos/{owner}/{repo}/pulls/<number>/merge" \

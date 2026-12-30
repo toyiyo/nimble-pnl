@@ -34,12 +34,17 @@ describe('the release file of punch reminders', () => {
     for (const entry of file.history) {
       expect(Object.keys(entry).sort()).toEqual(['ended_at', 'result', 'started_at', 'step']);
       expect(STEPS).toContain(entry.step);
-      expect(isTime(entry.started_at) && isTime(entry.ended_at)).toBe(true);
+      expect(isTime(entry.ended_at)).toBe(true);
+      // A mode that did not start has no start time. Then the step did not pass.
+      const didNotStart = entry.started_at === null && entry.result !== 'passed';
+      expect(isTime(entry.started_at) || didNotStart).toBe(true);
     }
   });
 
   it('has a gate file for each step that passed', () => {
-    const passed = release().history.filter((entry: { result: string }) => entry.result === 'passed');
+    const passed = release().history.filter(
+      (entry: { result: string; step: string }) => entry.result === 'passed' && entry.step !== 'all',
+    );
     expect(passed.map((entry: { step: string }) => entry.step)).toContain('replay');
     for (const { step } of passed) {
       const gate = JSON.parse(readFileSync(`docs/factory/gates/punch_reminders/${step}.json`, 'utf8'));

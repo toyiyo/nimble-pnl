@@ -14,7 +14,9 @@ A release file shows the present step of one feature. The name is
 Write ids only. The repository is public. Do not write a name or an email.
 
 A step with `result: "passed"` must have the file
-`docs/factory/gates/<feature>/<step>.json`.
+`docs/factory/gates/<feature>/<step>.json`. The step `all` is the exception: it
+has no gate file. The `result` of `all` is `passed` when the PR for `done`
+records it after a daily check that passed. It is `rolled_back` after a rollback.
 
 The step `done` changes no mode. Thus its `started_at` is `null`. The mode stays
 `on`, and the daily check of the step `all` continues.
@@ -100,7 +102,9 @@ Go back to an earlier step. `factory-gate` refuses a rollback that keeps `all` o
    entry in each later PR.
 
 If `started_at` of `all` was `null`, read `mode_since` before the rollback, and
-write it in the entry. The entry must have a time.
+write it in the entry. If `mode_since` is `null` also, the mode did not start.
+Then keep `started_at: null` in the entry, and do not write another time.
+`ended_at` must always be a time.
 
 The gate then refuses the old `first.json`. After a rollback to `record`, it also
 refuses the old `record.json` and `demo.json`. Do each step again.

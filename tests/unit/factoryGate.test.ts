@@ -1238,7 +1238,7 @@ describe('evaluate: a rollback from all or after done', () => {
     describe('a step cannot vanish', () => {
       const missing = (step: string) =>
         `${RELEASE}: a PR that changes the step must add the step ${step} of the base at the end of the history`;
-      const [record, demo, first] = before;
+      const [record, demo] = before;
 
       it('passes when the PR adds the present step to the history', () => {
         expect(change(file('record', STARTED_AT, []), file('demo', null, [record]))).toEqual([]);

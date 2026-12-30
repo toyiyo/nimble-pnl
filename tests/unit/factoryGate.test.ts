@@ -905,6 +905,73 @@ describe('evaluate: a rollback from all or after done', () => {
     });
   });
 
+  describe.each<[string, unknown]>([
+    ['null', null],
+    ['absent', undefined],
+    ['a number', 4],
+    ['an object', {}],
+  ])('when the step of the base is %s', (_name, step) => {
+    const base = file(step as string, null, before);
+
+    it('passes the mode off, with a correction or without it', () => {
+      expect(rollBack(base, base)).toEqual([]);
+      expect(rollBack(base, file('first', null, before))).toEqual([]);
+      expect(rollBack(base, JSON.stringify({ ...JSON.parse(base), note: 'a' }))).toEqual([]);
+    });
+
+    it('fails the mode off when the PR writes a different bad step', () => {
+      expect(rollBack(base, file('alll', null, before))).toEqual([expect.stringContaining('the step alll is not known')]);
+      expect(rollBack(base, file(5 as unknown as string, null, before))).toEqual([
+        expect.stringContaining('the step 5 is not known'),
+      ]);
+    });
+
+    it('fails the mode record, with a correction or without it', () => {
+      const record = modeChange(null, 'record');
+      expect(rollBack(base, base, record)).toHaveLength(1);
+      expect(rollBack(base, file('record', null, before), record)).toHaveLength(1);
+    });
+  });
+
+  describe('when the history of the base has a null entry', () => {
+    const NONE = null as unknown as Step;
+    const bad = [before[0], NONE, before[2]];
+    const base = file('first', STARTED_AT, bad);
+
+    it('passes the mode off, with a correction or without it', () => {
+      expect(rollBack(base, file('first', null, bad))).toEqual([]);
+      expect(rollBack(base, file('first', null, before))).toEqual([]);
+      expect(rollBack(file('all', ALL_AT, bad), file('first', null, [...bad, rolledBack[3]]))).toEqual([]);
+    });
+
+    it.each<[string, Step[]]>([
+      ['removes the entry', [before[0], before[2]]],
+      ['removes the entry at the end', [before[0]]],
+      ['writes a different bad entry', [before[0], {} as Step, before[2]]],
+    ])('fails the mode off when the PR %s', (_name, history) => {
+      expect(rollBack(base, file('first', null, history))).not.toEqual([]);
+    });
+
+    it('fails the mode off when the PR adds a null entry or replaces an entry with null', () => {
+      const good = file('first', STARTED_AT, before);
+      expect(rollBack(good, file('first', null, [...before, NONE]))).not.toEqual([]);
+      expect(rollBack(good, file('first', null, bad))).not.toEqual([]);
+      const noStep = file('first', STARTED_AT, [before[0], {} as Step, before[2]]);
+      expect(rollBack(noStep, file('first', null, bad))).not.toEqual([]);
+    });
+
+    it('fails each PR that keeps the entry and does not only set the mode off', () => {
+      const head = file('first', null, bad);
+      for (const sql of [
+        modeChange(null, 'record'),
+        `${modeChange(OTHER, 'off')}\n${modeChange(null, 'record')}`,
+        `${modeChange(OTHER, 'off')}\n${modeChange(DEMO, 'on')}`,
+      ]) {
+        expect(rollBack(base, head, sql)).toContainEqual(expect.stringContaining('the history entry 2 (undefined)'));
+      }
+    });
+  });
+
   describe('when an earlier entry of the base has a bad end', () => {
     const bad = (endedAt: string | null) => [{ ...before[0], ended_at: endedAt as string }, ...before.slice(1)];
 
@@ -1089,6 +1156,59 @@ describe('evaluate: a rollback from all or after done', () => {
         expect(change(base, head)).toContain(
           `${RELEASE}: started_at of the history entry ${place} (record) is not later than an earlier entry`,
         );
+      });
+
+      // The old gate file becomes good again when the present step has its old start.
+      it.each<[string, string, string]>([
+        ['demo, which had a new start', inDemo, file('demo', T('11:00'), cycle)],
+        ['demo, which had no start', file('demo', null, cycle), file('demo', T('11:00'), cycle)],
+        ['first, which starts again', inDemo, file('first', T('12:00'), [...cycle, demo2])],
+        ['first, directly after record', file('record', T('13:00'), cycle.slice(0, 4)), file('first', T('12:00'), cycle)],
+      ])('fails a PR that writes the old start in the present step %s', (_name, base, head) => {
+        expect(change(base, head)).toEqual([
+          `${RELEASE}: started_at of the present step (${JSON.parse(head).step}) is not later than an earlier entry`,
+        ]);
+      });
+
+      it.each<[string, string, string]>([
+        ['the first start', file('demo', null, cycle), inDemo],
+        ['a corrected start', inDemo, file('demo', T('14:30'), cycle)],
+        ['no start', inDemo, file('demo', null, cycle)],
+        ['the same start in a different time zone', inDemo, file('demo', '2027-01-02T15:00:00+01:00', cycle)],
+      ])('passes a PR that writes %s in the present step', (_name, base, head) => {
+        expect(change(base, head)).toEqual([]);
+      });
+
+      it('fails a new entry with the same start as an earlier entry of the same step', () => {
+        const base = file('record', null, [replay, record1]);
+        const head = file('demo', null, [replay, record1, { ...record1, ended_at: T('12:00') }]);
+        expect(change(base, head)).toEqual([
+          `${RELEASE}: started_at of the history entry 3 (record) is not later than an earlier entry`,
+        ]);
+      });
+
+      it('fails a new entry that starts before an earlier entry of a different step', () => {
+        const base = file('first', null, [replay, record1, demo1]);
+        const head = file('all', null, [replay, record1, demo1, { ...first1, started_at: T('10:30') }]);
+        expect(change(base, head)).toEqual([
+          `${RELEASE}: started_at of the history entry 4 (first) is not later than an earlier entry`,
+        ]);
+      });
+
+      it('passes the mode off when the base has entries in a bad order', () => {
+        const history = [replay, demo1, record1];
+        expect(rollBack(file('first', T('12:00'), history), file('first', null, history))).toEqual([]);
+      });
+
+      it('fails a bad value when the PR sets only a different feature to off', () => {
+        const history = [record, { ...demo, ended_at: 'soon' }];
+        const base = file('first', STARTED_AT, history);
+        const head = file('first', null, history);
+        const sql = modeChange(null, 'off');
+        expect(rollBack(base, head, sql)).toEqual([]);
+        expect(rollBack(base, head, sql.replace('punch_reminders', 'other_feature'))).toEqual([
+          expect.stringContaining('the history entry 2 (demo) must have an ended_at'),
+        ]);
       });
 
       it('passes a new entry at the end when the step does not change', () => {

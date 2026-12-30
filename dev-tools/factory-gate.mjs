@@ -631,6 +631,9 @@ const isGoodTime = (time, now) => isTime(time) && Date.parse(time) <= now.getTim
 /** The name of a history entry in a problem text. The first entry has the number 1. */
 const entryName = (entry, index) => `the history entry ${index + 1} (${entry?.step})`;
 
+/** Compare two values of a JSON file. A bad value can be an object. */
+const isSameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 /**
  * Find why the evidence of a step does not count. Return null when it counts.
  */
@@ -727,8 +730,8 @@ function rollbackProblem(releasePath, base, now) {
 
 /**
  * A rollback for all restaurants must also change the release file. When the
- * base has a step that is not known, the mode `off` is always possible. The mode
- * `record` is possible only when the PR corrects the step.
+ * base has a step that is not known, the mode `off` is possible. The mode
+ * `record` is possible only when the PR corrects a step that is a text.
  */
 function checkRollback(releasePath, mode, { readBase, readHead, now }) {
   const text = readBase(releasePath);
@@ -736,7 +739,9 @@ function checkRollback(releasePath, mode, { readBase, readHead, now }) {
   const base = parseObject(text);
   const head = parseObject(readHead(releasePath));
   if (!STEPS.includes(base?.step)) {
-    if (isString(base?.step) && (mode === 'off' || STEPS.includes(head?.step))) return [];
+    const isText = isString(base?.step);
+    const canPass = mode === 'off' ? isText || readRestaurants(text) !== null : isText && STEPS.includes(head?.step);
+    if (canPass) return [];
     return [`${releasePath}: the gate cannot read the step in the base`];
   }
   if (!isOnForAll(base) || isRollback(base, head, now)) return [];
@@ -895,15 +900,17 @@ function checkStepInHistory(path, base, head) {
 /**
  * Each entry of the base stays at the same place of the history, with the same
  * step, the same start and an end that is not earlier. A PR can correct a step,
- * a start or an end that is not good in the base.
+ * a start or an end that is not good in the base. `checkValues` decides if a PR
+ * can keep an entry that is null.
  */
 function checkKeptHistory(path, base, head, now) {
   const history = historyOf(head);
   const problems = [];
   for (const [index, old] of historyOf(base).entries()) {
     const entry = history[index];
+    if (old === null && entry === null) continue;
     const isCorrection = !STEPS.includes(old?.step) && STEPS.includes(entry?.step);
-    if (!entry || (entry.step !== old?.step && !isCorrection)) {
+    if (!entry || (!isSameValue(entry.step, old?.step) && !isCorrection)) {
       // The next entries can have only the same cause.
       return [...problems, `${path}: a PR cannot remove, move or change ${entryName(old, index)} of the base`];
     }
@@ -932,23 +939,26 @@ function checkMovedStart(path, base, head, now) {
 }
 
 /**
- * The steps start in the order of the history. Without this rule, a new entry
- * with the start of an old entry makes the old result good again.
+ * The steps start in the order of the history, and the present step is the last.
+ * Without this rule, a new entry or the present step with an old start makes the
+ * old result good again. A PR can keep the present step of the base.
  */
 function checkNewStarts(path, base, head, now) {
   const oldSteps = stepsOf(base);
-  const history = historyOf(head);
-  return history.flatMap((entry, index) => {
+  const isSame = head?.step === base?.step && head?.started_at === base?.started_at;
+  const steps = isSame ? historyOf(head) : stepsOf(head);
+  return steps.flatMap((entry, index) => {
     const old = oldSteps[index];
     const isOld = old?.step === entry?.step && old?.started_at === entry?.started_at;
     if (isOld || !isGoodTime(entry?.started_at, now)) return [];
     const start = Date.parse(entry.started_at);
-    const isLater = history.slice(0, index).every((earlier) => {
+    const isLater = steps.slice(0, index).every((earlier) => {
       if (!isGoodTime(earlier?.started_at, now)) return true;
       const earlierStart = Date.parse(earlier.started_at);
       return earlier.step === entry.step ? earlierStart < start : earlierStart <= start;
     });
-    return isLater ? [] : [`${path}: started_at of ${entryName(entry, index)} is not later than an earlier entry`];
+    const name = entry === head ? `the present step (${entry.step})` : entryName(entry, index);
+    return isLater ? [] : [`${path}: started_at of ${name} is not later than an earlier entry`];
   });
 }
 
@@ -958,7 +968,8 @@ function checkNewStarts(path, base, head, now) {
  * value of the base.
  */
 function checkValues(path, base, head, now, isOff) {
-  const canKeep = (old, entry, field) => isOff && Boolean(old) && old[field] === entry?.[field];
+  const canKeep = (old, entry, field) =>
+    isOff && (isObject(old) && isObject(entry) ? isSameValue(old[field], entry[field]) : old === entry);
   const problems = [];
   if (!STEPS.includes(head?.step) && !canKeep(base, head, 'step')) {
     problems.push(`${path}: the step ${head?.step} is not known`);
@@ -1005,12 +1016,16 @@ function checkReleaseStep(path, base, head, now, isOff) {
   ];
 }
 
-/** Find if a new migration of the PR sets the mode `off` for the feature of a release file. */
+/**
+ * Find if the PR sets the mode `off`, and no other mode, for the feature of a
+ * release file.
+ */
 function setsModeOff(releasePath, { files, readHead }) {
-  return files
+  const changes = files
     .filter((file) => file.status !== 'D' && migrationTime(file.path))
     .flatMap((file) => checkMigration(readHead(file.path) ?? '', { olderNames: () => new Set() }).modeChanges)
-    .some((change) => change.mode === 'off' && `${RELEASES}${change.feature}.json` === releasePath);
+    .filter((change) => `${RELEASES}${change.feature}.json` === releasePath);
+  return changes.length > 0 && changes.every((change) => change.mode === 'off');
 }
 
 /**

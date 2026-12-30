@@ -79,8 +79,7 @@ failed check. If a check fails, change the feature and do the check again.
 
 1. Do the [merge rules](#merge-rules).
 2. After the merge, read the result of the [deploy workflow](../../../.github/workflows/deploy-supabase.yml).
-3. Make sure that the mode in production is `off`. If the deploy fails, fix the
-   cause in a new PR before all other work.
+3. Make sure that the mode in production is `off`. If the deploy fails, fix the cause in a new PR before all other work.
 
 ### Merge rules
 
@@ -103,9 +102,8 @@ not merge that PR. The owner merges it. The list is `PROTECTED_PATHS` in
 replaces the condition "the new behavior is `off`". The check permits `record`. It permits `on` only with the
 gate files of the earlier steps.
 
-**Start time.** Before each merge of a release PR, compare `started_at` in
-`docs/factory/releases/<feature>.json` with `mode_since` from the report endpoint
-(`factory-gate-report`). If they are different, do not merge. No script checks it.
+**Start time.** Before each merge of a release PR, compare `started_at` in `docs/factory/releases/<feature>.json`
+with `mode_since` from the report endpoint (`factory-gate-report`). If they are different, do not merge. No script checks it.
 
 - Compare the times as instants. `Z` and `+00:00` can show the same instant.
 - Do the check for the present step, and for each earlier step whose gate file
@@ -114,11 +112,14 @@ gate files of the earlier steps.
   the mode, and in a rollback. The step `done` has no mode change, so it is `null` also.
 
 **The merge.** Immediately before the merge, read the head commit, all check runs, the commit statuses and the
-threads. All checks must be green, and all threads closed. The `ccr` route operates only in a cloud session.
+threads. A check is green when its result is `success`, `skipped` or `neutral`. All checks must be green, and all
+threads closed. `factory-gate` must be in the list with `success`. If it is absent, do not merge. Ask the owner.
+For the threads, the `graphql` command is for a local session only. The `ccr` route is for a cloud session only.
 
 ```bash
 gh api --paginate "repos/{owner}/{repo}/commits/<head commit>/check-runs?per_page=100"
 gh api "repos/{owner}/{repo}/commits/<head commit>/status?per_page=100"
+gh api graphql --paginate -F owner='{owner}' -F name='{repo}' -F number=<number> -f query='query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){nodes{isResolved path} pageInfo{hasNextPage endCursor}}}}}'
 gh api "repos/{owner}/{repo}/pulls/<number>/ccr/review_threads"
 ```
 
@@ -145,8 +146,7 @@ Each step needs two PRs, in this sequence:
 
 1. The first PR has the mode-change migration. It sets the new `step` with
    `started_at: null`, and moves the earlier step to `history`.
-2. After the deploy, read `mode_since`. If it is `null`, the mode did not
-   change. Find the cause before you continue.
+2. After the deploy, read `mode_since`. If it is `null`, the mode did not change. Find the cause before you continue.
 3. The second PR writes the `mode_since` value in `started_at`.
 
 Give the migration a timestamp later than the latest migration on `main`. Use

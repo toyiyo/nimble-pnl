@@ -175,6 +175,20 @@ describe('factory skill', () => {
       expect(rules).toContain('gh api "repos/{owner}/{repo}/pulls/<number>/ccr/review_threads"');
     });
 
+    it('does not accept an absent factory-gate check', () => {
+      expect(rules).toContain('A check is green when its result is `success`, `skipped` or `neutral`.');
+      expect(rules).toContain('`factory-gate` must be in the list with `success`. If it is absent, do not merge. Ask the owner.');
+    });
+
+    it('gives a command for the threads to a local session and to a cloud session', () => {
+      expect(rules).toContain('the `graphql` command is for a local session only.');
+      expect(rules).toContain('The `ccr` route is for a cloud session only.');
+      const command = rules.match(/gh api graphql --paginate .*?\}\}\}'/)?.[0] ?? '';
+      for (const part of ['-F number=<number>', 'reviewThreads(first:100,after:$endCursor)', 'isResolved', 'hasNextPage endCursor']) {
+        expect(command).toContain(part);
+      }
+    });
+
     it('starts the check again without the permission to write to Actions', () => {
       expect(rules).toContain('The run id is in `details_url`, after `/runs/`.');
       expect(rules).toMatch(/HTTP 403, push an empty commit to the PR branch \(`git commit --allow-empty`\)/);

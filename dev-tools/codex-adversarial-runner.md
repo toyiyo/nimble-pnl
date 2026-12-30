@@ -19,7 +19,7 @@ dev-tools/codex-adversarial-review.sh main
 
 - `codex` CLI on `PATH`. Install: `brew install --cask codex && codex login`.
 - If `codex` is missing or the binary symlink is broken, the script
-  emits a `::skip::` line and exits 0. The workflow treats adversarial
+  emits a `::skip::` line and `no review`, and exits 0. The workflow treats adversarial
   review as **best-effort** — the five Claude reviewers still run.
 
 ## Mechanism (high level)
@@ -32,7 +32,8 @@ dev-tools/codex-adversarial-review.sh main
    honest: say "No adversarial finding." rather than invent.
 4. Pipe both into `codex exec`.
 5. Write the raw output to `dev-tools/codex-review-output.md` for the
-   workflow to fold into Phase 7b.
+   workflow to fold into Phase 7b. The script writes the file only after a
+   review with output. A missing file means "no review", not "no findings".
 
 ## Output format
 
@@ -61,13 +62,15 @@ mechanism — not via prompt injection.
 - It does NOT auto-apply fixes. Findings flow into Phase 7b, where
   Claude decides which to act on.
 - It does NOT retry on Codex failure. A failed Codex invocation logs
-  a WARN and the workflow continues.
+  a WARN and the workflow continues. The script prints `no review` and
+  exits 1.
 
 ## Failure modes & recovery
 
 | Mode | Detection | Recovery |
 |---|---|---|
 | `codex` not on PATH | `command -v codex` returns non-zero | Skip with `::skip::`; continue Phase 7a |
-| `codex login` expired | `codex exec` returns auth error | User reruns `codex login`; workflow logs WARN and continues |
+| `codex login` expired | `codex exec` returns auth error | Script prints `no review`, exits 1, leaves no output file. User reruns `codex login`; workflow logs WARN and continues |
+| Codex gives no output | Output is empty or only white space | Script prints `no review`, exits 1, leaves no output file |
 | Codex returns garbage | Output has no `::finding::` lines | Captured raw in `codex-review-output.md`; Phase 7b shows it to Claude for manual triage |
 | Codex finds nothing | Output: "No adversarial finding." | Skip in Phase 7b; recorded in retrospective |

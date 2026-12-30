@@ -3955,7 +3955,7 @@
 
 ### [2026-12-18] Cloud session: no re-run of CI jobs, no GraphQL
 - **Mistake:** `gh api -X POST .../actions/runs/<id>/rerun-failed-jobs` returned `Resource not accessible by integration (HTTP 403)`. A pgTAP job failed on a runner port clash ("failed to bind host port 0.0.0.0:54324/tcp: address already in use") and could not start again from the session.
-- **Correction:** A merge of new main commits gave a real change and a new CI run. Do not push an empty commit.
+- **Correction:** A merge of new `main` commits started a new CI run. If `main` moved, merge it. If `main` did not move, push an empty commit.
 - **Rule:** In a cloud session, use REST for PRs, checks and reviews. Copy `dev-build-and-ship.js` to the scratchpad and add the cloud rules. Mark CodeRabbit optional only when the user approves it.
 ---
 

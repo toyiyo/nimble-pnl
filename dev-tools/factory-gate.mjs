@@ -21,6 +21,9 @@
  *   8. Uses the result of a step after an earlier step started again.
  *   9. Changes the step of a release and does not add the old step to the
  *      history, or gives the step `all` an end that is not correct.
+ *  10. Removes, moves or changes an old entry of the history, or writes a step,
+ *      a start or an end that is not correct. A PR can correct a bad value of
+ *      the base. A bad value of the base does not stop the mode `off`.
  *
  * A new function must have a new name. The gate compares the name with the
  * migrations of the base and with a list of the built-in names. The gate does
@@ -622,8 +625,11 @@ const stepsOf = (release) => [...historyOf(release), release];
 /** The last entry of the step `all` in the history. A rollback or the step `done` writes it. */
 const lastAll = (release) => historyOf(release).findLast((entry) => entry?.step === 'all');
 
-/** An end is good when it is a time and not later than now. */
-const isGoodEnd = (endedAt, now) => isTime(endedAt) && Date.parse(endedAt) <= now.getTime();
+/** A start or an end is good when it is a time and not later than now. */
+const isGoodTime = (time, now) => isTime(time) && Date.parse(time) <= now.getTime();
+
+/** The name of a history entry in a problem text. The first entry has the number 1. */
+const entryName = (entry, index) => `the history entry ${index + 1} (${entry?.step})`;
 
 /**
  * Find why the evidence of a step does not count. Return null when it counts.
@@ -701,11 +707,12 @@ const isOnForAll = (release) => ['all', 'done'].includes(release?.step);
 function isRollback(base, head, now) {
   if (!['first', 'record'].includes(head?.step) || head.started_at !== null) return false;
   const all = lastAll(head);
-  if (!all || head.history.at(-1) !== all || !isGoodEnd(all.ended_at, now)) return false;
+  if (!all || head.history.at(-1) !== all || !isGoodTime(all.ended_at, now)) return false;
   const end = Date.parse(all.ended_at);
   const baseEnd = lastAll(base)?.ended_at;
-  if (isGoodEnd(baseEnd, now) && end <= Date.parse(baseEnd)) return false;
-  return head.history.every((entry) => Date.parse(entry?.ended_at) <= end);
+  if (isGoodTime(baseEnd, now) && end <= Date.parse(baseEnd)) return false;
+  // `checkValues` finds an end that is not good.
+  return head.history.every((entry) => !isGoodTime(entry?.ended_at, now) || Date.parse(entry.ended_at) <= end);
 }
 
 function rollbackProblem(releasePath, base, now) {
@@ -714,17 +721,25 @@ function rollbackProblem(releasePath, base, now) {
     `${releasePath}: a rollback from the step ${base.step} must go back to an earlier step. ` +
     'In this file, write "step": "first", or "record" when a reminder was wrong. Write "started_at": null. ' +
     'Make "all" the last entry of "history", with the time of the rollback in "ended_at"' +
-    (isGoodEnd(baseEnd, now) ? `. This "ended_at" must be later than ${baseEnd}` : '')
+    (isGoodTime(baseEnd, now) ? `. This "ended_at" must be later than ${baseEnd}` : '')
   );
 }
 
-/** A rollback for all restaurants must also change the release file. */
-function checkRollback(releasePath, { readBase, readHead, now }) {
+/**
+ * A rollback for all restaurants must also change the release file. When the
+ * base has a step that is not known, the mode `off` is always possible. The mode
+ * `record` is possible only when the PR corrects the step.
+ */
+function checkRollback(releasePath, mode, { readBase, readHead, now }) {
   const text = readBase(releasePath);
   if (text === null) return [];
   const base = parseObject(text);
-  if (!STEPS.includes(base?.step)) return [`${releasePath}: the gate cannot read the step in the base`];
-  if (!isOnForAll(base) || isRollback(base, parseObject(readHead(releasePath)), now)) return [];
+  const head = parseObject(readHead(releasePath));
+  if (!STEPS.includes(base?.step)) {
+    if (isString(base?.step) && (mode === 'off' || STEPS.includes(head?.step))) return [];
+    return [`${releasePath}: the gate cannot read the step in the base`];
+  }
+  if (!isOnForAll(base) || isRollback(base, head, now)) return [];
   return [rollbackProblem(releasePath, base, now)];
 }
 
@@ -736,7 +751,7 @@ function checkModeChange(change, context) {
     const problems = checkDemoRestaurant(releasePath, restaurants.demo);
     if (problems.length > 0) return problems;
   }
-  if (change.mode !== 'on') return change.restaurantId === null ? checkRollback(releasePath, context) : [];
+  if (change.mode !== 'on') return change.restaurantId === null ? checkRollback(releasePath, change.mode, context) : [];
   if (!restaurants) return [`${releasePath}: the base has no release file with a demo and a first restaurant`];
   const steps = stepsBefore(change, restaurants);
   if (!steps) return [`${releasePath}: the base does not name the restaurant ${change.restaurantId}`];
@@ -852,13 +867,13 @@ function checkNewReleaseFile(path, { readHead, now }) {
   const release = parseObject(readHead(path));
   const demo = release?.restaurants?.demo;
   if (!isString(demo)) return [`${path}: the gate cannot read the demo restaurant`];
-  return [...checkDemoRestaurant(path, demo), ...checkEndOfAll(path, release, now)];
+  return [...checkDemoRestaurant(path, demo), ...checkEndOfAll(path, release, now), ...checkValues(path, null, release, now, false)];
 }
 
 /** The end of `all` shows which proof is old. Thus it must be correct. */
 function checkEndOfAll(path, release, now) {
   const all = lastAll(release);
-  if (!all || isGoodEnd(all.ended_at, now)) return [];
+  if (!all || isGoodTime(all.ended_at, now)) return [];
   return [`${path}: the last step all in the history must have an ended_at that is a time and not later than now`];
 }
 
@@ -878,22 +893,124 @@ function checkStepInHistory(path, base, head) {
 }
 
 /**
+ * Each entry of the base stays at the same place of the history, with the same
+ * step, the same start and an end that is not earlier. A PR can correct a step,
+ * a start or an end that is not good in the base.
+ */
+function checkKeptHistory(path, base, head, now) {
+  const history = historyOf(head);
+  const problems = [];
+  for (const [index, old] of historyOf(base).entries()) {
+    const entry = history[index];
+    const isCorrection = !STEPS.includes(old?.step) && STEPS.includes(entry?.step);
+    if (!entry || (entry.step !== old?.step && !isCorrection)) {
+      // The next entries can have only the same cause.
+      return [...problems, `${path}: a PR cannot remove, move or change ${entryName(old, index)} of the base`];
+    }
+    if (isGoodTime(old?.started_at, now) && !isSameTime(entry.started_at, old.started_at)) {
+      problems.push(startProblem(path, entry, index));
+    }
+    if (isGoodTime(old?.ended_at, now) && Date.parse(entry.ended_at) < Date.parse(old.ended_at)) {
+      problems.push(`${path}: ended_at of ${entryName(entry, index)} cannot be earlier than in the base`);
+    }
+  }
+  return problems;
+}
+
+const isSameTime = (a, b) => isTime(a) && Date.parse(a) === Date.parse(b);
+
+const startProblem = (path, entry, index) =>
+  `${path}: started_at of ${entryName(entry, index)} must be the started_at of the base`;
+
+/** The entry of the old step keeps the start that the step has in the base. */
+function checkMovedStart(path, base, head, now) {
+  const isMoved = STEPS.includes(base?.step) && base.step !== 'done' && head?.step !== base.step;
+  if (!isMoved || !isGoodTime(base.started_at, now)) return [];
+  const history = historyOf(head);
+  const entry = history.at(-1);
+  return isSameTime(entry?.started_at, base.started_at) ? [] : [startProblem(path, entry, history.length - 1)];
+}
+
+/**
+ * The steps start in the order of the history. Without this rule, a new entry
+ * with the start of an old entry makes the old result good again.
+ */
+function checkNewStarts(path, base, head, now) {
+  const oldSteps = stepsOf(base);
+  const history = historyOf(head);
+  return history.flatMap((entry, index) => {
+    const old = oldSteps[index];
+    const isOld = old?.step === entry?.step && old?.started_at === entry?.started_at;
+    if (isOld || !isGoodTime(entry?.started_at, now)) return [];
+    const start = Date.parse(entry.started_at);
+    const isLater = history.slice(0, index).every((earlier) => {
+      if (!isGoodTime(earlier?.started_at, now)) return true;
+      const earlierStart = Date.parse(earlier.started_at);
+      return earlier.step === entry.step ? earlierStart < start : earlierStart <= start;
+    });
+    return isLater ? [] : [`${path}: started_at of ${entryName(entry, index)} is not later than an earlier entry`];
+  });
+}
+
+/**
+ * Each step must be known, and each entry must have a good end. `checkEndOfAll`
+ * checks the end of the last `all`. A PR that sets the mode `off` can keep a bad
+ * value of the base.
+ */
+function checkValues(path, base, head, now, isOff) {
+  const canKeep = (old, entry, field) => isOff && Boolean(old) && old[field] === entry?.[field];
+  const problems = [];
+  if (!STEPS.includes(head?.step) && !canKeep(base, head, 'step')) {
+    problems.push(`${path}: the step ${head?.step} is not known`);
+  }
+  const all = lastAll(head);
+  for (const [index, entry] of historyOf(head).entries()) {
+    const old = historyOf(base)[index];
+    if (!STEPS.includes(entry?.step) && !canKeep(old, entry, 'step')) {
+      problems.push(`${path}: ${entryName(entry, index)} has a step that is not known`);
+    }
+    if (entry !== all && !isGoodTime(entry?.ended_at, now) && !canKeep(old, entry, 'ended_at')) {
+      problems.push(`${path}: ${entryName(entry, index)} must have an ended_at that is a time and not later than now`);
+    }
+  }
+  return problems;
+}
+
+/**
  * From `all` and `done`, a release file can go forward, or back to an earlier
  * step. A later PR must keep the end of `all`. It can only correct an end that is
  * not a time or is later than now.
  */
-function checkReleaseStep(path, base, head, now) {
+function checkReleaseStep(path, base, head, now, isOff) {
   const isStillAll = base?.step === 'all' && head?.step === 'all' && (base.started_at === null || isTime(head.started_at));
   if (isOnForAll(base) && head?.step !== 'done' && !isStillAll && !isRollback(base, head, now)) {
     return [rollbackProblem(path, base, now)];
   }
   const baseAll = lastAll(base);
   const headAll = lastAll(head);
-  const isEarlier = isGoodEnd(baseAll?.ended_at, now) && Date.parse(headAll?.ended_at) < Date.parse(baseAll.ended_at);
+  const isEarlier = isGoodTime(baseAll?.ended_at, now) && Date.parse(headAll?.ended_at) < Date.parse(baseAll.ended_at);
   if (baseAll && (!headAll || isEarlier)) {
     return [`${path}: a PR cannot remove the last step all from the history, or give it an earlier ended_at`];
   }
-  return [...checkEndOfAll(path, head, now), ...checkStepInHistory(path, base, head)];
+  const keepsBadEnd = isOff && Boolean(baseAll) && headAll.ended_at === baseAll.ended_at;
+  const endProblems = keepsBadEnd ? [] : checkEndOfAll(path, head, now);
+  const stepProblems = checkStepInHistory(path, base, head);
+  if (stepProblems.length > 0) return [...endProblems, ...stepProblems];
+  return [
+    ...endProblems,
+    ...checkKeptHistory(path, base, head, now),
+    ...checkMovedStart(path, base, head, now),
+    ...checkNewStarts(path, base, head, now),
+    ...checkValues(path, base, head, now, isOff),
+  ];
+}
+
+/** Find if a new migration of the PR sets the mode `off` for the feature of a release file. */
+function setsModeOff(releasePath, { files, readHead }) {
+  return files
+    .filter((file) => file.status !== 'D' && migrationTime(file.path))
+    .flatMap((file) => checkMigration(readHead(file.path) ?? '', { olderNames: () => new Set() }).modeChanges)
+    .some((change) => change.mode === 'off' && `${RELEASES}${change.feature}.json` === releasePath);
 }
 
 /**
@@ -914,7 +1031,7 @@ function checkReleaseFile(file, context) {
       const base = readRestaurants(baseText);
       const head = readRestaurants(headText);
       if (base && head && base.demo === head.demo && base.first === head.first) {
-        return checkReleaseStep(path, parseObject(baseText), parseObject(headText), now);
+        return checkReleaseStep(path, parseObject(baseText), parseObject(headText), now, setsModeOff(path, context));
       }
       return [`${path}: a PR cannot change the demo or the first restaurant`];
     });

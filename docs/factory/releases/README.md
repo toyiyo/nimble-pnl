@@ -27,11 +27,24 @@ goes there when `demo` starts. Until the file passes, `result` is `running` and
 
 `history` is in the order in which the steps started. The present step comes
 after it. The gate check reads this order: when an earlier step starts again, the
-results of the later steps are old. Add each new entry at the end. Do not remove
-an entry, and do not change the order.
+results of the later steps are old. Add each new entry at the end.
 
-A PR that changes `step` must add the old step at the end of `history`. The gate
-check refuses a PR that does not. `done` is the exception, because `all` is in
+The gate check compares `history` with the base in each PR, also when `step` does
+not change:
+
+- Each old entry stays at the same place, with the same `step` and the same
+  `started_at`. Its `ended_at` cannot become earlier. Its `result` can change.
+- A new `started_at` must not be before the start of an earlier entry. It must be
+  later than the start of an earlier entry of the same step.
+- Each `step` must be in the list above. Each `ended_at` must be a time that is
+  not later than now.
+- A PR can correct a bad value of the base: a `step` that is not in the list, or a
+  time that is `null`, is not a time or is later than now.
+- A bad value of the base does not stop a PR that sets the mode to `off`. Correct
+  the value in that PR or in the next one.
+
+A PR that changes `step` must add the old step at the end of `history`, with the
+`started_at` that it has in the base. The gate check refuses a PR that does not. `done` is the exception, because `all` is in
 `history` already.
 
 `ended_at` of the last `all` must be a time that is not later than now. A later

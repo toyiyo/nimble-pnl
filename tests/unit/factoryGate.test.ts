@@ -820,11 +820,6 @@ describe('evaluate: a rollback from all or after done', () => {
   describe.each(names)('from %s', (name) => {
     const base = BASES[name];
 
-    it('passes when the entry of all has no start time', () => {
-      const history = [...before, { ...rolledBack[rolledBack.length - 1], started_at: null }];
-      expect(rollBack(base, file('first', null, history))).toEqual([]);
-    });
-
     it.each(['first', 'record'])('passes a rollback to %s with no start time', (step) => {
       expect(rollBack(base, file(step, null, rolledBack))).toEqual([]);
     });
@@ -870,8 +865,66 @@ describe('evaluate: a rollback from all or after done', () => {
     });
   });
 
-  it.each(['{', '[]', '{}', file('al', null, [])])('fails when the gate cannot read the step of the base: %s', (base) => {
+  const allWithNoStart = { ...rolledBack[3], started_at: null };
+
+  it.each<[string, string]>([
+    ['all', BASES['all with no start time']],
+    ['done', file('done', null, [...before, { ...allWithNoStart, ended_at: '2027-01-02T15:20:00Z' }])],
+  ])('passes a rollback from %s when all has no start time in the base and in the head', (_name, base) => {
+    expect(rollBack(base, file('first', null, [...before, allWithNoStart]))).toEqual([]);
+  });
+
+  it.each(['all', 'done'])('fails a rollback from %s that removes the start time of all', (name) => {
+    const problems = rollBack(BASES[name], file('first', null, [...before, allWithNoStart]));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('started_at of the history entry 4 (all)');
+  });
+
+  it.each(['{', '[]', '{}'])('fails when the gate cannot read the step of the base: %s', (base) => {
     expect(rollBack(base, base)).toHaveLength(1);
+  });
+
+  // A bad value in the base must not stop a rollback.
+  describe('when the base has a step that is not known', () => {
+    const base = file('al', null, before);
+
+    it('passes the mode off, with a correction or without it', () => {
+      expect(rollBack(base, base)).toEqual([]);
+      expect(rollBack(base, file('first', null, before))).toEqual([]);
+      expect(rollBack(base, JSON.stringify({ ...JSON.parse(base), note: 'a' }))).toEqual([]);
+    });
+
+    it('fails the mode off when the PR writes a different step that is not known', () => {
+      expect(rollBack(base, file('alll', null, before))).toEqual([expect.stringContaining('the step alll is not known')]);
+    });
+
+    it('permits the mode record only with a correction', () => {
+      const record = modeChange(null, 'record');
+      expect(rollBack(base, base, record)).toHaveLength(1);
+      expect(rollBack(base, file('record', null, before), record)).toEqual([]);
+    });
+  });
+
+  describe('when an earlier entry of the base has a bad end', () => {
+    const bad = (endedAt: string | null) => [{ ...before[0], ended_at: endedAt as string }, ...before.slice(1)];
+
+    it.each([null, 'soon', '2027-01-02T16:00:01Z'])('passes a rollback from all or done with the end %s', (endedAt) => {
+      const head = file('first', null, [...bad(endedAt), rolledBack[3]]);
+      expect(rollBack(file('all', ALL_AT, bad(endedAt)), head)).toEqual([]);
+      const done = [...bad(endedAt), past('all', ALL_AT, '2027-01-02T15:20:00Z')];
+      expect(rollBack(file('done', null, done), head)).toEqual([]);
+      expect(rollBack(file('done', null, done), file('first', null, rolledBack))).toEqual([]);
+    });
+
+    it('fails a rollback that adds the bad end', () => {
+      const problems = rollBack(BASES.all, file('first', null, [...bad(null), rolledBack[3]]));
+      expect(problems).toEqual([expect.stringContaining('the history entry 1 (record) must have an ended_at')]);
+    });
+
+    it('passes the mode off when the base and the head have a bad end of all', () => {
+      const history = [...before, { ...rolledBack[3], ended_at: 'soon' }];
+      expect(rollBack(file('first', STARTED_AT, history), file('first', null, history))).toEqual([]);
+    });
   });
 
   it.each(['record', 'demo', 'first'])('passes a rollback from %s that keeps the step', (step) => {
@@ -949,6 +1002,117 @@ describe('evaluate: a rollback from all or after done', () => {
         expect(problems).toHaveLength(1);
         expect(problems[0]).toContain(`This "ended_at" must be later than ${end}`);
       }
+    });
+
+    describe('the history of the base stays', () => {
+      const [record, demo] = before;
+      const T = (time: string) => `2027-01-02T${time}:00Z`;
+      const replay = past('replay', '2026-12-29T18:00:00Z', '2026-12-29T18:00:00Z');
+      const record1 = past('record', T('10:00'), T('11:00'));
+      const demo1 = past('demo', T('11:00'), T('12:00'));
+      const first1 = past('first', T('12:00'), T('13:00'));
+      const record2 = past('record', T('13:00'), T('14:00'), 'running');
+      const demo2 = past('demo', T('14:00'), T('15:00'));
+      const cycle = [replay, record1, demo1, first1, record2];
+      const inDemo = file('demo', T('14:00'), cycle);
+
+      it('passes the next step with an honest history', () => {
+        expect(change(inDemo, file('first', null, [...cycle, demo2]))).toEqual([]);
+      });
+
+      it('fails the next step when the PR replaces an entry', () => {
+        const problems = change(inDemo, file('first', null, [...cycle.slice(0, 4), demo2, demo2]));
+        expect(problems).toContain(`${RELEASE}: a PR cannot remove, move or change the history entry 5 (record) of the base`);
+      });
+
+      it.each<[string, Step[], string]>([
+        ['removes the last entry', cycle.slice(0, 4), '5 (record)'],
+        ['removes an entry in the middle', [replay, record1, demo1, record2], '4 (first)'],
+        ['changes the order', [replay, record1, demo1, record2, first1], '4 (first)'],
+        ['changes a step', [replay, record1, demo1, first1, { ...record2, step: 'demo' }], '5 (record)'],
+        ['adds an entry before the others', [replay, ...cycle], '2 (record)'],
+        ['changes a start time', [...cycle.slice(0, 4), { ...record2, started_at: T('10:00') }], '5 (record)'],
+        ['removes a start time', [...cycle.slice(0, 4), { ...record2, started_at: null }], '5 (record)'],
+        ['gives an earlier end', [...cycle.slice(0, 4), { ...record2, ended_at: T('13:30') }], '5 (record)'],
+        ['removes an end', [...cycle.slice(0, 4), { ...record2, ended_at: null as unknown as string }], '5 (record)'],
+        ['gives an end later than now', [...cycle.slice(0, 4), { ...record2, ended_at: T('16:01') }], '5 (record)'],
+        ['has no history', [], '1 (replay)'],
+      ])('fails a PR that keeps the step and %s', (_name, history, entry) => {
+        const problems = change(inDemo, file('demo', T('14:00'), history));
+        expect(problems[0]).toContain(`the history entry ${entry}`);
+      });
+
+      it.each<[string, Step]>([
+        ['the result passed', { ...record2, result: 'passed' }],
+        ['the result rolled_back', { ...record2, result: 'rolled_back' }],
+        ['a later end', { ...record2, ended_at: T('15:00') }],
+        ['the same start in a different time zone', { ...record2, started_at: '2027-01-02T14:00:00+01:00' }],
+      ])('passes a PR that keeps the step and writes %s', (_name, entry) => {
+        expect(change(inDemo, file('demo', T('14:00'), [...cycle.slice(0, 4), entry]))).toEqual([]);
+      });
+
+      it.each<[string, Step, Step]>([
+        ['a start that is null', { ...record2, started_at: null }, record2],
+        ['a start that is not a time', { ...record2, started_at: 'soon' }, record2],
+        ['a start later than now', { ...record2, started_at: T('16:01') }, record2],
+        ['an end that is null', { ...record2, ended_at: null as unknown as string }, record2],
+        ['an end later than now', { ...record2, ended_at: T('16:01') }, record2],
+        ['a step that is not known', { ...record2, step: 'recrod' }, record2],
+      ])('permits a correction of %s', (_name, old, entry) => {
+        const history = (last: Step) => file('demo', T('14:00'), [...cycle.slice(0, 4), last]);
+        expect(change(history(old), history(entry))).toEqual([]);
+      });
+
+      it('fails when the entry of the old step has a different start time', () => {
+        for (const startedAt of [T('11:00'), null]) {
+          const head = file('first', null, [...cycle, { ...demo2, started_at: startedAt }]);
+          expect(change(inDemo, head)).toContain(
+            `${RELEASE}: started_at of the history entry 6 (demo) must be the started_at of the base`,
+          );
+        }
+      });
+
+      // The old record.json becomes good again when the last entry of record has the old start.
+      it.each<[string, string, string, Step[]]>([
+        ['a second new entry', inDemo, 'first', [...cycle, record1, demo2]],
+        ['a new entry and the same step', inDemo, 'demo', [...cycle, record1]],
+        ['the entry of a step with no start', file('record', null, cycle.slice(0, 4)), 'demo', [...cycle.slice(0, 4), record1]],
+        [
+          'an old entry with no start',
+          file('demo', T('14:00'), [...cycle.slice(0, 4), { ...record2, started_at: null }]),
+          'demo',
+          [...cycle.slice(0, 4), { ...record2, started_at: record1.started_at }],
+        ],
+      ])('fails a PR that writes an old start in %s', (_name, base, step, history) => {
+        const head = file(step, step === 'demo' ? T('14:00') : null, history);
+        const place = history.length === 7 ? 6 : history.length;
+        expect(change(base, head)).toContain(
+          `${RELEASE}: started_at of the history entry ${place} (record) is not later than an earlier entry`,
+        );
+      });
+
+      it('passes a new entry at the end when the step does not change', () => {
+        expect(change(inDemo, file('demo', T('14:00'), [...cycle, demo2]))).toEqual([]);
+      });
+
+      it.each<[string, string, string]>([
+        ['the present step', file('firsst', null, [record, demo]), 'the step firsst is not known'],
+        ['an entry', file('first', null, [{ ...record, step: 'recrod' }, demo]), 'the history entry 1 (recrod)'],
+        ['the end of an entry', file('first', null, [record, { ...demo, ended_at: 'soon' }]), 'the history entry 2 (demo)'],
+      ])('fails a new release file, and a PR that keeps it, with a bad value in %s', (_name, text, problem) => {
+        const added = run([{ status: 'A', path: RELEASE }], { head: { [RELEASE]: text } }).problems;
+        expect(added).toEqual([expect.stringContaining(problem)]);
+        const kept = JSON.stringify({ ...JSON.parse(text), note: 'a' });
+        expect(change(text, kept)).toEqual([expect.stringContaining(problem)]);
+      });
+
+      it('fails a PR that writes a step that is not known, and permits the correction', () => {
+        const good = file('first', null, [record, demo]);
+        const bad = file('firsst', null, [record, demo]);
+        expect(change(file('demo', null, [record]), bad)).toEqual([expect.stringContaining('the step firsst is not known')]);
+        expect(change(bad, good)).toEqual([]);
+        expect(change(bad, file('first', null, [record]))).toEqual([expect.stringContaining('the history entry 2 (demo)')]);
+      });
     });
 
     describe('a step cannot vanish', () => {

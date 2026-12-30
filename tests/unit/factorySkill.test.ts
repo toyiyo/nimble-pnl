@@ -165,8 +165,21 @@ describe('factory skill', () => {
     it('does an old gate check again before a merge', () => {
       expect(rules).toContain('gh api -X PUT repos/{owner}/{repo}/pulls/<number>/update-branch');
       expect(rules).toContain('gh api -X POST repos/{owner}/{repo}/actions/runs/<run id>/rerun');
-    // A cloud session has no GraphQL, so these commands fail there.
-    expect(rules).not.toMatch(/gh (pr|run) /);
+      // A cloud session has no GraphQL, so these commands fail there.
+      expect(rules).not.toMatch(/gh (pr|run) /);
+    });
+
+    it('reads all check runs, the commit statuses and the threads before a merge', () => {
+      expect(rules).toContain('gh api --paginate "repos/{owner}/{repo}/commits/<head commit>/check-runs?per_page=100"');
+      expect(rules).toContain('gh api "repos/{owner}/{repo}/commits/<head commit>/status?per_page=100"');
+      expect(rules).toContain('gh api "repos/{owner}/{repo}/pulls/<number>/ccr/review_threads"');
+    });
+
+    it('starts the check again without the permission to write to Actions', () => {
+      expect(rules).toContain('The run id is in `details_url`, after `/runs/`.');
+      expect(rules).toMatch(/HTTP 403, push an empty commit to the PR branch \(`git commit --allow-empty`\)/);
+      expect(rules).toMatch(/After a new check or a new commit, do this paragraph again/);
+      expect(rules).toContain('Merge the head commit that you read');
     });
 
     it('gives a PR with a protected path to the owner and does not copy the list', () => {
@@ -270,6 +283,13 @@ describe('factory skill', () => {
       expect(row).toContain('`started_at: null`');
       expect(row).toContain('](../../../docs/factory/releases/README.md#rollback)');
       expect(gates).toMatch(/1\. Read the step[^|]*After a rollback[^|]*2\. Read the counts/);
+    });
+
+    it('goes back to record when record fails while demo is the present step', () => {
+      const row = gates.match(/\| A written file fails[^|]*\|[^|]*\|/)?.[0] ?? '';
+      expect(row).toContain(
+        'When `record` fails while `demo` is the present step, set `step` to `record` and add `demo` to `history`',
+      );
     });
 
     it('goes back to an earlier step in a rollback from all or after done, as the gate does', () => {

@@ -36,12 +36,10 @@ decisions. Write all text in STE-aligned English ([STE100_STYLE.md](../../../doc
 To continue a feature, find the first stage that does not have its end
 condition. Check the condition in git and in production, not in a chat summary.
 
-After a start, a compaction or a crash, run
-[factory-next](../../../dev-tools/factory-next.mjs) first, if the plan exists:
-`node dev-tools/factory-next.mjs --plan <plan>`. Do the step that it prints. If
-the exit value is not 0, look at `git log origin/main..HEAD` and `git status`,
-and do not build committed work again. Do not ask the owner to continue. Push
-each fix immediately.
+After a start, a compaction or a crash, run [factory-next](../../../dev-tools/factory-next.mjs) first, if the
+plan exists: `node dev-tools/factory-next.mjs --plan <plan>`. Do the step that it prints. If the exit value is
+not 0, look at `git log origin/main..HEAD` and `git status`, and do not build committed work again. Do not ask
+the owner to continue. Push each fix immediately.
 
 After each clean task review, in each build route (`dev` also), push a record:
 a `git commit --allow-empty` with these two lines in the message:
@@ -86,27 +84,24 @@ failed check. If a check fails, change the feature and do the check again.
 
 ### Merge rules
 
-Claude merges only when all checks are green, all review threads are closed,
-the migration only adds, and the new behavior is `off`. Claude asks the owner
-about anything that deletes data, changes money, payroll or access rules, or
-costs money. Until the owner approves the rules for `main`, Claude asks before
-each merge. Claude never uses an administrator bypass. These rules apply to a
-factory feature only. For other work, the human merges.
+Claude merges only when all checks are green, all review threads are closed, the migration only adds, and the
+new behavior is `off`. Claude asks the owner about anything that deletes data, changes money, payroll or
+access rules, or costs money. Until the owner approves the rules for `main`, Claude asks before each merge.
+Claude never uses an administrator bypass. These rules apply to a factory feature only. For other work, the
+human merges.
 
-**Rollback.** A rollback question comes before all other work. Ask the owner
-immediately to approve the merge of the rollback PR. With the question, give the
-immediate stop: a manager setting, for one restaurant. For `punch_reminders`: in
-Settings, `Notifications`, `Time clock`, turn off `Email` and `Push` for
-`Late clock-in` and `Missed clock-out`.
+**Rollback.** A rollback question comes before all other work. Ask the owner immediately to approve the merge
+of the rollback PR. With the question, give the immediate stop: a manager setting, for one restaurant. For
+`punch_reminders`: in Settings, `Notifications`, `Time clock`, turn off `Email` and `Push` for `Late clock-in`
+and `Missed clock-out`.
 
-**Protected paths.** When a PR changes a protected path, the `factory-gate`
-check fails by design. Claude does not merge that PR. The owner merges it. The list
-is `PROTECTED_PATHS` in [factory-gate.mjs](../../../dev-tools/factory-gate.mjs).
-Do not put a protected path and a mode change in the same PR.
+**Protected paths.** When a PR changes a protected path, the `factory-gate` check fails by design. Claude does
+not merge that PR. The owner merges it. The list is `PROTECTED_PATHS` in
+[factory-gate.mjs](../../../dev-tools/factory-gate.mjs). Do not put a protected path and a mode change in the same PR.
 
-**Release PR.** A release PR changes only a mode, a release file or a gate file. For
-this PR, `factory-gate` replaces the condition "the new behavior is `off`". The check
-permits `record`. It permits `on` only with the gate files of the earlier steps.
+**Release PR.** A release PR changes only a mode, a release file or a gate file. For this PR, `factory-gate`
+replaces the condition "the new behavior is `off`". The check permits `record`. It permits `on` only with the
+gate files of the earlier steps.
 
 **Start time.** Before each merge of a release PR, compare `started_at` in
 `docs/factory/releases/<feature>.json` with `mode_since` from the report endpoint
@@ -115,16 +110,24 @@ permits `record`. It permits `on` only with the gate files of the earlier steps.
 - Compare the times as instants. `Z` and `+00:00` can show the same instant.
 - Do the check for the present step, and for each earlier step whose gate file
   the PR uses. After a rollback to `first`, the README gives the exception.
-- `started_at: null` is correct only while the time of the mode change is not
-  known: in the PR that changes the mode, and in a rollback. The step `done`
-  has no mode change, so it is `null` also.
+- `started_at: null` is correct only while the time of the mode change is not known: in the PR that changes
+  the mode, and in a rollback. The step `done` has no mode change, so it is `null` also.
 
-**The merge.** Read the head commit, the checks and the threads immediately
-before the merge. `gh api repos/{owner}/{repo}/commits/<head commit>/check-runs`
-gives the time and the id. If `main` moved, run `gh api -X PUT repos/{owner}/{repo}/pulls/<number>/update-branch`.
-A rerun uses the old `main`. If only the `factory-gate` check is older than 1 hour, run
-`gh api -X POST repos/{owner}/{repo}/actions/runs/<run id>/rerun`. After a new check,
-read the head commit again. Do not turn on auto-merge. Merge that commit only:
+**The merge.** Immediately before the merge, read the head commit, all check runs, the commit statuses and the
+threads. All checks must be green, and all threads closed. The `ccr` route operates only in a cloud session.
+
+```bash
+gh api --paginate "repos/{owner}/{repo}/commits/<head commit>/check-runs?per_page=100"
+gh api "repos/{owner}/{repo}/commits/<head commit>/status?per_page=100"
+gh api "repos/{owner}/{repo}/pulls/<number>/ccr/review_threads"
+```
+
+If `main` moved, run `gh api -X PUT repos/{owner}/{repo}/pulls/<number>/update-branch`. A rerun uses the old
+`main`. If only the `factory-gate` check is older than 1 hour, run
+`gh api -X POST repos/{owner}/{repo}/actions/runs/<run id>/rerun`. The run id is in `details_url`, after `/runs/`.
+If the rerun gives HTTP 403, push an empty commit to the PR branch (`git commit --allow-empty`). This starts all
+checks again. After a new check or a new commit, do this paragraph again from the start. Do not turn on
+auto-merge. Merge the head commit that you read:
 
 ```bash
 gh api -X PUT "repos/{owner}/{repo}/pulls/<number>/merge" \
@@ -182,18 +185,17 @@ A scheduled cloud session does this each day, also after `done`.
 5. Never change a count or a gate file by hand. The gate cannot find a false one.
 6. Do the action for the result.
 
-**Daily check.** In the step `all` and after `done`, ask the endpoint for the step
-`all`. Use a recent window of 24 hours or more and 31 days or less, not before
-`mode_since`. Before 24 hours, wait for the next run. Get `health_percent` from
-Grafana for the same window. Write no gate file, and do not run the script:
-`--step all` gives exit code 2. If the check passes in the step `all`, do stage 7.
+**Daily check.** In the step `all` and after `done`, ask the endpoint for the step `all`. Use a recent window
+of 24 hours or more and 31 days or less, not before `mode_since`. Before 24 hours, wait for the next run. Get
+`health_percent` from Grafana for the same window. Write no gate file, and do not run the script: `--step all`
+gives exit code 2. If the check passes in the step `all`, do stage 7.
 
 | Result | Action |
 |---|---|
 | Pass | Open the PR for the next step, with the gate files |
 | Only the records or the hours are too few | Do not commit the file. Do the gate again at the next run |
 | `secrets_ok` is `false` in the step `record` | Fix the secret and do the gate again. Do not roll back: `record` sends nothing |
-| A written file fails on the value of `wrong`, `max_rows_in_run`, `health_percent` or `secrets_ok`, or on the demo rule below | [Roll back](../../../docs/factory/releases/README.md#rollback): open a PR that sets the mode to `off`, with `started_at: null`. From `all` or `done`, also set `step` to `first`, or to `record` when `wrong` is more than 0. [Ask the owner immediately](#merge-rules). Fix the cause and start the present step again |
+| A written file fails on the value of `wrong`, `max_rows_in_run`, `health_percent` or `secrets_ok`, or on the demo rule below | [Roll back](../../../docs/factory/releases/README.md#rollback): open a PR that sets the mode to `off`, with `started_at: null`. From `all` or `done`, also set `step` to `first`, or to `record` when `wrong` is more than 0. [Ask the owner immediately](#merge-rules). Fix the cause and start the present step again. When `record` fails while `demo` is the present step, set `step` to `record` and add `demo` to `history` |
 | The daily check gives `wrong` more than 0, `max_rows_in_run` more than 20, `health_percent` less than 99, or `secrets_ok` `false` | Roll back as in the row above |
 | Any other failure: exit code 2, `no file written`, a missing field, an HTTP error or no Grafana data | Change no mode. Do not commit the file. Fix the input and do the gate again. If the error stays, tell the owner |
 
@@ -209,15 +211,13 @@ Grafana for the same window. Write no gate file, and do not run the script:
 - `record` and `demo` run at the same time. Start `demo` when `record` has its
   `started_at`. Then `record` is in `history`: do its gate also.
 - Before `first` or `all`, make a gate file again if `checked_at` or `window_end` is more than 48 hours old.
-- A demo needs exactly 3 records, with `sent` 3 and `no_channel` 0. With 0 to 2
-  records, do not roll back when only `records` and `sent` are too low. For another
-  failure (`wrong`, `no_channel`, `max_rows_in_run`, `health_percent`, `secrets_ok`),
-  do the action of the table. If `sent` is less than `records`, a message did not go
-  out or is in progress: do the gate again at the next run. After the third, make no
-  more demo shifts until `first` is on. A new file then also has 3, for 31 days
-  after `started_at` only. If a fourth occurs, end the window before it. Before
-  `first` is on, roll back `demo` when a message did not go out, when the 31 days
-  end, or when the end before the fourth is too old.
+- A demo needs exactly 3 records, with `sent` 3 and `no_channel` 0. With 0 to 2 records, do not roll back when
+  only `records` and `sent` are too low. For another failure (`wrong`, `no_channel`, `max_rows_in_run`,
+  `health_percent`, `secrets_ok`), do the action of the table. If `sent` is less than `records`, a message did
+  not go out or is in progress: do the gate again at the next run. After the third, make no more demo shifts
+  until `first` is on. A new file then also has 3, for 31 days after `started_at` only. If a fourth occurs,
+  end the window before it. Before `first` is on, roll back `demo` when a message did not go out, when the 31
+  days end, or when the end before the fourth is too old.
 
 ## Stage 7 - Demo and lessons
 

@@ -59,7 +59,10 @@
 -- When that function changes, change the two files also. The test
 -- supabase/tests/81_punch_reminder_gate_queries.test.sql compares the two.
 WITH params AS (
-  SELECT $1::timestamptz AS window_start, $2::timestamptz AS window_end, $3::text AS list
+  -- The output shows whole seconds. Thus the window has whole seconds too.
+  SELECT date_trunc('second', $1::timestamptz) AS window_start,
+         date_trunc('second', $2::timestamptz) AS window_end,
+         $3::text AS list
 ),
 restaurant AS (
   SELECT r.id, COALESCE(z.name, 'America/Chicago') AS tz

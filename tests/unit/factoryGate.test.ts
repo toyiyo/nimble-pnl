@@ -771,6 +771,199 @@ describe('evaluate: the start of the step', () => {
   });
 });
 
+// After a rollback from the step all, or after done, the old proof must not turn
+// the feature on again. The release file must go back to an earlier step.
+describe('evaluate: a rollback from all or after done', () => {
+  type Step = { step: string; started_at: string | null; ended_at?: string; result?: string };
+  const ROLLED_BACK_AT = '2027-01-02T15:30:00Z';
+  const past = (step: string, startedAt: string, endedAt: string, result = 'passed'): Step => ({
+    step,
+    started_at: startedAt,
+    ended_at: endedAt,
+    result,
+  });
+  const file = (step: string, startedAt: string | null, history: Step[]) =>
+    JSON.stringify({
+      feature: 'punch_reminders',
+      step,
+      started_at: startedAt,
+      restaurants: { demo: DEMO, first: FIRST },
+      history,
+    });
+  // The old `first` started at STARTED_AT, so the good `first.json` of the fixture is 1 hour old.
+  const ALL_AT = '2027-01-02T15:10:00Z';
+  const before = [
+    past('record', STARTED_AT, STARTED_AT),
+    past('demo', STARTED_AT, STARTED_AT),
+    past('first', STARTED_AT, ALL_AT),
+  ];
+  const rolledBack = [...before, past('all', ALL_AT, ROLLED_BACK_AT, 'rolled_back')];
+  const BASES: Record<string, string> = {
+    all: file('all', ALL_AT, before),
+    'all with no start time': file('all', null, before),
+    done: file('done', null, [...before, past('all', ALL_AT, '2027-01-02T15:20:00Z')]),
+  };
+  const names = Object.keys(BASES);
+
+  /** One PR with a mode change to `off` for all restaurants, and the release file `head`. */
+  const rollBack = (base: string, head: string, sql = modeChange(null, 'off')) =>
+    run(
+      [
+        { status: 'A', path: MIGRATION },
+        ...(head === base ? [] : [{ status: 'M', path: RELEASE }]),
+      ],
+      { base: { [RELEASE]: base }, head: { [RELEASE]: head, [MIGRATION]: sql } },
+    ).problems;
+
+  describe.each(names)('from %s', (name) => {
+    const base = BASES[name];
+
+    it.each(['first', 'record'])('passes a rollback to %s with no start time', (step) => {
+      expect(rollBack(base, file(step, null, rolledBack))).toEqual([]);
+    });
+
+    it.each<[string, string]>([
+      ['all is still the present step', file('all', null, rolledBack)],
+      ['done is still the present step', file('done', null, rolledBack)],
+      ['demo is the present step', file('demo', null, rolledBack)],
+      ['the present step has a start time', file('first', STARTED_AT, rolledBack)],
+      ['the history does not have the step all', file('first', null, before)],
+      ['all is not the last step of the history', file('first', null, [rolledBack[3], ...before])],
+      ['the end of all is not a time', file('first', null, [...before, past('all', ALL_AT, 'soon')])],
+      ['the end of all is later than now', file('first', null, [...before, past('all', ALL_AT, '2027-01-02T16:00:01Z')])],
+      ['the end of all is before the end of first', file('first', null, [...before, past('all', ALL_AT, '2027-01-02T15:09:59Z')])],
+    ])('fails when %s', (_name, head) => {
+      expect(rollBack(base, head)).toHaveLength(1);
+    });
+
+    it('tells what to write when the PR does not change the release file', () => {
+      const problems = rollBack(base, base);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain(RELEASE);
+      for (const text of ['"step": "first"', '"record" when a reminder was wrong', '"started_at": null', '"history"', '"all"', '"ended_at"']) {
+        expect(problems[0]).toContain(text);
+      }
+    });
+
+    it('fails when the PR deletes the release file', () => {
+      const result = run([{ status: 'A', path: MIGRATION }, { status: 'D', path: RELEASE }], {
+        base: { [RELEASE]: base },
+        head: { [MIGRATION]: modeChange(null, 'off') },
+      });
+      expect(result.ok).toBe(false);
+    });
+
+    it('also applies to the mode record for all restaurants', () => {
+      expect(rollBack(base, base, modeChange(null, 'record'))).toHaveLength(1);
+      expect(rollBack(base, file('record', null, rolledBack), modeChange(null, 'record'))).toEqual([]);
+    });
+
+    it('permits off for one restaurant', () => {
+      expect(rollBack(base, base, modeChange(OTHER, 'off'))).toEqual([]);
+    });
+  });
+
+  it.each(['{', '[]', '{}', file('al', null, [])])('fails when the gate cannot read the step of the base: %s', (base) => {
+    expect(rollBack(base, base)).toHaveLength(1);
+  });
+
+  it.each(['record', 'demo', 'first'])('passes a rollback from %s that keeps the step', (step) => {
+    const history = before.filter((entry) => entry.step !== step);
+    expect(rollBack(file(step, STARTED_AT, history), file(step, null, history))).toEqual([]);
+  });
+
+  describe('a PR that changes the release file only', () => {
+    const change = (base: string, head: string) =>
+      run([{ status: 'M', path: RELEASE }], { base: { [RELEASE]: base }, head: { [RELEASE]: head } }).problems;
+
+    it('passes the start time of all, and the step done', () => {
+      expect(change(BASES['all with no start time'], BASES.all)).toEqual([]);
+      expect(change(BASES.all, BASES.done)).toEqual([]);
+    });
+
+    it('fails when it removes the start time of all', () => {
+      expect(change(BASES.all, BASES['all with no start time'])).toHaveLength(1);
+    });
+
+    it('fails when done becomes all again', () => {
+      expect(change(BASES.done, BASES.all)).toHaveLength(1);
+    });
+
+    it.each<[string, Step[]]>([
+      ['removes all from the history', before],
+      ['gives all an earlier end', [...before, past('all', ALL_AT, ALL_AT)]],
+    ])('fails after a rollback when it %s', (_name, history) => {
+      expect(change(file('first', null, rolledBack), file('first', '2027-01-02T15:40:00Z', history))).toHaveLength(1);
+    });
+  });
+
+  describe('the next mode change', () => {
+    const turnOn = (restaurantId: string | null, base: string, head: Files, now = NOW) =>
+      evaluate({
+        ...input([{ status: 'A', path: MIGRATION }], { [RELEASE]: base }, { ...head, [MIGRATION]: modeChange(restaurantId, 'on') }),
+        now,
+      }).problems;
+
+    it('passes the old first.json before a rollback', () => {
+      expect(turnOn(null, file('first', STARTED_AT, before.slice(0, 2)), gateFiles('first'))).toEqual([]);
+    });
+
+    it.each<[string, string]>([
+      ['first with no start time', file('first', null, rolledBack)],
+      ['first with the old start time', file('first', STARTED_AT, rolledBack)],
+      ['record with no start time', file('record', null, rolledBack)],
+      ['record with a new start time', file('record', '2027-01-02T15:40:00Z', rolledBack)],
+      ['first with an end of all that is not a time', file('first', STARTED_AT, [...before, past('all', ALL_AT, 'soon')])],
+    ])('fails the old first.json when the present step is %s', (_name, base) => {
+      const problems = turnOn(null, base, gateFiles('first'));
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain(gatePath('first'));
+    });
+
+    // An owner can merge a rollback that has no release file.
+    it.each(['all', 'done'])('fails the old first.json when the base has the step %s', (name) => {
+      expect(turnOn(null, BASES[name], gateFiles('first'))).toHaveLength(1);
+    });
+
+    it('fails the old demo.json after a rollback to record', () => {
+      const problems = turnOn(FIRST, file('demo', null, [...rolledBack, past('record', '2027-01-02T15:40:00Z', NOW.toISOString())]), gateFiles('record', 'demo'));
+      expect(problems).toHaveLength(2);
+    });
+
+    it('fails the old demo.json with a new record.json', () => {
+      const start = '2027-01-02T15:40:00Z';
+      const end = '2027-01-03T15:40:00Z';
+      const record = JSON.stringify(gateResult('record', { window_start: start, window_end: end, checked_at: end }));
+      const head = { ...gateFiles('demo'), [gatePath('record')]: record };
+      const problems = turnOn(FIRST, file('record', start, rolledBack), head, new Date(end));
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain(gatePath('demo'));
+    });
+
+    // The proof of `record` and `demo` stays good when no reminder was wrong.
+    it('passes a new cycle after a rollback to first', () => {
+      expect(turnOn(FIRST, file('first', null, rolledBack), gateFiles('record', 'demo'))).toEqual([]);
+      const start = '2027-01-02T17:00:00Z';
+      const end = '2027-01-03T17:00:00Z';
+      const text = JSON.stringify(gateResult('first', { window_start: start, window_end: end, checked_at: end }));
+      const now = new Date('2027-01-03T18:00:00Z');
+      expect(turnOn(null, file('first', start, rolledBack), { [gatePath('first')]: text }, now)).toEqual([]);
+    });
+
+    it('passes a new cycle after a rollback to record', () => {
+      const start = '2027-01-02T17:00:00Z';
+      const end = '2027-01-03T17:00:00Z';
+      const now = new Date('2027-01-03T18:00:00Z');
+      const gate = (step: string) =>
+        JSON.stringify(gateResult(step, { window_start: start, window_end: end, checked_at: end }));
+      const head = Object.fromEntries(['record', 'demo', 'first'].map((step) => [gatePath(step), gate(step)]));
+      const record = past('record', start, start);
+      expect(turnOn(FIRST, file('demo', start, [...rolledBack, record]), head, now)).toEqual([]);
+      expect(turnOn(null, file('first', start, [...rolledBack, record, past('demo', start, start)]), head, now)).toEqual([]);
+    });
+  });
+});
+
 describe('evaluate: gate files', () => {
   const problemsFor = (file: string, text: string, status = 'A') =>
     run([{ status, path: file }], { base: { [RELEASE]: release() }, head: { [file]: text } }).problems;

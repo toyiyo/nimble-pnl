@@ -124,6 +124,10 @@ report. Replace `24h` with `window_end` minus `window_start`.
 
 No result is not 100. If the query shows no data, the check did not run.
 
+A cloud session reads this value through the Grafana connector. The owner adds that connector to the
+scheduled task. With no connector, the session does not write a value and the gate stays closed.
+A cloud clone is shallow. Before a gate command, run `git fetch --unshallow origin`.
+
 ## Cost
 
 Runs = probes x minutes. With 2 probes and one run each 60 seconds:

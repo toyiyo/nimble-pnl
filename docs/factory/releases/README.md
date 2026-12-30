@@ -16,6 +16,9 @@ Write ids only. The repository is public. Do not write a name or an email.
 A step with `result: "passed"` must have the file
 `docs/factory/gates/<feature>/<step>.json`.
 
+The step `done` changes no mode. Thus its `started_at` is `null`. The mode stays
+`on`, and the daily check of the step `all` continues.
+
 A step can go to `history` before its gate file passes. For example, `record`
 goes there when `demo` starts. Until the file passes, `result` is `running` and
 `ended_at` is the time of the move.
@@ -69,6 +72,29 @@ then cannot count evidence from before the rollback.
 To roll back a step in `history`, make it the present `step` again. Move the
 other step to `history`.
 
+### Rollback from `all` or after `done`
+
+Go back to an earlier step. `factory-gate` refuses a rollback that keeps `all` or
+`done`. In the same PR as the mode `off`, write this in the release file:
+
+1. Set `step` to `first`. If a reminder was wrong, set it to `record`.
+2. Set `started_at` to `null`.
+3. Make `all` the last entry of `history`. Set its `ended_at` to the time of the
+   rollback, not later than now. After `done`, `all` is there already: change its
+   `ended_at`. Keep this entry in each later PR.
+
+If `started_at` of `all` was `null`, read `mode_since` before the rollback, and
+write it in the entry. The entry must have a time.
+
+The gate then refuses the old `first.json`. After a rollback to `record`, it also
+refuses the old `record.json` and `demo.json`. Do each step again.
+
+After a rollback to `first`, the starts of `record` and `demo` stay good. Make
+their gate files again if they are more than 48 hours old. Their `mode_since` is
+`null` when their rows are `off`. Thus compare their `started_at` with the release
+file from before the rollback. If one of the two gates does not pass again, for
+example with too few records, set `step` to `record` in a new PR.
+
 ## The report endpoint
 
 The daily session has no access to the database. It reads the counts from the
@@ -82,9 +108,13 @@ Authorization: Bearer <FACTORY_REPORT_SECRET>
 
 | Parameter | Value |
 |-----------|-------|
-| `step` | `record`, `demo` or `first`. |
+| `step` | `record`, `demo`, `first` or `all`. |
 | `window_start`, `window_end` | ISO 8601 with `Z` or an offset. |
-| `restaurant_id` | Necessary for `demo` and `first`. Not permitted for `record`. |
+| `restaurant_id` | Necessary for `demo` and `first`. Not permitted for `record` and `all`. |
+
+The step `all` counts the reminders of all restaurants in the mode `on`. Its
+`mode_since` is the time of the row for all restaurants. The daily check uses this
+step in `all` and after `done`. It writes no gate file.
 
 Write `+` in an offset as `%2B`. `Z` needs no change.
 

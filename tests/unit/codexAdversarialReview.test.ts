@@ -12,6 +12,12 @@ const TOOLS = [
   'dirname', 'sort', 'head', 'tail', 'sed', 'tr', 'wc',
 ];
 
+// A cloud session can put a stand-in `rm` first on PATH. It does not work when it is the only `rm`.
+function realTool(tool: string): string {
+  const system = ['/bin', '/usr/bin'].map((dir) => path.join(dir, tool)).find((file) => existsSync(file));
+  return system ?? execFileSync('which', [tool], { encoding: 'utf8' }).trim();
+}
+
 const script = path.resolve('dev-tools/codex-adversarial-review.sh');
 
 describe('codex-adversarial-review.sh', () => {
@@ -49,8 +55,8 @@ describe('codex-adversarial-review.sh', () => {
     mkdirSync(bin);
     mkdirSync(temp);
     for (const tool of TOOLS) {
-    symlinkSync(execFileSync('which', [tool], { encoding: 'utf8' }).trim(), path.join(bin, tool));
-  }
+      symlinkSync(realTool(tool), path.join(bin, tool));
+    }
     git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
     git(root, 'clone', '-q', 'origin.git', 'repo');
     git(repo, 'commit', '-q', '--allow-empty', '-m', 'base');

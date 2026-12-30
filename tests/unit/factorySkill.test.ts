@@ -195,14 +195,14 @@ describe('factory skill', () => {
   });
 
   describe('gates', () => {
+    const source = read('dev-tools/factory-gate.mjs');
+    const limit = (name: string) => source.match(new RegExp(`^const ${name} = (\\d+);$`, 'm'))![1];
     let gates = '';
     beforeAll(() => {
       gates = flat(section(skill, 'Stage 6'));
     });
 
     it('gives the same age limit and demo count as the gate script', () => {
-      const source = read('dev-tools/factory-gate.mjs');
-      const limit = (name: string) => source.match(new RegExp(`^const ${name} = (\\d+);$`, 'm'))![1];
       expect(gates.match(/more than (\d+) hours old/)?.[1]).toBe(limit('MAX_AGE_HOURS'));
       expect(gates.match(/exactly (\d+) records/)?.[1]).toBe(limit('DEMO_RECORDS'));
     });
@@ -216,9 +216,45 @@ describe('factory skill', () => {
       expect(row).not.toMatch(/roll back/i);
     });
 
-    it('stops at the step all', () => {
-      expect(gates).toContain('The procedure stops at the step `all`');
-      expect(gates).toContain('`--step all` gives exit code 2');
+    it('continues the daily check in the step all and after done', () => {
+      expect(gates).not.toContain('The procedure stops');
+      const check = gates.match(/\*\*Daily check\.\*\*.*?(?=\| Result \|)/)?.[0] ?? '';
+      expect(check).toContain('In the step `all` and after `done`, ask the endpoint for the step `all`');
+      expect(check).toContain('24 hours or more and 31 days or less');
+      expect(check).toContain('not before `mode_since`');
+      expect(check).toContain('`health_percent` from Grafana for the same window');
+      expect(check).toContain('Write no gate file');
+      expect(check).toContain('do not run the script: `--step all` gives exit code 2');
+    });
+
+    it('rolls back on a failed daily check, with the limits of the gate script', () => {
+      const row = gates.match(/\| The daily check gives[^|]*\|[^|]*\|/)?.[0] ?? '';
+      expect(row).toContain('`wrong` more than 0');
+      expect(row.match(/`max_rows_in_run` more than (\d+)/)?.[1]).toBe(limit('MAX_ROWS_IN_RUN'));
+      expect(row.match(/`health_percent` less than (\d+)/)?.[1]).toBe(limit('MIN_HEALTH_PERCENT'));
+      expect(row).toContain('`secrets_ok` `false`');
+      expect(row).toMatch(/roll back/i);
+    });
+
+    it('uses the step all of the endpoint, not an id of zeros', () => {
+      const readme = read('docs/factory/releases/README.md');
+      expect(skill + readme).not.toContain('00000000-0000');
+      expect(flat(readme)).toContain('| `step` | `record`, `demo`, `first` or `all`. |');
+      expect(flat(readme)).toContain('Not permitted for `record` and `all`.');
+    });
+
+    it('hides no other failure of a demo with 0 to 2 records', () => {
+      const demo = gates.match(/- A demo needs exactly.*/)?.[0] ?? '';
+      expect(demo).toContain('do not roll back when only `records` and `sent` are too low');
+      const other = demo.match(/For another failure \(([^)]*)\), do the action of the table/)?.[1] ?? '';
+      expect([...other.matchAll(/`(\w+)`/g)].map((match) => match[1])).toEqual([
+        'wrong',
+        'no_channel',
+        'max_rows_in_run',
+        'health_percent',
+        'secrets_ok',
+      ]);
+      expect(demo).toContain('If `sent` is less than `records`, a message did not go out or is in progress');
     });
 
     it('does not roll back the step record for a missing secret', () => {
@@ -233,6 +269,26 @@ describe('factory skill', () => {
       expect(row).toContain('](../../../docs/factory/releases/README.md#rollback)');
       expect(gates).toMatch(/1\. Read the step[^|]*After a rollback[^|]*2\. Read the counts/);
     });
+
+    it('goes back to an earlier step in a rollback from all or after done, as the gate does', () => {
+      const row = gates.match(/\| A written file fails[^|]*\|[^|]*\|/)?.[0] ?? '';
+      expect(row).toContain(
+        'From `all` or `done`, also set `step` to `first`, or to `record` when `wrong` is more than 0.',
+      );
+      const rollback = flat(section(read('docs/factory/releases/README.md'), 'Rollback'));
+      expect(rollback).toContain('Set `step` to `first`. If a reminder was wrong, set it to `record`.');
+      expect(rollback).toContain('Make `all` the last entry of `history`.');
+      expect(rollback).not.toContain('makes `all` the present step again');
+    });
+  });
+
+  it('sets done only with a green check now, and keeps the daily session', () => {
+    const lessons = flat(section(skill, 'Stage 7'));
+    expect(lessons).toContain('the mode `on` for all restaurants');
+    expect(lessons).toContain('`health_percent` after the change is 99 or more');
+    expect(lessons).toContain('The alert query of the feature (`alert.yaml` in its folder of `ops/grafana/`) gives 1 now');
+    expect(lessons).toContain('The daily session continues with the daily check');
+    expect(lessons).not.toMatch(/stop the daily session/);
   });
 
   it('has an outcome template of one page with each section', () => {

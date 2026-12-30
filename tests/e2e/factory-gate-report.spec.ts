@@ -9,6 +9,7 @@
  * makes a random value. Without it, the test is skipped on a local machine.
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { generateTestUser } from '../helpers/e2e-supabase';
 import { getServiceRoleClient, readEnv } from '../helpers/e2e-service-role';
 
 const SECRET = process.env.FACTORY_REPORT_SECRET;
@@ -57,7 +58,7 @@ test.describe('factory-gate-report endpoint', () => {
     const row = must(
       await getServiceRoleClient()
         .from('restaurants')
-        .insert({ name: `E2E gate report ${label} ${Date.now()}` })
+        .insert({ name: generateTestUser(`gate-report-${label}`).restaurantName })
         .select('id')
         .single(),
       'insert restaurant'
@@ -69,7 +70,7 @@ test.describe('factory-gate-report endpoint', () => {
   /** One employee with one shift of eight hours from 12:00 UTC. */
   async function seedShift(restaurantId: string): Promise<{ shiftId: string; employeeId: string }> {
     const db = getServiceRoleClient();
-    const name = `Gate Person ${employeeNames.length} ${Date.now()}`;
+    const name = generateTestUser(`gate-person-${employeeNames.length}`).fullName;
     employeeNames.push(name);
     const employee = must(
       await db
@@ -205,7 +206,8 @@ test.describe('factory-gate-report endpoint', () => {
 
   test('gives 400 for a bad parameter', async ({ request }) => {
     const cases: Array<[Record<string, string>, string]> = [
-      [{ ...demoParams(), step: 'all' }, 'invalid_step'],
+      [{ ...demoParams(), step: 'replay' }, 'invalid_step'],
+      [{ ...demoParams(), step: 'all' }, 'invalid_restaurant_id'],
       [{ ...demoParams(), window_end: WINDOW.window_start }, 'invalid_window_end'],
       [{ step: 'demo', ...WINDOW }, 'invalid_restaurant_id'],
     ];

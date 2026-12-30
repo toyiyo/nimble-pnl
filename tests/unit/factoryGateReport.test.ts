@@ -119,6 +119,7 @@ describe('factory gate report: input', () => {
     ['window_end', { ...RECORD, window_end: '2026-12-30T00:00:00Z' }],
     ['window_end', { ...RECORD, window_end: '2027-01-30T00:00:01Z' }],
     ['restaurant_id', { ...RECORD, restaurant_id: DEMO }],
+    ['restaurant_id', { ...ON, step: 'all' }],
     ['restaurant_id', without(ON, 'restaurant_id')],
     ['restaurant_id', { ...ON, step: 'first', restaurant_id: 'x' }],
   ])('refuses a bad %s: %o', async (field, params) => {
@@ -146,6 +147,14 @@ describe('factory gate report: output', () => {
       p_restaurant_id: null,
       p_mode: 'record',
     });
+  });
+
+  it('reads all restaurants in mode on for the step all', async () => {
+    const { respond, fetchCounts, fetchModeRows } = setup();
+    const response = await respond(request({ ...RECORD, step: 'all' }));
+    expect(response.status).toBe(200);
+    expect(fetchCounts).toHaveBeenCalledWith(expect.objectContaining({ p_restaurant_id: null, p_mode: 'on' }));
+    expect(fetchModeRows).toHaveBeenCalledWith(null);
   });
 
   it.each(['demo', 'first'])('reads one restaurant in mode on for the step %s', async (step) => {
@@ -177,7 +186,8 @@ describe('factory gate report: output', () => {
     ['the restaurant has its own row', ON, [globalRow('record'), ownRow('on')], '2026-12-30T10:00:00Z'],
     ['the own row is off', ON, [globalRow('on'), ownRow('off')], null],
     ['only the global row is on', ON, [globalRow('on')], '2026-12-29T20:00:00Z'],
-    ['the nil id reads the null row for step all', { ...ON, step: 'first', restaurant_id: '00000000-0000-0000-0000-000000000000' }, [globalRow('on'), ownRow('off')], '2026-12-29T20:00:00Z'],
+    ['step all with a restaurant row', { ...RECORD, step: 'all' }, [globalRow('on'), ownRow('off')], '2026-12-29T20:00:00Z'],
+    ['step all with the global row in record', { ...RECORD, step: 'all' }, [globalRow('record'), ownRow('on')], null],
     ['only another restaurant is on', ON, [{ ...ownRow('on'), restaurant_id: OTHER }], null],
     ['step record with a restaurant row', RECORD, [globalRow('record'), ownRow('on')], '2026-12-29T20:00:00Z'],
   ])('gives mode_since when %s', async (_name, params, rows, expected) => {

@@ -15,6 +15,9 @@
  *   5. Uses a demo restaurant that is not on the demo list of this file.
  *   6. Adds or changes a gate file that has other data than the exact fields,
  *      or whose window does not start at the start of its step.
+ *   7. Rolls back from the step `all`, or after `done`, and does not go back to
+ *      the step `first` or `record`. The old proof must not turn the feature on
+ *      again.
  *
  * A new function must have a new name. The gate compares the name with the
  * migrations of the base and with a list of the built-in names. The gate does
@@ -615,6 +618,27 @@ function startedAtOf(release, step) {
   return history.findLast((entry) => entry?.step === step)?.started_at;
 }
 
+/** The last entry of the step `all` in the history. A rollback or the step `done` writes it. */
+function lastAll(release) {
+  const history = Array.isArray(release?.history) ? release.history : [];
+  return history.findLast((entry) => entry?.step === 'all');
+}
+
+/**
+ * A rollback from `all` makes the earlier proof old. After a rollback to
+ * `first`, the proof of `record` and `demo` stays good. After a rollback to
+ * `record`, no earlier proof is good: `record` then has a new start or no start.
+ */
+function isFromBeforeRollback(release, step) {
+  const all = lastAll(release);
+  if (!all) return false;
+  // An end that is not a time gives NaN, and then each start is old.
+  const isOld = (startedAt) => !(Date.parse(startedAt) >= Date.parse(all.ended_at));
+  if (!isOld(startedAtOf(release, step))) return false;
+  const recordStart = startedAtOf(release, 'record');
+  return step === 'first' || !isTime(recordStart) || !isOld(recordStart);
+}
+
 /**
  * A gate counts evidence from the start of its step only. The start comes from
  * the release file of the base, because the PR can change its own copy. A
@@ -622,8 +646,10 @@ function startedAtOf(release, step) {
  */
 function checkWindowStart({ step, window_start: windowStart, window_end: windowEnd }, releaseText) {
   if (step === 'replay') return [];
-  const startedAt = startedAtOf(parseObject(releaseText), step);
+  const release = parseObject(releaseText);
+  const startedAt = startedAtOf(release, step);
   if (!isTime(startedAt)) return [`the release file of the base gives no started_at for the step ${step}`];
+  if (isFromBeforeRollback(release, step)) return [`the step ${step} started before the end of the last step all`];
   const start = Date.parse(windowStart);
   const started = Date.parse(startedAt);
   const end = Date.parse(windowEnd);
@@ -651,17 +677,57 @@ function checkDemoRestaurant(releasePath, demo) {
   return [`${releasePath}: the demo restaurant ${demo} is not on the demo list`];
 }
 
-function checkModeChange(change, { readBase, readHead, now }) {
+const STEPS = ['replay', 'record', 'demo', 'first', 'all', 'done'];
+/** In these steps, the feature is on for all restaurants. */
+const isOnForAll = (release) => ['all', 'done'].includes(release?.step);
+
+/**
+ * After a rollback, an earlier step is the present step with no start time, and
+ * `all` is the last step of the history. Its end is the time of the rollback.
+ */
+function isRollback(release, now) {
+  if (!['first', 'record'].includes(release?.step) || release.started_at !== null) return false;
+  const all = lastAll(release);
+  if (!all || release.history.at(-1) !== all || !isTime(all.ended_at)) return false;
+  const end = Date.parse(all.ended_at);
+  return end <= now.getTime() && release.history.every((entry) => Date.parse(entry?.ended_at) <= end);
+}
+
+function rollbackProblem(releasePath, step) {
+  return (
+    `${releasePath}: a rollback from the step ${step} must go back to an earlier step. ` +
+    'In this file, write "step": "first", or "record" when a reminder was wrong. Write "started_at": null. ' +
+    'Make "all" the last entry of "history", with the time of the rollback in "ended_at"'
+  );
+}
+
+/** A rollback for all restaurants must also change the release file. */
+function checkRollback(releasePath, { readBase, readHead, now }) {
+  const text = readBase(releasePath);
+  if (text === null) return [];
+  const base = parseObject(text);
+  if (!STEPS.includes(base?.step)) return [`${releasePath}: the gate cannot read the step in the base`];
+  if (!isOnForAll(base) || isRollback(parseObject(readHead(releasePath)), now)) return [];
+  return [rollbackProblem(releasePath, base.step)];
+}
+
+function checkModeChange(change, context) {
+  const { readBase, readHead, now } = context;
   const releasePath = `${RELEASES}${change.feature}.json`;
   const restaurants = readRestaurants(readBase(releasePath));
   if (restaurants && change.restaurantId === restaurants.demo) {
     const problems = checkDemoRestaurant(releasePath, restaurants.demo);
     if (problems.length > 0) return problems;
   }
-  if (change.mode !== 'on') return [];
+  if (change.mode !== 'on') return change.restaurantId === null ? checkRollback(releasePath, context) : [];
   if (!restaurants) return [`${releasePath}: the base has no release file with a demo and a first restaurant`];
   const steps = stepsBefore(change, restaurants);
   if (!steps) return [`${releasePath}: the base does not name the restaurant ${change.restaurantId}`];
+  // The result of `first` turned the feature on already. It cannot do it again.
+  const base = parseObject(readBase(releasePath));
+  if (change.restaurantId === null && isOnForAll(base)) {
+    return [`${releasePath}: the step of the base is ${base.step}, so the result of first is not new`];
+  }
 
   const restaurantOfStep = { record: null, ...restaurants };
   return steps.flatMap((step) => {
@@ -771,9 +837,26 @@ function checkNewReleaseFile(path, { readHead }) {
   return checkDemoRestaurant(path, demo);
 }
 
-/** A PR can change a release file, but not its demo or its first restaurant. */
+/**
+ * From `all` and `done`, a release file can go forward, or back to an earlier
+ * step. A later PR must keep the end of `all`, because it shows which proof is old.
+ */
+function checkReleaseStep(path, base, head, now) {
+  const isStillAll = base?.step === 'all' && head?.step === 'all' && (base.started_at === null || isTime(head.started_at));
+  if (isOnForAll(base) && head?.step !== 'done' && !isStillAll && !isRollback(head, now)) {
+    return [rollbackProblem(path, base.step)];
+  }
+  const all = lastAll(base);
+  if (!all || Date.parse(lastAll(head)?.ended_at) >= Date.parse(all.ended_at)) return [];
+  return [`${path}: a PR cannot remove the last step all from the history, or give it an earlier ended_at`];
+}
+
+/**
+ * A PR can change a release file, but not its demo or its first restaurant. It
+ * can change the step `all` or `done` only as `checkReleaseStep` permits.
+ */
 function checkReleaseFile(file, context) {
-  const { readBase, readHead } = context;
+  const { readBase, readHead, now } = context;
   return touchedPaths(file)
     .filter((path) => path.startsWith(RELEASES) && path.endsWith('.json'))
     .flatMap((path) => {
@@ -782,9 +865,12 @@ function checkReleaseFile(file, context) {
         const isNew = path === file.path && file.status !== 'D';
         return isNew ? checkNewReleaseFile(path, context) : [];
       }
+      const headText = readHead(path);
       const base = readRestaurants(baseText);
-      const head = readRestaurants(readHead(path));
-      if (base && head && base.demo === head.demo && base.first === head.first) return [];
+      const head = readRestaurants(headText);
+      if (base && head && base.demo === head.demo && base.first === head.first) {
+        return checkReleaseStep(path, parseObject(baseText), parseObject(headText), now);
+      }
       return [`${path}: a PR cannot change the demo or the first restaurant`];
     });
 }
@@ -813,7 +899,8 @@ export function evaluate({ files, readBase, readHead, listBase, readAttributes, 
     ...checkReleaseFile(file, context),
     ...checkGateFile(file, context),
   ]);
-  return { ok: problems.length === 0, problems };
+  // The mode change and the release file can give the same rollback problem.
+  return { ok: problems.length === 0, problems: [...new Set(problems)] };
 }
 
 /**

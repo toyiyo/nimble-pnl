@@ -22,7 +22,7 @@
 \endif
 
 BEGIN;
-SELECT plan(60);
+SELECT plan(62);
 
 SET LOCAL role TO postgres;
 
@@ -215,6 +215,10 @@ SELECT is((SELECT max_rows_in_run FROM replay_all),
 SELECT is((SELECT jsonb_array_length(candidates) FROM replay_review), 12, 'the review list has only wrong and not known reminders');
 SELECT is((SELECT window_start || ' ' || window_end FROM replay_review), '2026-07-15T09:00:00Z 2026-07-16T09:00:00Z',
   'replay gives the window as ISO times');
+-- The runs start at the window start. Bounds at .5 would move each run by .5.
+CREATE TEMP TABLE replay_fraction AS EXECUTE replay('2026-07-15 15:05:00.5+00', '2026-07-15 15:05:00.5+00', 'all');
+SELECT is((SELECT to_jsonb(r) FROM replay_fraction r), (SELECT to_jsonb(r) FROM at_1 r),
+  'replay uses whole seconds for a window with a part of a second');
 SELECT is((SELECT ARRAY[mode, restaurant_id::text] FROM replay_review), ARRAY['replay', NULL], 'replay gives its own mode and no restaurant');
 SELECT ok((SELECT candidates::text !~* 'worker|@|gate (one|two|three)' FROM replay_all), 'the list has no name and no email');
 
@@ -299,10 +303,26 @@ SELECT is(public.punch_reminders_gate_report('2026-07-15 15:00+00', '2026-07-16 
 SELECT is(public.punch_reminders_gate_report('2026-07-15 15:00+00', '2026-07-16 15:00+00', pg_temp.rst(1), 'on'),
   (SELECT to_jsonb(g) - 'candidates' FROM gate_on g), 'the function agrees with the query for one restaurant');
 
-SELECT is(
-  public.punch_reminders_gate_report('2026-07-15 15:00:00.5+00', '2026-07-16 15:00:00.5+00', NULL, 'record'),
-  public.punch_reminders_gate_report('2026-07-15 15:00+00', '2026-07-16 15:00+00', NULL, 'record'),
-  'a window with a part of a second has the bounds and counts of whole seconds');
+-- A window with a part of a second. Two rows are 250 ms after the start, and one
+-- row is 250 ms after the end. Whole seconds count the two rows at the start.
+-- The bounds at .5 count the row at the end only.
+SELECT pg_temp.ledger(n, 'clock_in_employee', 'record', '2026-07-15 15:00:00.25+00', 'recorded')
+FROM generate_series(14, 15) AS n;
+SELECT pg_temp.ledger(12, 'clock_in_employee', 'record', '2026-07-16 15:00:00.25+00', 'recorded');
+CREATE TEMP TABLE gate_fraction AS
+  EXECUTE gate('2026-07-15 15:00:00.5+00', '2026-07-16 15:00:00.5+00', NULL, 'record');
+CREATE TEMP TABLE fraction_counts AS SELECT jsonb_build_object(
+  'mode', 'record', 'restaurant_id', NULL,
+  'window_start', '2026-07-15T15:00:00Z', 'window_end', '2026-07-16T15:00:00Z',
+  'records', 31, 'wrong', 4, 'not_known', 3, 'no_channel', 0, 'sent', 0, 'max_rows_in_run', 21) AS counts;
+SELECT is(public.punch_reminders_gate_report('2026-07-15 15:00:00.5+00', '2026-07-16 15:00:00.5+00', NULL, 'record'),
+  (SELECT counts FROM fraction_counts), 'the function uses whole seconds for a window with a part of a second');
+SELECT is((SELECT to_jsonb(g) - 'candidates' FROM gate_fraction g),
+  (SELECT counts FROM fraction_counts), 'the gate query uses whole seconds for a window with a part of a second');
+-- The next tests use the rows from before.
+DELETE FROM punch_reminders
+WHERE claimed_at IN ('2026-07-15 15:00:00.25+00', '2026-07-16 15:00:00.25+00');
+
 SELECT is(public.punch_reminders_gate_report('2026-07-14 15:00+00', '2026-07-15 15:00+00', NULL, 'record'),
   (SELECT to_jsonb(g) - 'candidates' FROM gate_empty g), 'the function agrees with the query for a window with no rows');
 SELECT ok(position(substring(:'gate_sql' FROM '\n  CROSS JOIN LATERAL \(\n    -- The punch conditions.*?\n  \) a\n')

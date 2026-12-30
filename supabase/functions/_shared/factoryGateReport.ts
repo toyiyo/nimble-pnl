@@ -55,7 +55,11 @@ const MODE_OF_STEP = new Map<string, GateCountsArgs['p_mode']>([
   ['record', 'record'],
   ['demo', 'on'],
   ['first', 'on'],
+  ['all', 'on'],
 ]);
+
+/** These steps count all restaurants. Thus they permit no restaurant id. */
+const GLOBAL_STEPS = new Set(['record', 'all']);
 
 /** The only fields of the query result that the response can hold. */
 const COUNT_FIELDS = [
@@ -89,7 +93,8 @@ function readTime(value: string | null): number {
 
 /** Read the query parameters. A string result is the name of the bad one. */
 function readInput(params: URLSearchParams): GateCountsArgs | string {
-  const mode = MODE_OF_STEP.get(params.get('step') ?? '');
+  const step = params.get('step') ?? '';
+  const mode = MODE_OF_STEP.get(step);
   if (!mode) return 'step';
   const windowStart = params.get('window_start');
   const windowEnd = params.get('window_end');
@@ -98,7 +103,7 @@ function readInput(params: URLSearchParams): GateCountsArgs | string {
   const length = readTime(windowEnd) - start;
   if (!(length > 0 && length <= MAX_WINDOW_MS)) return 'window_end';
   const restaurantId = params.get('restaurant_id');
-  const isValidId = mode === 'record' ? restaurantId === null : UUID.test(restaurantId ?? '');
+  const isValidId = GLOBAL_STEPS.has(step) ? restaurantId === null : UUID.test(restaurantId ?? '');
   if (!isValidId) return 'restaurant_id';
   return {
     p_window_start: windowStart as string,

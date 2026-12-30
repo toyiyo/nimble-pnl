@@ -645,8 +645,11 @@ function whyNotCounted(release, step) {
 
   // An earlier step that starts again makes the result of each later step old.
   // A step that is not in STEPS has the index -1, and is thus also earlier.
-  const earlier = steps.slice(index + 1).find((entry) => STEPS.indexOf(entry?.step) < STEPS.indexOf(step));
-  if (earlier) return `the result of the step ${step} is old, because the earlier step ${earlier?.step} started after it`;
+  // An entry can be null, so test the index and not the entry.
+  const earlier = steps.findIndex((entry, at) => at > index && STEPS.indexOf(entry?.step) < STEPS.indexOf(step));
+  if (earlier !== -1) {
+    return `the result of the step ${step} is old, because the earlier step ${steps[earlier]?.step} started after it`;
+  }
 
   // A step that starts after a rollback from `all` must not have its old start.
   // After a rollback to `first`, the results of `record` and `demo` stay good,
@@ -764,6 +767,13 @@ function checkModeChange(change, context) {
   const base = parseObject(readBase(releasePath));
   if (change.restaurantId === null && isOnForAll(base)) {
     return [`${releasePath}: the step of the base is ${base.step}, so the result of first is not new`];
+  }
+  // Without the step `all` in the release file, the next PR can use the result again.
+  const head = parseObject(readHead(releasePath));
+  if (change.restaurantId === null && (head?.step !== 'all' || head.started_at !== null)) {
+    return [
+      `${releasePath}: a PR that sets the mode on for all restaurants must write "step": "all" and "started_at": null, and move the step ${base.step} to the history`,
+    ];
   }
 
   const restaurantOfStep = { record: null, ...restaurants };
@@ -941,7 +951,8 @@ function checkMovedStart(path, base, head, now) {
 /**
  * The steps start in the order of the history, and the present step is the last.
  * Without this rule, a new entry or the present step with an old start makes the
- * old result good again. A PR can keep the present step of the base.
+ * old result good again. A PR can keep the present step of the base, but then a
+ * new entry cannot start later than that step.
  */
 function checkNewStarts(path, base, head, now) {
   const oldSteps = stepsOf(base);
@@ -950,8 +961,12 @@ function checkNewStarts(path, base, head, now) {
   return steps.flatMap((entry, index) => {
     const old = oldSteps[index];
     const isOld = old?.step === entry?.step && old?.started_at === entry?.started_at;
-    if (isOld || !isGoodTime(entry?.started_at, now)) return [];
-    const start = Date.parse(entry.started_at);
+    if (isOld) return [];
+    const start = Date.parse(entry?.started_at);
+    if (isSame && start > Date.parse(head.started_at)) {
+      return [`${path}: started_at of ${entryName(entry, index)} is later than the start of the present step (${head.step})`];
+    }
+    if (!isGoodTime(entry?.started_at, now)) return [];
     const isLater = steps.slice(0, index).every((earlier) => {
       if (!isGoodTime(earlier?.started_at, now)) return true;
       const earlierStart = Date.parse(earlier.started_at);
@@ -969,7 +984,7 @@ function checkNewStarts(path, base, head, now) {
  */
 function checkValues(path, base, head, now, isOff) {
   const canKeep = (old, entry, field) =>
-    isOff && (isObject(old) && isObject(entry) ? isSameValue(old[field], entry[field]) : old === entry);
+    isOff && (isObject(old) && isObject(entry) ? isSameValue(old[field], entry[field]) : isSameValue(old, entry));
   const problems = [];
   if (!STEPS.includes(head?.step) && !canKeep(base, head, 'step')) {
     problems.push(`${path}: the step ${head?.step} is not known`);

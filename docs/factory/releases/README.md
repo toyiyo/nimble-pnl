@@ -36,6 +36,7 @@ not change:
   `started_at`. Its `ended_at` cannot become earlier. Its `result` can change.
 - A new `started_at` must not be before the start of an earlier entry. It must be
   later than the start of an earlier entry of the same step.
+- A new entry must not start later than a present step that does not change.
 - Each `step` must be in the list above. Each `ended_at` must be a time that is
   not later than now.
 - A PR can correct a bad value of the base: a `step` that is not in the list, or a
@@ -55,7 +56,8 @@ later than now.
 
 1. The PR that changes the mode writes the new step with `started_at: null`.
    The time of the change is not known before the merge. In the same PR, move
-   the earlier step to `history`.
+   the earlier step to `history`. For all restaurants, the gate check refuses `on`
+   without `step: "all"` and `started_at: null` in that PR.
 2. After the deploy, read `mode_since` from the report endpoint. A second PR
    writes this value in `started_at`. `null` means that the mode did not change.
    Do not write another time.

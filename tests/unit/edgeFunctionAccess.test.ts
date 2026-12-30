@@ -110,6 +110,12 @@ const FUNCTIONS: Record<string, { kind: Kind; proof: RegExp; file?: string }> = 
   'toast-webhook': { kind: 'signed', proof: /computedSignature/ },
   'unsubscribe-email': { kind: 'signed', proof: /token/ },
   'send-push-notification': { kind: 'signed', proof: /Bearer \$\{serviceRoleKey\}/ },
+  // Read only. The caller sends the secret of the factory session.
+  'factory-gate-report': {
+    kind: 'signed',
+    proof: /isServiceRoleBearer\(req\.headers\.get\('Authorization'\), secret as string\);\s*if \(!isAllowed\) return [^;]*401/,
+    file: '_shared/factoryGateReport.ts',
+  },
 
   // Scheduled jobs
   'bank-reauth-notices': { kind: 'schedule', proof: /Unauthorized/ },

@@ -485,3 +485,15 @@ describe('broad staging', () => {
     }
   })
 })
+
+describe('dev-build-and-ship: no Codex review', () => {
+  it('reports the missing review to the fold and continues', async () => {
+    const run = await runWorkflow(BUILD_SCRIPT, { args: BASE_ARGS, onAgent: responder() })
+
+    expect(run.error).toBeNull()
+    expect(labelsOf(run)).toContain('ship')
+    const prompt = String(callNamed(run, 'fold-findings')?.prompt)
+    expect(prompt).toContain('"reviewer":"codex","status":"failed"')
+    expect(prompt).toContain('codex is not available')
+  })
+})

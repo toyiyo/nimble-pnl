@@ -187,7 +187,7 @@ files an earlier phase left modified. Explicit paths are what actually bound a c
 - Propose 2-3 approaches with trade-offs and recommendation
 - Reference any relevant lessons from Phase 0 in your proposals
 - Check the design against the `run-tla` trigger list (`.claude/skills/run-tla/SKILL.md`). If one trigger matches, model the design in TLA+ and put the TLC result in the design doc before approval.
-- Get design approval
+- Get design approval. In a `factory` run, the approved outcome page is this approval.
 - Write design doc to `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` and commit it on the feature branch
 
 **Skip condition:** None. Every task gets at least a brief design pass.
@@ -465,11 +465,14 @@ trained to tolerate as minor. Runs on the Max subscription at $0.
 dev-tools/codex-adversarial-review.sh main
 ```
 
-The script writes its output to `dev-tools/codex-review-output.md`.
+The script writes `dev-tools/codex-review-output.md` only after a review with
+output. In all other cases it prints `no review` and leaves no file. A missing
+file means that Codex gave no review. It does not mean "no findings".
 
 **Codex prerequisite:** `codex` CLI must be on PATH and the binary must
 launch (`codex --version`). If either fails, the script emits a
-`::skip::` line and exits 0. Adversarial review is **best-effort and
+`::skip::` line and `no review`, and exits 0. If `codex exec` fails or gives
+no output, the script prints `no review` and exits 1. Adversarial review is **best-effort and
 intermittent** on ChatGPT Plus plans — the five Claude reviewers
 (including the reliable ocr-rules reviewer) still run unconditionally.
 
@@ -715,7 +718,8 @@ from new commits on `main`, and on bot review comments that arrive after
    `address_comments=true`. The tool requires `address_comments` to equal
    `auto_fix`.
 4. Never turn on auto-merge. Do not use `mcp__ccd_pr__set_auto_merge`. The
-   human merges the PR.
+   human merges the PR. In a factory run only, the
+   [merge rules](../factory/SKILL.md#merge-rules) tell who merges.
 
 If the `mcp__ccd_pr__*` tools are not in the session (for example a
 terminal session), nothing watches the PR after the run. Use this

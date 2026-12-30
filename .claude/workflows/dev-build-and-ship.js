@@ -584,11 +584,11 @@ const reviewResults = await parallel([
   () =>
     codexAvailable
       ? runAgent(
-          envelope('PHASE 7a — Codex adversarial review. Run: bash dev-tools/codex-adversarial-review.sh main (it writes dev-tools/codex-review-output.md). If the output contains ::skip:: return status=completed with findings=[] (Codex unavailable). Otherwise parse dev-tools/codex-review-output.md into findings with severity.'),
+          envelope('PHASE 7a — Codex adversarial review. Run: bash dev-tools/codex-adversarial-review.sh main (it writes dev-tools/codex-review-output.md only after a review). If it prints "no review", exits with an error, or the file is missing, there is no review: return status=failed with findings=[] and the printed line as reason. That is NOT a result of no findings. Otherwise parse dev-tools/codex-review-output.md into findings with severity.'),
           { label: 'review:codex', phase: 'Review', schema: FINDINGS },
           { nullOnCrash: true },
         )
-      : Promise.resolve({ status: 'completed', findings: [] }),
+      : Promise.resolve({ status: 'failed', findings: [], reason: 'no review: codex is not available' }),
 ])
 
 // Visibility: a non-skippable Claude reviewer that returned null (both attempts
@@ -616,11 +616,15 @@ const DEFERRED = statusSchema(
   ['deferred'],
 )
 
+// No Codex review is not the same as no findings. The run continues and says so.
+const codexResult = reviewResults[REVIEWERS.length]
+if (codexResult?.status !== 'completed') log(`⚠️ Phase 7a: no Codex review this run — ${codexResult?.reason || 'the agent returned no result'}`)
+
 // 7b: fold findings (single agent holds all results) -> fix actionable critical/major.
 const reviewerNames = [...REVIEWERS.map((d) => d.key), 'codex']
 const foldInput = JSON.stringify(
   reviewResults
-    .map((r, i) => (r ? { reviewer: reviewerNames[i] || `#${i}`, status: r.status, findings: r.findings || [] } : null))
+    .map((r, i) => (r ? { reviewer: reviewerNames[i] || `#${i}`, status: r.status, reason: r.reason, findings: r.findings || [] } : null))
     .filter(Boolean),
 )
 const fold = await runAgent(
@@ -628,7 +632,7 @@ const fold = await runAgent(
     'PHASE 7b (Fold findings). Below is JSON with findings from all reviewers (5 Claude — security, performance, maintainability, sound-logic, ocr-rules — plus Codex). Deduplicate by file:line (keep highest severity, merge messages). For each critical/major finding that is an actionable bug/security/correctness issue: FIX it and commit ("fix(review): <area> — addresses <reviewer>"). ' +
       'MINOR/INFO findings: fix any that are trivially safe (one-line, mechanical, no behaviour change) in the same commit. For every minor/info finding you do NOT fix, you MUST return it in `deferred[]` with file, line, severity, message and a one-line reason. ' +
       'NEVER discard a finding silently — "CodeRabbit will catch it in 7c" is NOT a valid reason to drop one, because 7c reviews a different surface and regularly misses them. Anything omitted from both your fixes and `deferred[]` is lost.\n' +
-      'If a critical/major fix would require changing the approved design (' + ctx.designDocPath + '), return status=needs_human with details — do NOT improvise. After fixing, re-verify critical/security findings only. Also read dev-tools/codex-review-output.md if it exists.\n' +
+      'If a critical/major fix would require changing the approved design (' + ctx.designDocPath + '), return status=needs_human with details — do NOT improvise. After fixing, re-verify critical/security findings only. Also read dev-tools/codex-review-output.md if it exists (if it does not, Codex gave no review, which is not a result of no findings).\n' +
       // The design gate above is what this phase halts on, and the resolution is
       // always the same shape: the human amends the design to authorize the fix.
       // Appending the note changes the prompt, which is also what makes

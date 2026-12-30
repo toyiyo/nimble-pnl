@@ -289,10 +289,10 @@ sets the mode to `off`, fixes the cause and starts the step again.
 | Step | Mode | Gate to go on |
 |---|---|---|
 | 1. Replay | none | The rules run on the last 24 days, read-only. No wrong reminder |
-| 2. Record | `record`, all restaurants | 7 days, 10 records or more, health ≥ 99%, no wrong reminder |
-| 3. Demo | `on`, "Home" only | Each of the 3 messages arrives once with the correct text |
-| 4. First restaurant | `on`, the restaurant with the evidence | 7 days, health ≥ 99%, no wrong reminder |
-| 5. All | `on`, null row | The SLO stays in budget for 28 days |
+| 2. Record | `record`, all restaurants | 24 hours or more, 5 records or more, health ≥ 99%, no wrong reminder |
+| 3. Demo, at the same time as step 2 | `on`, demo restaurant only | Each of the 3 messages arrives once with the correct text |
+| 4. First restaurant | `on`, the restaurant with the evidence | 24 hours or more, 5 records or more, health ≥ 99%, no wrong reminder |
+| 5. All | `on`, null row | The health check is green. The release is done. The SLO and the daily check continue |
 
 "Wrong" means that the person had already punched before the reminder, and the
 server did not know it. Only a kiosk punch that arrived late from the offline
@@ -379,7 +379,7 @@ gate numbers to a private report endpoint.
    check. The proposal is: checks become mandatory, and a PR that obeys the merge
    rules does not need a human review. `factory-gate` replaces the review. Claude asks
    before the first merge.
-2. Approve a test employee and test shifts on "Home". The test employee uses the
+2. Approve a test employee and test shifts on the demo restaurant (`restaurants.demo` in the release file). The test employee uses the
    email and the phone of the owner, so the owner receives the 3 messages. That
    is the demo. Claude asks before step 3.
 

@@ -1,0 +1,21 @@
+# SLO: 99% of the checks of the punch reminder health endpoint pass in 28 days.
+# Do not add an "alerting" block. The only alert is in alert.yaml.
+apiVersion: slo.ext.grafana.app/v1alpha1
+kind: SLO
+metadata:
+  name: "" # Empty: Grafana makes the identifier.
+spec:
+  name: "Punch reminders health"
+  description: "99% of the health checks of punch reminders pass in 28 days. Feature key: punch_reminders."
+  query:
+    type: ratio
+    ratio:
+      successMetric:
+        prometheusMetric: probe_all_success_sum{job="punch-reminders-health"}
+      totalMetric:
+        prometheusMetric: probe_all_success_count{job="punch-reminders-health"}
+  objectives:
+    - value: 0.99
+      window: 28d
+  destinationDatasource:
+    uid: grafanacloud-prom

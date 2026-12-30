@@ -29,7 +29,9 @@
 -- one run. See section 7 of
 -- docs/superpowers/specs/2026-12-24-punch-reminders-design.md.
 WITH params AS (
-  SELECT $1::timestamptz AS window_start, $2::timestamptz AS window_end,
+  -- The output shows whole seconds. Thus the window has whole seconds too.
+  SELECT date_trunc('second', $1::timestamptz) AS window_start,
+         date_trunc('second', $2::timestamptz) AS window_end,
          $3::uuid AS restaurant_id, $4::text AS mode
 ),
 reminder AS (

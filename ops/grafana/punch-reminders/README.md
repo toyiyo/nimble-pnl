@@ -114,7 +114,8 @@ gcx resources delete alertrules/punch-reminders-health-proof
 ## Read `health_percent` for the factory gate
 
 The gate (`dev-tools/factory-gate-result.mjs`) takes `health_percent`, 0 to 100.
-Run this query on `grafanacloud-prom`. Replace `24h` with the gate window.
+Run this instant query on `grafanacloud-prom` at the time `window_end` of the
+report. Replace `24h` with `window_end` minus `window_start`.
 
 ```promql
 100 * sum(increase(probe_all_success_sum{job="punch-reminders-health"}[24h]))

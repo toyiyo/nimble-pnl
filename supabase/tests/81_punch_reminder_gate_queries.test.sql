@@ -7,15 +7,22 @@
 -- psql reads each query file into a variable, and PREPARE uses that text. The
 -- test thus runs the same text as the production check. `git rev-parse` finds
 -- the repository from each directory in it. A missing file gives an empty
--- text, and PREPARE then fails.
+-- text, and PREPARE then fails. In a Docker container there is no repository:
+-- run_tests.sh gives the two texts there as psql variables.
 --
 -- The queries read all restaurants. Thus the test compares all rows, and
 -- deletes the ledger rows inside its transaction. ROLLBACK restores all.
+\if :{?replay_sql}
+\else
 \set replay_sql `cat "$(git rev-parse --show-toplevel)/docs/factory/queries/punch-reminders-replay.sql"`
+\endif
+\if :{?gate_sql}
+\else
 \set gate_sql `cat "$(git rev-parse --show-toplevel)/docs/factory/queries/punch-reminders-gate.sql"`
+\endif
 
 BEGIN;
-SELECT plan(59);
+SELECT plan(60);
 
 SET LOCAL role TO postgres;
 
@@ -291,6 +298,11 @@ SELECT is(public.punch_reminders_gate_report('2026-07-15 15:00+00', '2026-07-16 
   (SELECT to_jsonb(g) - 'candidates' FROM gate_record g), 'the function agrees with the query for all restaurants');
 SELECT is(public.punch_reminders_gate_report('2026-07-15 15:00+00', '2026-07-16 15:00+00', pg_temp.rst(1), 'on'),
   (SELECT to_jsonb(g) - 'candidates' FROM gate_on g), 'the function agrees with the query for one restaurant');
+
+SELECT is(
+  public.punch_reminders_gate_report('2026-07-15 15:00:00.5+00', '2026-07-16 15:00:00.5+00', NULL, 'record'),
+  public.punch_reminders_gate_report('2026-07-15 15:00+00', '2026-07-16 15:00+00', NULL, 'record'),
+  'a window with a part of a second has the bounds and counts of whole seconds');
 SELECT is(public.punch_reminders_gate_report('2026-07-14 15:00+00', '2026-07-15 15:00+00', NULL, 'record'),
   (SELECT to_jsonb(g) - 'candidates' FROM gate_empty g), 'the function agrees with the query for a window with no rows');
 SELECT ok(position(substring(:'gate_sql' FROM '\n  CROSS JOIN LATERAL \(\n    -- The punch conditions.*?\n  \) a\n')

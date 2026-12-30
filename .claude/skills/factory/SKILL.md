@@ -61,7 +61,7 @@ a `git commit --allow-empty` with these two lines in the message:
 
 1. Run `dev`. It is a command, and it starts the
    [development-workflow](../development-workflow/SKILL.md) skill. The approved
-   outcome page replaces the approval of the plan.
+   outcome page replaces the approval of the design and of the plan.
 2. Put the new behavior behind a mode in `feature_releases`: `off`, `record` or
    `on`. No row means `off`. In `record`, the feature writes what it would do and
    sends nothing.
@@ -174,22 +174,18 @@ The Grafana API refused our tools. The owner makes the check from your values.
 
 ## Stage 6 - Gates
 
-A scheduled cloud session does this procedure each day. The procedure stops at
-the step `all`: `--step all` gives exit code 2. Then go to stage 7.
+A scheduled cloud session does this each day. The procedure stops at the step `all`:
+`--step all` gives exit code 2. Then go to stage 7.
 
 1. Read the step in the release file on `main`. If `started_at` is `null`, read
    the latest mode migration. After a mode change, do the second PR of stage 4.
-   After a rollback, fix the cause. Then do the two PRs of stage 4 again.
+   After a rollback, fix the cause and do the two PRs of stage 4 again.
 2. Read the counts from the endpoint. Start the window at `started_at`. The
    README gives the exception for a step older than 31 days.
 3. Add `health_percent` from Grafana to the counts. If the query gives no data,
    do not write 100 and do not run the script.
 4. Run the script. Exit code 0 is a pass. For another code, read the output:
-
-   ```bash
-   node dev-tools/factory-gate-result.mjs --feature <feature> --step <step> --counts <file>
-   ```
-
+   `node dev-tools/factory-gate-result.mjs --feature <feature> --step <step> --counts <file>`
 5. Never change a count or a gate file by hand. The gate cannot find a false one.
 6. Do the action for the result:
 
@@ -216,11 +212,12 @@ the step `all`: `--step all` gives exit code 2. Then go to stage 7.
   `window_end` is more than 48 hours old.
 - For the `mode_since` of `all`, ask for the step `first` with the restaurant id
   `00000000-0000-0000-0000-000000000000`. The endpoint then reads the null row.
-- A demo needs exactly 3 records, with `sent` 3 and `no_channel` 0. After
-  the third, make no more demo shifts until `first` is on. A new file then also
-  has 3, for 31 days after `started_at` only. If a fourth occurs, end the window
-  before it. Roll back `demo` when one of the 3 messages did not go out, when the
-  31 days end, or when the end before the fourth is too old.
+- A demo needs exactly 3 records, with `sent` 3 and `no_channel` 0. With 0 to 2
+  records the demo is in progress: do not roll back. After the third, make no
+  more demo shifts until `first` is on. A new file then also has 3, for 31 days
+  after `started_at` only. If a fourth occurs, end the window before it. Before
+  `first` is on, roll back `demo` when one of the 3 messages did not go out, when
+  the 31 days end, or when the end before the fourth is too old.
 
 ## Stage 7 - Demo and lessons
 
@@ -228,7 +225,9 @@ the step `all`: `--step all` gives exit code 2. Then go to stage 7.
 2. Make a demo page in `docs/factory/demos/`. Show the start value, the target,
    the present value, the gate results and the messages that people get.
 3. Tell the owner what changed for people, and how a manager stops it.
-4. Set the step to `done`. Stop the daily session of the feature.
+4. Make sure that production shows the mode `on` for all restaurants, and that
+   `health_percent` after the change is 99 or more. Then set the step to `done`
+   and stop the daily session of the feature.
 
 ## Owner decisions
 

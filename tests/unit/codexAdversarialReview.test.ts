@@ -6,6 +6,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 
+// The programs that the script and the stub use.
+const TOOLS = [
+  'bash', 'sh', 'git', 'rm', 'find', 'date', 'cat', 'mktemp', 'grep', 'mkdir', 'mv',
+  'dirname', 'sort', 'head', 'tail', 'sed', 'tr', 'wc',
+];
+
 const script = path.resolve('dev-tools/codex-adversarial-review.sh');
 
 describe('codex-adversarial-review.sh', () => {
@@ -16,7 +22,7 @@ describe('codex-adversarial-review.sh', () => {
   let output: string;
 
   const git = (cwd: string, ...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', ...args], { cwd, stdio: 'pipe' });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=1', ...args], { cwd, stdio: 'pipe' });
 
   /** A codex on PATH that answers --version and then does `exec`. */
   const stubCodex = (exec: string, version = 'exit 0') => {
@@ -25,12 +31,12 @@ describe('codex-adversarial-review.sh', () => {
     chmodSync(file, 0o755);
   };
 
-  // PATH holds no real codex: only the stub folder and the system folders.
+  // PATH holds the stub folder only. Thus a real codex in a system folder cannot run.
   const run = () => {
     const result = spawnSync('bash', [script, 'main'], {
       cwd: repo,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: temp },
+      env: { ...process.env, PATH: bin, TMPDIR: temp },
     });
     return { status: result.status, text: `${result.stdout}${result.stderr}` };
   };
@@ -42,7 +48,9 @@ describe('codex-adversarial-review.sh', () => {
     temp = path.join(root, 'tmp');
     mkdirSync(bin);
     mkdirSync(temp);
-    symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), path.join(bin, 'git'));
+    for (const tool of TOOLS) {
+    symlinkSync(execFileSync('which', [tool], { encoding: 'utf8' }).trim(), path.join(bin, tool));
+  }
     git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
     git(root, 'clone', '-q', 'origin.git', 'repo');
     git(repo, 'commit', '-q', '--allow-empty', '-m', 'base');

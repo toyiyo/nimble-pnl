@@ -635,6 +635,12 @@ describe('evaluate: release files', () => {
     expect(run([{ status: 'M', path: RELEASE }], { base, head }).problems).toEqual([]);
   });
 
+  it('does not read the README of the folder as a release file', () => {
+    const path = 'docs/factory/releases/README.md';
+    const result = run([{ status: 'M', path }], { base: { [path]: 'a' }, head: { [path]: 'b' } });
+    expect(result.problems).toEqual([]);
+  });
+
   it('passes a new release file with a demo restaurant on the demo list', () => {
     expect(run([{ status: 'A', path: RELEASE }], { head: base }).problems).toEqual([]);
   });
@@ -790,8 +796,8 @@ describe('evaluate: gate files', () => {
     ['text in restaurant_id', JSON.stringify(gateResult('record', { restaurant_id: 'x' }))],
     ['a different feature', JSON.stringify(gateResult('record', { feature: 'other' }))],
     ['a different step', JSON.stringify(gateResult('demo'))],
-    ['a field two times', good.replace('{', '{"wrong":"x",')],
-    ['the field __proto__', good.replace('{', '{"__proto__":{"a":"x"},')],
+    ['a field two times', `{"wrong":"x",${good.slice(1)}`],
+    ['the field __proto__', `{"__proto__":{"a":"x"},${good.slice(1)}`],
     ['no JSON object', '[]'],
     ['no JSON', `${good} x`],
   ])('fails a file with %s', (_name, text) => {
@@ -841,6 +847,7 @@ describe('evaluate: protected paths', () => {
     'dev-tools/lint-git.mjs',
     'docs/factory/queries/punch-reminders-gate.sql',
     'supabase/functions/_shared/factoryGateReport.ts',
+    'supabase/functions/_shared/punchRemindersHealth.ts',
     'supabase/functions/factory-gate-report/index.ts',
     'supabase/functions/_shared/cronAuth.ts',
     'supabase/functions/punch-reminders-health/index.ts',

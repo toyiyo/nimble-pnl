@@ -57,19 +57,25 @@ run_psql() {
 run_psql_file() {
     local file_path="$1"
     local filename=$(basename "$file_path")
+    # A container has no repository. Test 81 reads these two texts as variables.
+    local queries="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/docs/factory/queries"
+    local query_vars=(
+        -v "replay_sql=$(cat "$queries/punch-reminders-replay.sql")"
+        -v "gate_sql=$(cat "$queries/punch-reminders-gate.sql")"
+    )
     
     if command -v psql &> /dev/null; then
         # Use native psql
         PGPASSWORD=$DB_PASSWORD psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 -f "$file_path"
     elif [ -n "$SUPABASE_DB_CONTAINER" ]; then
         # Use Docker - pipe file content via stdin
-        docker exec -i "$SUPABASE_DB_CONTAINER" psql -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 < "$file_path"
+        docker exec -i "$SUPABASE_DB_CONTAINER" psql -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 "${query_vars[@]}" < "$file_path"
     else
         # Try to find Supabase container automatically
         local container=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E 'supabase_db_|supabase-db' | head -1)
         if [ -n "$container" ]; then
             SUPABASE_DB_CONTAINER="$container"
-            docker exec -i "$container" psql -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 < "$file_path"
+            docker exec -i "$container" psql -U $DB_USER -d $DB_NAME -v ON_ERROR_STOP=1 "${query_vars[@]}" < "$file_path"
         else
             echo -e "${RED}Error: psql not found and no Supabase Docker container detected${NC}"
             exit 1

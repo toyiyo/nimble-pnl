@@ -107,7 +107,9 @@ export function nextStep({ plan, ledger, records = [], commits, release }) {
 /**
  * Complete tasks from the records of this plan. The start commit of a record is
  * the record commit, because a squash merge can delete the commits in its text.
- * A squash message can hold the records of more than one commit and plan.
+ * A squash message can hold the records of more than one commit and plan. A
+ * complete line belongs to the last Factory-Plan line before it. A complete line
+ * with no Factory-Plan line before it does not count.
  */
 function gitRecords(planName) {
   let log;
@@ -125,7 +127,7 @@ function gitRecords(planName) {
   return log.split('\0').flatMap((entry) => {
     const [head, ...lines] = entry.trim().split('\n');
     const named = (line) => line.match(/^Factory-Plan: (.+)$/)?.[1].trim();
-    let plan = lines.map(named).find(Boolean);
+    let plan;
     return lines.flatMap((line) => {
       plan = named(line) ?? plan;
       const match = plan === planName && line.match(COMPLETE);

@@ -221,6 +221,11 @@ describe('the command', () => {
     expect(planOnly().stdout).toContain('next: task 1');
   });
 
+  it('does not count a complete line that comes before the plan line', () => {
+    record(done(1), header());
+    expect(planOnly().stdout).toContain('next: check 1');
+  });
+
   it('reads each record of one squash message', () => {
     record(
       '* chore: record task 1',

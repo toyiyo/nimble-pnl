@@ -7,6 +7,10 @@ name: Factory Gate
 # Do not run code from the PR head in this workflow. Do not add `ref` to the
 # checkout, and do not install packages. The gate reads the head as data, with
 # `git show`. With this event, a PR also cannot change the gate that checks it.
+#
+# GitHub blocks `pull_request_target` in a public repository by default. The run
+# then ends with `startup_failure`. An owner must add an Actions policy
+# (Settings, Actions, Policies) that allows this event for this file.
 
 on:
   pull_request_target:

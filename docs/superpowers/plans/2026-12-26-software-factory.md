@@ -31,7 +31,7 @@ Claude stops for these items only. Claude asks one time for each item, before th
 |---|---|
 | The first merge by Claude | Task 4, step 5 |
 | Branch rules for `main`: checks become mandatory, `factory-gate` replaces the human review for a PR that obeys the rules | The second merge by Claude |
-| A test employee and test shifts on "Home", with the owner's email and phone | Task 7, step 3 |
+| A test employee and test shifts on the demo restaurant (`restaurants.demo` in the release file), with the owner's email and phone | Task 7, step 3 |
 | Any Grafana or cloud session cost above the present plan | Task 3 or Task 4 |
 
 ## Review Focus
@@ -366,7 +366,7 @@ Give a fresh agent a plan with 2 small tasks in a temporary worktree. Stop it in
 
 - [ ] **Step 2: Gate for `record`.** Run the replay on the day of the change. When the window is 24 hours or more with 5 records or more, run Task 2 and save the result. Check that the production secrets for email and push exist. Read names only, never values.
 
-- [ ] **Step 3: Demo on "Home", at the same time as step 2.** Ask the owner for the test employee first. Set `on` for "Home" only. Expected: each of the 3 messages arrives one time with the correct text. Save the `demo` result with `records: 3`.
+- [ ] **Step 3: Demo on the demo restaurant, at the same time as step 2.** Ask the owner for the test employee first. Set `on` for the demo restaurant only. Expected: each of the 3 messages arrives one time with the correct text. Save the `demo` result with `records: 3`.
 
 - [ ] **Step 4: First restaurant.** Set `on` when the `record` and `demo` results pass. When the window is 24 hours or more with 5 records or more, save the `first` result.
 

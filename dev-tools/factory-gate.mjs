@@ -8,7 +8,8 @@
  *   1. Adds a migration with a statement that is not on the allow list, or
  *      changes an old migration. A new migration must also be the latest one,
  *      and git must not change its text in a checkout.
- *   2. Changes a protected path: this gate, money, access or payroll.
+ *   2. Changes a protected path: this gate, the source of the evidence, the
+ *      configuration of the deploy, money, access or payroll.
  *   3. Turns a feature on without the gate results that the step needs.
  *   4. Changes the demo or the first restaurant of a release.
  *   5. Uses a demo restaurant that is not on the demo list of this file.
@@ -71,6 +72,7 @@ const PROTECTED_PATHS = [
   '**/.gitattributes',
   // The source of the evidence: the counts, the health metric and the alert
   'supabase/functions/_shared/factoryGateReport.ts',
+  'supabase/functions/_shared/punchRemindersHealth.ts',
   'supabase/functions/factory-gate-report/**',
   'supabase/functions/_shared/cronAuth.ts',
   'supabase/functions/punch-reminders-health/**',
@@ -773,11 +775,11 @@ function checkNewReleaseFile(path, { readHead }) {
 function checkReleaseFile(file, context) {
   const { readBase, readHead } = context;
   return touchedPaths(file)
-    .filter((path) => path.startsWith(RELEASES))
+    .filter((path) => path.startsWith(RELEASES) && path.endsWith('.json'))
     .flatMap((path) => {
       const baseText = readBase(path);
       if (baseText === null) {
-        const isNew = path === file.path && file.status !== 'D' && path.endsWith('.json');
+        const isNew = path === file.path && file.status !== 'D';
         return isNew ? checkNewReleaseFile(path, context) : [];
       }
       const base = readRestaurants(baseText);

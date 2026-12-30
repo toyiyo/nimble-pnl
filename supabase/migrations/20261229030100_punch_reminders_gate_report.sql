@@ -16,7 +16,9 @@ SECURITY INVOKER
 SET search_path = public, pg_temp
 AS $function$
 WITH params AS (
-  SELECT p_window_start AS window_start, p_window_end AS window_end,
+  -- The output shows whole seconds. Thus the window has whole seconds too.
+  SELECT date_trunc('second', p_window_start) AS window_start,
+         date_trunc('second', p_window_end) AS window_end,
          p_restaurant_id AS restaurant_id, p_mode AS mode
 ),
 reminder AS (

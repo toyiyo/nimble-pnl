@@ -264,6 +264,16 @@ jobs:
         with:
           version: 2.65.5
 
+      # tests/e2e/factory-gate-report.spec.ts and the edge function read the
+      # same value. It is random for each run. `supabase start` gives
+      # supabase/functions/.env (git-ignored) to the edge runtime.
+      - name: Make the factory report test secret
+        run: |
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          echo "FACTORY_REPORT_SECRET=$secret" >> supabase/functions/.env
+          echo "FACTORY_REPORT_SECRET=$secret" >> "$GITHUB_ENV"
+
       - name: Start Supabase local database
         run: supabase start
 

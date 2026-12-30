@@ -117,3 +117,9 @@ The function refuses all requests until the secret has 32 characters or more.
 3. Give the same value to the environment of the daily session.
 
 Do not write the value in the repository, a PR, a log or a chat.
+
+## Let the gate run on GitHub (owner)
+
+The workflow `.github/workflows/factory-gate.yml` starts on `pull_request_target`. GitHub blocks this event in a public repository by default. A blocked run ends with `startup_failure`, and the check does not appear on the PR.
+
+An owner adds one Actions policy in Settings, Actions, Policies. The policy names the workflow file and the events that it can use. The gate reads the PR as data only. It does not run code from the PR.

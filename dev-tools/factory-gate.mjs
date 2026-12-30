@@ -18,6 +18,9 @@
  *   7. Rolls back from the step `all`, or after `done`, and does not go back to
  *      the step `first` or `record`. The old proof must not turn the feature on
  *      again.
+ *   8. Uses the result of a step after an earlier step started again.
+ *   9. Changes the step of a release and does not add the old step to the
+ *      history, or gives the step `all` an end that is not correct.
  *
  * A new function must have a new name. The gate compares the name with the
  * migrations of the base and with a list of the built-in names. The gate does
@@ -608,35 +611,45 @@ function readRestaurants(text) {
   return isString(demo) && isString(first) ? { demo, first } : null;
 }
 
-/**
- * The start of a step: from the release file itself for its present step, and
- * from its history for an earlier step.
- */
-function startedAtOf(release, step) {
-  if (release?.step === step) return release.started_at;
-  const history = Array.isArray(release?.history) ? release.history : [];
-  return history.findLast((entry) => entry?.step === step)?.started_at;
-}
+const STEPS = ['replay', 'record', 'demo', 'first', 'all', 'done'];
+
+/** The earlier steps of a release, in the order in which they started. */
+const historyOf = (release) => (Array.isArray(release?.history) ? release.history : []);
+
+/** All steps of a release: the history in order, then the present step. */
+const stepsOf = (release) => [...historyOf(release), release];
 
 /** The last entry of the step `all` in the history. A rollback or the step `done` writes it. */
-function lastAll(release) {
-  const history = Array.isArray(release?.history) ? release.history : [];
-  return history.findLast((entry) => entry?.step === 'all');
-}
+const lastAll = (release) => historyOf(release).findLast((entry) => entry?.step === 'all');
+
+/** An end is good when it is a time and not later than now. */
+const isGoodEnd = (endedAt, now) => isTime(endedAt) && Date.parse(endedAt) <= now.getTime();
 
 /**
- * A rollback from `all` makes the earlier proof old. After a rollback to
- * `first`, the proof of `record` and `demo` stays good. After a rollback to
- * `record`, no earlier proof is good: `record` then has a new start or no start.
+ * Find why the evidence of a step does not count. Return null when it counts.
  */
-function isFromBeforeRollback(release, step) {
+function whyNotCounted(release, step) {
+  const steps = stepsOf(release);
+  const index = steps.findLastIndex((entry) => entry?.step === step);
+  const startedAt = steps[index]?.started_at;
+  if (!isTime(startedAt)) return `the release file of the base gives no started_at for the step ${step}`;
+
+  // An earlier step that starts again makes the result of each later step old.
+  // A step that is not in STEPS has the index -1, and is thus also earlier.
+  const earlier = steps.slice(index + 1).find((entry) => STEPS.indexOf(entry?.step) < STEPS.indexOf(step));
+  if (earlier) return `the result of the step ${step} is old, because the earlier step ${earlier?.step} started after it`;
+
+  // A step that starts after a rollback from `all` must not have its old start.
+  // After a rollback to `first`, the results of `record` and `demo` stay good,
+  // but only when `record` has a start.
   const all = lastAll(release);
-  if (!all) return false;
+  const hasRecord = isTime(steps.findLast((entry) => entry?.step === 'record')?.started_at);
+  const mustStartAfterAll = all && (step === 'first' || !hasRecord || index > steps.lastIndexOf(all));
   // An end that is not a time gives NaN, and then each start is old.
-  const isOld = (startedAt) => !(Date.parse(startedAt) >= Date.parse(all.ended_at));
-  if (!isOld(startedAtOf(release, step))) return false;
-  const recordStart = startedAtOf(release, 'record');
-  return step === 'first' || !isTime(recordStart) || !isOld(recordStart);
+  if (mustStartAfterAll && !(Date.parse(startedAt) >= Date.parse(all.ended_at))) {
+    return `the step ${step} started before the end of the last step all`;
+  }
+  return null;
 }
 
 /**
@@ -647,9 +660,9 @@ function isFromBeforeRollback(release, step) {
 function checkWindowStart({ step, window_start: windowStart, window_end: windowEnd }, releaseText) {
   if (step === 'replay') return [];
   const release = parseObject(releaseText);
-  const startedAt = startedAtOf(release, step);
-  if (!isTime(startedAt)) return [`the release file of the base gives no started_at for the step ${step}`];
-  if (isFromBeforeRollback(release, step)) return [`the step ${step} started before the end of the last step all`];
+  const problem = whyNotCounted(release, step);
+  if (problem) return [problem];
+  const startedAt = stepsOf(release).findLast((entry) => entry?.step === step).started_at;
   const start = Date.parse(windowStart);
   const started = Date.parse(startedAt);
   const end = Date.parse(windowEnd);
@@ -677,27 +690,31 @@ function checkDemoRestaurant(releasePath, demo) {
   return [`${releasePath}: the demo restaurant ${demo} is not on the demo list`];
 }
 
-const STEPS = ['replay', 'record', 'demo', 'first', 'all', 'done'];
 /** In these steps, the feature is on for all restaurants. */
 const isOnForAll = (release) => ['all', 'done'].includes(release?.step);
 
 /**
  * After a rollback, an earlier step is the present step with no start time, and
- * `all` is the last step of the history. Its end is the time of the rollback.
+ * `all` is the last step of the history. Its end is the time of the rollback,
+ * and not an end that the base has already.
  */
-function isRollback(release, now) {
-  if (!['first', 'record'].includes(release?.step) || release.started_at !== null) return false;
-  const all = lastAll(release);
-  if (!all || release.history.at(-1) !== all || !isTime(all.ended_at)) return false;
+function isRollback(base, head, now) {
+  if (!['first', 'record'].includes(head?.step) || head.started_at !== null) return false;
+  const all = lastAll(head);
+  if (!all || head.history.at(-1) !== all || !isGoodEnd(all.ended_at, now)) return false;
   const end = Date.parse(all.ended_at);
-  return end <= now.getTime() && release.history.every((entry) => Date.parse(entry?.ended_at) <= end);
+  const baseEnd = lastAll(base)?.ended_at;
+  if (isGoodEnd(baseEnd, now) && end <= Date.parse(baseEnd)) return false;
+  return head.history.every((entry) => Date.parse(entry?.ended_at) <= end);
 }
 
-function rollbackProblem(releasePath, step) {
+function rollbackProblem(releasePath, base, now) {
+  const baseEnd = lastAll(base)?.ended_at;
   return (
-    `${releasePath}: a rollback from the step ${step} must go back to an earlier step. ` +
+    `${releasePath}: a rollback from the step ${base.step} must go back to an earlier step. ` +
     'In this file, write "step": "first", or "record" when a reminder was wrong. Write "started_at": null. ' +
-    'Make "all" the last entry of "history", with the time of the rollback in "ended_at"'
+    'Make "all" the last entry of "history", with the time of the rollback in "ended_at"' +
+    (isGoodEnd(baseEnd, now) ? `. This "ended_at" must be later than ${baseEnd}` : '')
   );
 }
 
@@ -707,8 +724,8 @@ function checkRollback(releasePath, { readBase, readHead, now }) {
   if (text === null) return [];
   const base = parseObject(text);
   if (!STEPS.includes(base?.step)) return [`${releasePath}: the gate cannot read the step in the base`];
-  if (!isOnForAll(base) || isRollback(parseObject(readHead(releasePath)), now)) return [];
-  return [rollbackProblem(releasePath, base.step)];
+  if (!isOnForAll(base) || isRollback(base, parseObject(readHead(releasePath)), now)) return [];
+  return [rollbackProblem(releasePath, base, now)];
 }
 
 function checkModeChange(change, context) {
@@ -831,24 +848,52 @@ function checkGateFile(file, { readBase, readHead }) {
 }
 
 /** The demo restaurant of a new release file must be on the demo list. */
-function checkNewReleaseFile(path, { readHead }) {
-  const demo = parseObject(readHead(path))?.restaurants?.demo;
+function checkNewReleaseFile(path, { readHead, now }) {
+  const release = parseObject(readHead(path));
+  const demo = release?.restaurants?.demo;
   if (!isString(demo)) return [`${path}: the gate cannot read the demo restaurant`];
-  return checkDemoRestaurant(path, demo);
+  return [...checkDemoRestaurant(path, demo), ...checkEndOfAll(path, release, now)];
+}
+
+/** The end of `all` shows which proof is old. Thus it must be correct. */
+function checkEndOfAll(path, release, now) {
+  const all = lastAll(release);
+  if (!all || isGoodEnd(all.ended_at, now)) return [];
+  return [`${path}: the last step all in the history must have an ended_at that is a time and not later than now`];
+}
+
+/**
+ * A PR that changes the step adds the step of the base to the history. Without
+ * this entry, an old result can become good again. `all` is in the history
+ * before the step `done`.
+ */
+function checkStepInHistory(path, base, head) {
+  if (!STEPS.includes(base?.step) || head?.step === base.step) return [];
+  const isDone = base.step === 'done';
+  const step = isDone ? 'all' : base.step;
+  const history = historyOf(head);
+  const isAdded = isDone || history.length > historyOf(base).length;
+  if (isAdded && history.at(-1)?.step === step) return [];
+  return [`${path}: a PR that changes the step must add the step ${step} of the base at the end of the history`];
 }
 
 /**
  * From `all` and `done`, a release file can go forward, or back to an earlier
- * step. A later PR must keep the end of `all`, because it shows which proof is old.
+ * step. A later PR must keep the end of `all`. It can only correct an end that is
+ * not a time or is later than now.
  */
 function checkReleaseStep(path, base, head, now) {
   const isStillAll = base?.step === 'all' && head?.step === 'all' && (base.started_at === null || isTime(head.started_at));
-  if (isOnForAll(base) && head?.step !== 'done' && !isStillAll && !isRollback(head, now)) {
-    return [rollbackProblem(path, base.step)];
+  if (isOnForAll(base) && head?.step !== 'done' && !isStillAll && !isRollback(base, head, now)) {
+    return [rollbackProblem(path, base, now)];
   }
-  const all = lastAll(base);
-  if (!all || Date.parse(lastAll(head)?.ended_at) >= Date.parse(all.ended_at)) return [];
-  return [`${path}: a PR cannot remove the last step all from the history, or give it an earlier ended_at`];
+  const baseAll = lastAll(base);
+  const headAll = lastAll(head);
+  const isEarlier = isGoodEnd(baseAll?.ended_at, now) && Date.parse(headAll?.ended_at) < Date.parse(baseAll.ended_at);
+  if (baseAll && (!headAll || isEarlier)) {
+    return [`${path}: a PR cannot remove the last step all from the history, or give it an earlier ended_at`];
+  }
+  return [...checkEndOfAll(path, head, now), ...checkStepInHistory(path, base, head)];
 }
 
 /**

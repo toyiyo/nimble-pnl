@@ -57,14 +57,15 @@ DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();`;
 
 /** A release file in which each step started before the window of `gateResult`. */
 const STARTED_AT = '2027-01-01T15:00:00Z';
-const release = (demo = DEMO, first = FIRST, step = 'record', startedAt: unknown = STARTED_AT) =>
+const release = (demo = DEMO, first = FIRST, step = 'first', startedAt: unknown = STARTED_AT) =>
   JSON.stringify({
     feature: 'punch_reminders',
     step,
     started_at: startedAt,
     restaurants: { demo, first },
+    // The history has the earlier steps only, in the order in which they started.
     history: ['record', 'demo', 'first']
-      .filter((name) => name !== step)
+      .slice(0, ['record', 'demo', 'first'].indexOf(step))
       .map((name) => ({ step: name, started_at: STARTED_AT, ended_at: STARTED_AT, result: 'passed' })),
   });
 
@@ -631,8 +632,9 @@ describe('evaluate: release files', () => {
   });
 
   it('passes a change to the step only', () => {
+    const demo = { [RELEASE]: release(DEMO, FIRST, 'demo') };
     const head = { [RELEASE]: release(DEMO, FIRST, 'first') };
-    expect(run([{ status: 'M', path: RELEASE }], { base, head }).problems).toEqual([]);
+    expect(run([{ status: 'M', path: RELEASE }], { base: demo, head }).problems).toEqual([]);
   });
 
   it('does not read the README of the folder as a release file', () => {
@@ -762,12 +764,12 @@ describe('evaluate: the start of the step', () => {
   });
 
   it('does not permit mode on with a window from before the step', () => {
-    const base = { [RELEASE]: release(DEMO, FIRST, 'record', '2027-01-02T00:00:00Z') };
+    const base = { [RELEASE]: release(DEMO, FIRST, 'demo', '2027-01-02T00:00:00Z') };
     const result = run([{ status: 'A', path: MIGRATION }], {
       base,
       head: { [MIGRATION]: modeChange(FIRST, 'on'), ...gateFiles('record', 'demo') },
     });
-    expect(result.problems).toEqual([BEFORE]);
+    expect(result.problems).toEqual([`${gatePath('demo')}: window_start is before the start of the step demo`]);
   });
 });
 
@@ -895,6 +897,87 @@ describe('evaluate: a rollback from all or after done', () => {
     ])('fails after a rollback when it %s', (_name, history) => {
       expect(change(file('first', null, rolledBack), file('first', '2027-01-02T15:40:00Z', history))).toHaveLength(1);
     });
+
+    const allUntil = (endedAt: unknown) => [...before, { ...past('all', ALL_AT, ''), ended_at: endedAt as string }];
+    const BAD_END = `${RELEASE}: the last step all in the history must have an ended_at that is a time and not later than now`;
+    const BAD_ENDS = [null, 'soon', '2027-01-02T16:00:01Z'];
+
+    it.each(BAD_ENDS)('fails the step done when the end of all is %s', (endedAt) => {
+      expect(change(BASES.all, file('done', null, allUntil(endedAt)))).toEqual([BAD_END]);
+    });
+
+    it.each(BAD_ENDS)('fails after a rollback when the end of all becomes %s', (endedAt) => {
+      expect(change(file('first', null, rolledBack), file('first', null, allUntil(endedAt)))).toEqual([BAD_END]);
+    });
+
+    it('fails a new release file with a bad end of all', () => {
+      const head = { [RELEASE]: file('done', null, allUntil(null)) };
+      expect(run([{ status: 'A', path: RELEASE }], { head }).problems).toEqual([BAD_END]);
+    });
+
+    describe.each(BAD_ENDS)('when the end of all in the base is %s', (endedAt) => {
+      it.each(['done', 'first'])('permits a correction in the step %s', (step) => {
+        expect(change(file(step, null, allUntil(endedAt)), file(step, null, rolledBack))).toEqual([]);
+      });
+
+      it('fails a PR that keeps the bad end', () => {
+        const history = allUntil(endedAt);
+        expect(change(file('first', null, history), file('first', '2027-01-02T15:40:00Z', history))).toEqual([BAD_END]);
+      });
+
+      it('fails a PR that removes all', () => {
+        const problems = change(file('first', null, allUntil(endedAt)), file('first', null, before));
+        expect(problems).toHaveLength(1);
+        expect(problems[0]).toContain('cannot remove the last step all');
+      });
+
+      it('permits a rollback from done with a good end', () => {
+        expect(rollBack(file('done', null, allUntil(endedAt)), file('first', null, rolledBack))).toEqual([]);
+      });
+    });
+
+    // The entry has the end of all from the step done, and not the time of the rollback.
+    it('fails a rollback from done that keeps the end of all', () => {
+      const end = '2027-01-02T15:20:00Z';
+      const head = file('first', null, allUntil(end));
+      for (const problems of [change(BASES.done, head), rollBack(BASES.done, head)]) {
+        expect(problems).toHaveLength(1);
+        expect(problems[0]).toContain(`This "ended_at" must be later than ${end}`);
+      }
+    });
+
+    describe('a step cannot vanish', () => {
+      const missing = (step: string) =>
+        `${RELEASE}: a PR that changes the step must add the step ${step} of the base at the end of the history`;
+      const [record, demo, first] = before;
+
+      it('passes when the PR adds the present step to the history', () => {
+        expect(change(file('record', STARTED_AT, []), file('demo', null, [record]))).toEqual([]);
+        expect(change(file('first', STARTED_AT, [record, demo]), file('record', null, before))).toEqual([]);
+      });
+
+      it.each<[string, Step[]]>([
+        ['adds no entry', before],
+        ['puts the entry in a different place', [record, ...before]],
+        ['removes the entries after an old entry of the step', [record]],
+        ['has no history', []],
+      ])('fails the change from record to first when the PR %s', (_name, history) => {
+        expect(change(file('record', null, before), file('first', null, history))).toEqual([missing('record')]);
+      });
+
+      it('fails the step done with no entry for all', () => {
+        expect(change(BASES.all, file('done', null, before))).toEqual([missing('all')]);
+      });
+
+      it('reads a history that is not a list as an empty history', () => {
+        const head = JSON.stringify({ ...JSON.parse(file('demo', null, [])), history: 'record' });
+        expect(change(file('record', null, []), head)).toEqual([missing('record')]);
+      });
+
+      it('passes a rollback from done, because all is in the history already', () => {
+        expect(change(BASES.done, file('record', null, rolledBack))).toEqual([]);
+      });
+    });
   });
 
   describe('the next mode change', () => {
@@ -918,6 +1001,48 @@ describe('evaluate: a rollback from all or after done', () => {
       const problems = turnOn(null, base, gateFiles('first'));
       expect(problems).toHaveLength(1);
       expect(problems[0]).toContain(gatePath('first'));
+    });
+
+    // A rollback before the step all leaves no entry for all in the history.
+    describe('after a rollback with no step all', () => {
+      const old = (step: string, earlier: string) =>
+        `${gatePath(step)}: the result of the step ${step} is old, because the earlier step ${earlier} started after it`;
+      const again = past('record', '2027-01-02T15:40:00Z', NOW.toISOString());
+
+      it('fails the old first.json after a rollback from first to record', () => {
+        expect(turnOn(null, file('record', null, before), gateFiles('first'))).toEqual([old('first', 'record')]);
+      });
+
+      it('fails the old first.json after the later steps', () => {
+        const base = file('demo', '2027-01-02T15:50:00Z', [...before, again]);
+        expect(turnOn(null, base, gateFiles('first'))).toEqual([old('first', 'record')]);
+      });
+
+      it('fails the old demo.json, and a gate file that a PR adds', () => {
+        const base = file('first', null, [...before, again]);
+        expect(turnOn(FIRST, base, gateFiles('record', 'demo'))).toContain(old('demo', 'record'));
+        const path = gatePath('demo');
+        const { problems } = run([{ status: 'A', path }], { base: { [RELEASE]: base }, head: gateFiles('demo') });
+        expect(problems).toEqual([old('demo', 'record')]);
+      });
+
+      it('passes the record and the demo result in the step demo', () => {
+        const history = [past('record', STARTED_AT, STARTED_AT, 'running')];
+        expect(turnOn(FIRST, file('demo', STARTED_AT, history), gateFiles('record', 'demo'))).toEqual([]);
+      });
+    });
+
+    it('fails the old demo.json after a rollback when record has no start time', () => {
+      const history = rolledBack.filter((entry) => entry.step !== 'record');
+      expect(turnOn(FIRST, file('first', null, history), gateFiles('record', 'demo'))).toContain(
+        `${gatePath('demo')}: the step demo started before the end of the last step all`,
+      );
+    });
+
+    it('fails the old record.json when record starts again after all with the old start time', () => {
+      expect(turnOn(FIRST, file('demo', null, [...rolledBack, before[0]]), gateFiles('record', 'demo'))).toContain(
+        `${gatePath('record')}: the step record started before the end of the last step all`,
+      );
     });
 
     // An owner can merge a rollback that has no release file.

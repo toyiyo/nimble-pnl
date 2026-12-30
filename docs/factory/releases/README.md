@@ -23,6 +23,19 @@ A step can go to `history` before its gate file passes. For example, `record`
 goes there when `demo` starts. Until the file passes, `result` is `running` and
 `ended_at` is the time of the move.
 
+`history` is in the order in which the steps started. The present step comes
+after it. The gate check reads this order: when an earlier step starts again, the
+results of the later steps are old. Add each new entry at the end. Do not remove
+an entry, and do not change the order.
+
+A PR that changes `step` must add the old step at the end of `history`. The gate
+check refuses a PR that does not. `done` is the exception, because `all` is in
+`history` already.
+
+`ended_at` of the last `all` must be a time that is not later than now. A later
+PR cannot make it earlier. A PR can correct a value that is not a time or is
+later than now.
+
 ## The rule for `started_at`
 
 1. The PR that changes the mode writes the new step with `started_at: null`.
@@ -69,8 +82,10 @@ statement with its id and `ON CONFLICT (feature_key, restaurant_id)`.
 The rollback PR also sets `started_at` to `null` in the release file. A gate
 then cannot count evidence from before the rollback.
 
-To roll back a step in `history`, make it the present `step` again. Move the
-other step to `history`.
+To roll back to a step in `history`, make it the present `step` again. Add the
+step that was present at the end of `history`, and keep the old entries. The gate
+check then refuses the old gate files of the steps after the new present step.
+Do those steps again.
 
 ### Rollback from `all` or after `done`
 
@@ -81,7 +96,8 @@ Go back to an earlier step. `factory-gate` refuses a rollback that keeps `all` o
 2. Set `started_at` to `null`.
 3. Make `all` the last entry of `history`. Set its `ended_at` to the time of the
    rollback, not later than now. After `done`, `all` is there already: change its
-   `ended_at`. Keep this entry in each later PR.
+   `ended_at` to this later time. The gate check refuses the old value. Keep this
+   entry in each later PR.
 
 If `started_at` of `all` was `null`, read `mode_since` before the rollback, and
 write it in the entry. The entry must have a time.

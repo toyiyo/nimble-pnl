@@ -134,7 +134,8 @@ You can also wait for the release. A small install loses nothing with this.
 
 ## The release migration
 
-When a feature passed its trial, one migration gives it to all installs:
+**The default of a released feature is `on`.** The trial is there to check the feature. When a feature passed
+its trial, one migration gives it to all installs:
 
 ```sql migration
 SELECT public.release_feature_to_all('<feature>');

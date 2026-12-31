@@ -48,9 +48,10 @@ The numbers of the gates do not change. The [guide](../../FEATURE_RELEASES.md) h
 
 ## punch_reminders
 
-The owner turned it on for all in the first install on 2026-12-31. That decision was not for new installs, so the release
-needs the approval of the owner. The repository has only the result of the step `replay`, and no gate file for `record`,
-`demo` or `first`. The migration changes a new install from `record` to `on`. An install that has `on` or `off` does not change.
+The owner turned it on for all in the first install on 2026-12-31. The owner then approved it for all installs: the
+trial is there to check a feature, and a feature that passed it is on by default. The repository has only the result of
+the step `replay`, and no gate file for `record`, `demo` or `first`. The migration changes a new install from `record`
+to `on`. An install that has `on` or `off` does not change.
 
 ## Migration 20261231040000
 

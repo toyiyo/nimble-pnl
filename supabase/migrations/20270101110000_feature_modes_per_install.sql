@@ -408,7 +408,7 @@ GRANT EXECUTE ON FUNCTION public.feature_gate(text, text, jsonb), public.set_fea
 -- 5. punch_reminders is on for all
 -- ---------------------------------------------------------------------------
 
--- The owner turned it on for all in the first install on 2026-12-31. That decision was
--- not for new installs, so this call needs the approval of the owner. The repository has
--- no gate file for it. An install that has on or off keeps its rows.
+-- The owner turned it on for all in the first install on 2026-12-31, and approved it for
+-- all installs: a feature that passed its trial is on by default. The repository has no
+-- gate file for it. An install that has on or off keeps its rows.
 SELECT public.release_feature_to_all('punch_reminders');

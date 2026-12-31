@@ -10,6 +10,7 @@ EasyShiftHQ is a comprehensive solution that helps restaurants track and analyze
 
 - **[Architecture & Technical Guidelines](ARCHITECTURE.md)** - Detailed technical documentation, design patterns, and best practices
 - **[Integration Patterns](INTEGRATIONS.md)** - Third-party integrations (banks, POS, AI), security, and performance
+- **[How We Release a Feature](docs/FEATURE_RELEASES.md)** - Feature modes (`off`, `record`, `on`), release steps, and the `factory-gate` check
 - **[Unit Conversions](docs/UNIT_CONVERSIONS.md)** - Recipe-to-inventory conversion system (critical for inventory accuracy)
 - **[Braintrust Telemetry](docs/BRAINTRUST_TELEMETRY.md)** - AI observability and telemetry setup
 - **[Grafana Faro](docs/GRAFANA_FARO.md)** - Frontend observability, error tracking, and performance monitoring
@@ -254,6 +255,12 @@ This ensures the app works on:
 4. **Vercel** deploys frontend with preview branch credentials
 5. **Test** on isolated environment (no production data affected)
 6. **Merge** → Changes deploy to production
+
+### Feature Releases
+
+A feature that acts without a person merges with the mode `off`. It then goes to `record`, a demo restaurant, one real restaurant, and all restaurants. A gate measures each step.
+
+The `factory-gate` check fails by design when a PR changes a protected path. The owner then reads the PR and decides. See [How We Release a Feature](docs/FEATURE_RELEASES.md).
 
 ### GitHub Actions
 

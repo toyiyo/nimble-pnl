@@ -4131,4 +4131,3 @@
 - **Mistake:** The first text said that an assistant "gets no more access than you have". `canUseTool` gives the sales tools to each connector role, also to a role whose menu has no sales page.
 - **Correction:** The page now names each kind of data. A unit test maps each connector tool to one line.
 - **Rule:** Check each sentence about access against the gate in `ai-execute-tool`. Do not write it from the design.
-

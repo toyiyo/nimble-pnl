@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ASSISTANT_GUIDES, CONNECTOR_READS, CONNECTOR_WRITES, forRole, type ConnectorGate } from '@/lib/connectorGuide';
+import { ASSISTANT_GUIDES, CONNECTOR_READS, CONNECTOR_WRITES, forRole } from '@/lib/connectorGuide';
 import { getArticleBySlug } from '@/lib/helpContent';
 import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Capability, Role } from '@/lib/permissions/types';
@@ -36,15 +36,18 @@ describe('the lists on the page and the connector', () => {
   });
 
   it('has the gate of the connector for each web tool', () => {
-    for (const { gate, tools } of CONNECTOR_WRITES) {
+    // The schedule line is one line for view:scheduling and view:payroll. These tools need the first one.
+    const scheduleReads = ['list_week_templates', 'get_week_template', 'list_shift_trades'];
+    for (const { gate, tools } of [...CONNECTOR_READS, ...CONNECTOR_WRITES]) {
       for (const tool of tools.filter((name) => name in WEB_TOOL_GATES)) {
         const real = WEB_TOOL_GATES[tool];
-        const expected: ConnectorGate = 'roles' in real
-          ? { kind: 'roles', roles: real.roles }
-          : { kind: 'capability', anyOf: [real.capability as Capability] };
-        expect(gate.kind, tool).toBe(expected.kind);
-        if (gate.kind === 'roles' && expected.kind === 'roles') expect([...gate.roles].sort()).toEqual([...expected.roles].sort());
-        if (gate.kind === 'capability' && expected.kind === 'capability') expect(gate.anyOf).toEqual(expected.anyOf);
+        if (scheduleReads.includes(tool)) {
+          expect(gate, tool).toMatchObject({ anyOf: expect.arrayContaining(['view:scheduling']) });
+        } else if ('roles' in real) {
+          expect(gate.kind === 'roles' && [...gate.roles].sort(), tool).toEqual([...real.roles].sort());
+        } else {
+          expect(gate, tool).toEqual({ kind: 'capability', anyOf: [real.capability] });
+        }
       }
     }
   });
@@ -80,6 +83,15 @@ describe('forRole', () => {
   it('gives a chef collaborator no change and no money line', () => {
     expect(textsFor(CONNECTOR_WRITES, 'collaborator_chef')).toEqual([]);
     expect(textsFor(CONNECTOR_READS, 'collaborator_chef').join()).not.toMatch(/Profit and loss|Schedules|Employees/);
+  });
+
+  it('shows no stock, recipe or food cost line to an accountant, because the table rules give no rows', () => {
+    expect(textsFor(CONNECTOR_READS, 'collaborator_accountant').join()).not.toMatch(/Stock|Recipes|Food cost|menu item/);
+  });
+
+  it('shows no food cost line to a role that get_kpis refuses', () => {
+    expect(textsFor(CONNECTOR_READS, 'collaborator_operations_manager').join()).not.toMatch(/Food cost/);
+    expect(canUseTool('get_kpis', 'collaborator_operations_manager')).toBe(false);
   });
 
   it('gives an accountant the journal entries only', () => {

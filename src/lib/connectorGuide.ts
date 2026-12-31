@@ -1,10 +1,13 @@
 import type { Capability } from '@/lib/permissions/types';
 
-/** Who can use a group of tools. ai-execute-tool makes the real decision. */
+/**
+ * Who gets data from a group of tools. ai-execute-tool and the table rules make
+ * the real decision. A role that can call a tool but gets no rows does not see the line.
+ */
 export type ConnectorGate =
-  | { kind: 'all'; except?: readonly string[] }
+  | { kind: 'all' }
   | { kind: 'roles'; roles: readonly string[] }
-  | { kind: 'capability'; anyOf: readonly Capability[] };
+  | { kind: 'capability'; anyOf: readonly Capability[]; except?: readonly string[] };
 
 export interface ConnectorToolGroup {
   text: string;
@@ -18,22 +21,29 @@ const EDIT_SCHEDULING: ConnectorGate = { kind: 'capability', anyOf: ['edit:sched
 
 export const CONNECTOR_READS: readonly (ConnectorToolGroup & { question?: string })[] = [
   {
-    text: 'Sales, the number of orders, and the items that you sold',
+    text: 'Sales and the number of orders',
     question: 'How many orders did we have last week, and what was the average order?',
     gate: { kind: 'all' },
-    tools: ['get_sales_summary', 'get_daily_sales_totals', 'get_item_sales'],
+    tools: ['get_sales_summary', 'get_daily_sales_totals'],
   },
+  { text: 'The sales of each menu item', gate: { kind: 'capability', anyOf: ['view:pos_sales'] }, tools: ['get_item_sales'] },
   {
-    text: 'Stock and recipes',
+    text: 'Stock',
     question: 'Which items are low on stock?',
-    gate: { kind: 'all' },
-    tools: ['get_inventory_status', 'get_inventory_transactions', 'get_recipe_analytics'],
+    gate: { kind: 'capability', anyOf: ['view:inventory'] },
+    tools: ['get_inventory_status', 'get_inventory_transactions'],
   },
   {
-    text: 'Food cost and profit. Labor cost shows only if you can see pay',
+    text: 'Recipes and their cost',
+    question: 'Which recipes have the lowest margin?',
+    gate: { kind: 'capability', anyOf: ['view:recipes'] },
+    tools: ['get_recipe_analytics'],
+  },
+  {
+    text: 'Food cost. Labor cost and profit show only if you can see pay',
     question: 'What was our food cost last month?',
-    // get_kpis is not for this role (canUseTool).
-    gate: { kind: 'all', except: ['collaborator_operations_manager'] },
+    // canUseTool refuses get_kpis for this role.
+    gate: { kind: 'capability', anyOf: ['view:inventory'], except: ['collaborator_operations_manager'] },
     tools: ['get_kpis'],
   },
   {
@@ -113,9 +123,9 @@ export function forRole<T extends ConnectorToolGroup>(
 ): T[] {
   if (!role) return [];
   return groups.filter(({ gate }) => {
-    if (gate.kind === 'all') return !gate.except?.includes(role);
+    if (gate.kind === 'all') return true;
     if (gate.kind === 'roles') return gate.roles.includes(role);
-    return gate.anyOf.some(hasCapability);
+    return !gate.except?.includes(role) && gate.anyOf.some(hasCapability);
   });
 }
 

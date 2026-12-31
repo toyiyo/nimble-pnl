@@ -57,8 +57,11 @@ test('import payroll, match the bank lines, and post the month end entry', async
 
   await page.getByRole('button', { name: 'Import payroll' }).click();
   const dialog = page.getByRole('dialog');
+  // The first import has no provider. The app remembers it for the later imports.
+  await dialog.getByRole('combobox', { name: 'Payroll provider' }).click();
+  await page.getByRole('option', { name: 'Gusto', exact: true }).click();
   await dialog.getByRole('button', { name: 'Journal file' }).click();
-  await dialog.getByLabel(/gusto payroll journal/i).setInputFiles(FILE);
+  await dialog.getByLabel(/payroll journal/i).setInputFiles(FILE);
   // No payroll request leaves the browser before the user decides on the label.
   await expect(dialog.getByText('Choose the departments')).toBeVisible();
   expect(sent.some((request) => request.includes('/rpc/import_payroll'))).toBe(false);
@@ -77,8 +80,9 @@ test('import payroll, match the bank lines, and post the month end entry', async
   // The same file again.
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Import payroll' }).click();
+  await expect(dialog.getByRole('combobox', { name: 'Payroll provider' })).toHaveText('Gusto');
   await dialog.getByRole('button', { name: 'Journal file' }).click();
-  await dialog.getByLabel(/gusto payroll journal/i).setInputFiles(FILE);
+  await dialog.getByLabel(/payroll journal/i).setInputFiles(FILE);
   await expect(dialog.getByText('This payroll is already in the books. There is no change.')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Post payroll' })).toHaveCount(0);
   await page.keyboard.press('Escape');

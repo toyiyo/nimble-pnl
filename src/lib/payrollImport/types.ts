@@ -1,3 +1,5 @@
+import type { PayrollProvider } from './providers';
+
 /**
  * The payroll shape that each adapter makes. It holds payroll totals and no
  * data about a person. The server refuses all other keys (`normalize_payroll`).
@@ -32,7 +34,9 @@ export interface PayrollDepartment extends PayrollAmounts {
 }
 
 export interface NormalizedPayroll {
-  provider: 'gusto';
+  provider: PayrollProvider;
+  /** The name of a provider that is not in the list. */
+  provider_name?: string;
   /** The id that the source gives. A file has none. */
   source_payroll_id?: string;
   run_type: RunType;

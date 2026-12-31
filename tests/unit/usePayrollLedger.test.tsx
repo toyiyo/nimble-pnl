@@ -6,9 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { parseGustoJournal } from '@/lib/payrollImport/gustoJournal';
+import { parsePayrollJournal } from '@/lib/payrollImport/payrollJournal';
 import {
   useImportPayroll,
+  useLastPayrollProvider,
   useMatchPayrollWithdrawal,
   useDeletePayrollDepartment,
   useOldPayrollLines,
@@ -27,6 +28,7 @@ import {
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc } }));
 
+const parseGustoJournal = (text: string) => parsePayrollJournal(text, { provider: 'gusto' });
 const CSV = readFileSync(path.resolve(__dirname, '../fixtures/gusto-payroll-journal.csv'), 'utf8');
 
 function setup() {
@@ -128,6 +130,24 @@ describe('usePayrollLedger', () => {
         'payroll-ledger', 'bank-transactions', 'bank-transaction-splits', 'income-statement', 'balance-sheet',
       ]));
     }
+  });
+
+  it('reads the last provider from the database, and null when there is none', async () => {
+    rpc.mockResolvedValue({ data: [{ provider: 'other', provider_name: 'Blue Harbor Pay' }], error: null });
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useLastPayrollProvider('r1'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual({ provider: 'other', provider_name: 'Blue Harbor Pay' }));
+    expect(rpc).toHaveBeenCalledWith('get_last_payroll_provider', { p_restaurant_id: 'r1' });
+    rpc.mockResolvedValue({ data: [], error: null });
+    const empty = renderHook(() => useLastPayrollProvider('r2'), { wrapper });
+    await waitFor(() => expect(empty.result.current.data).toBeNull());
+  });
+
+  it('asks for all bank lines only when the user wants them', async () => {
+    rpc.mockResolvedValue({ data: [], error: null });
+    const { wrapper } = setup();
+    renderHook(() => usePayrollWithdrawals('r1', 'p1', true), { wrapper });
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('suggest_payroll_withdrawals', { p_import_id: 'p1', p_show_all: true }));
   });
 
   it('calls the read function of each query', async () => {

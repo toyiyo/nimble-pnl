@@ -5,12 +5,14 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 
-import { fromGustoTotals, GUSTO_TOTALS, type GustoTotalField } from '@/lib/payrollImport/gustoTotals';
+import { fromPayrollTotals, PAYROLL_TOTALS, type PayrollTotalField } from '@/lib/payrollImport/payrollTotals';
+import { providerError, providerLabel, type ProviderChoice } from '@/lib/payrollImport/providers';
 import type { NormalizedPayroll } from '@/lib/payrollImport/types';
 
 import { INPUT_CLASS, LABEL_CLASS, PRIMARY_CLASS } from './styles';
 
 interface PayrollTotalsFormProps {
+  provider: ProviderChoice | null;
   isPending: boolean;
   onPayroll: (payroll: NormalizedPayroll) => void;
   onErrors: (errors: string[]) => void;
@@ -22,16 +24,22 @@ const DATES = [
   { key: 'check', label: 'Check date' },
 ] as const;
 
-export function PayrollTotalsForm({ isPending, onPayroll, onErrors }: PayrollTotalsFormProps) {
+export function PayrollTotalsForm({ provider, isPending, onPayroll, onErrors }: PayrollTotalsFormProps) {
+  const providerName = providerLabel(provider);
   const [dates, setDates] = useState({ start: '', end: '', check: '' });
   const [offCycle, setOffCycle] = useState(false);
   const [payrollId, setPayrollId] = useState('');
-  const [totals, setTotals] = useState<Partial<Record<GustoTotalField, string>>>({});
+  const [totals, setTotals] = useState<Partial<Record<PayrollTotalField, string>>>({});
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const { payroll, errors } = fromGustoTotals({
-      payroll_uuid: payrollId,
+    if (!provider) {
+      onErrors([providerError(provider) ?? '']);
+      return;
+    }
+    const { payroll, errors } = fromPayrollTotals({
+      ...provider,
+      payroll_id: payrollId,
       off_cycle: offCycle,
       check_date: dates.check,
       pay_period: { start_date: dates.start, end_date: dates.end },
@@ -44,7 +52,7 @@ export function PayrollTotalsForm({ isPending, onPayroll, onErrors }: PayrollTot
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
       <p className="text-[13px] text-muted-foreground">
-        Copy the totals of the processed payroll from Gusto. Gusto calculates the taxes.
+        Copy the totals from the report of the processed payroll. Your provider calculates the taxes.
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {DATES.map(({ key, label }) => (
@@ -70,7 +78,7 @@ export function PayrollTotalsForm({ isPending, onPayroll, onErrors }: PayrollTot
         <Label htmlFor="payroll-off-cycle" className="text-[14px] text-foreground">Off-cycle payroll</Label>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {GUSTO_TOTALS.map(({ field, label, required }) => (
+        {PAYROLL_TOTALS.map(({ field, label, required }) => (
           <div key={field} className="space-y-1.5">
             <Label htmlFor={`payroll-${field}`} className="text-[13px] text-foreground">
               {label}
@@ -89,7 +97,7 @@ export function PayrollTotalsForm({ isPending, onPayroll, onErrors }: PayrollTot
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="payroll-id" className="text-[13px] text-foreground">
-          Gusto payroll id<span className="text-muted-foreground"> (optional)</span>
+          {providerName ? `${providerName} payroll id` : 'Payroll id'}<span className="text-muted-foreground"> (optional)</span>
         </Label>
         <Input
           id="payroll-id"
@@ -100,7 +108,7 @@ export function PayrollTotalsForm({ isPending, onPayroll, onErrors }: PayrollTot
           className={INPUT_CLASS}
         />
         <p id="payroll-id-help" className="text-[13px] text-muted-foreground">
-          It separates two off-cycle payrolls with the same dates.
+          The id or the run number in the report. It separates two off-cycle payrolls with the same dates.
         </p>
       </div>
       <div className="flex justify-end">

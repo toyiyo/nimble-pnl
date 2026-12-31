@@ -107,7 +107,7 @@ SELECT is((SELECT l.debit_amount FROM journal_entry_lines l JOIN payroll_imports
 
 -- one payroll from two sources
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.fixed() - 'departments' || '{"source_payroll_id":"87000000-0000-0000-0000-0000000000f1"}')->>'action', 'unchanged', 'the same payroll with a source id does not post two times');
-SELECT is((SELECT source_payroll_id FROM payroll_imports WHERE id=pg_temp.imp()), '87000000-0000-0000-0000-0000000000f1'::uuid, 'the row takes the source id');
+SELECT is((SELECT source_payroll_id FROM payroll_imports WHERE id=pg_temp.imp()), '87000000-0000-0000-0000-0000000000f1'::text, 'the row takes the source id');
 SELECT is((SELECT jsonb_array_length(departments) FROM payroll_imports WHERE id=pg_temp.imp()), 2, 'the department split stays');
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.fixed())->>'action', 'unchanged', 'the file again finds the same row');
 SELECT is(import_payroll('87000000-0000-0000-0000-0000000000a1', pg_temp.plain(10,'2026-03-02','2026-03-15','2026-03-20','{"source_payroll_id":"87000000-0000-0000-0000-0000000000f2"}'))->>'action', 'posted', 'a different source id with the same dates is a different payroll');

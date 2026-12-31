@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { bankLineHint, hintText } from '@/lib/accounting/bankLineHint';
+import { PAYROLL_PROVIDERS } from '@/lib/payrollImport/providers';
 
 const line = (amount: number, text: string, accountSubtype?: string) => ({ amount, texts: [text, null], accountSubtype });
 
@@ -9,6 +10,9 @@ describe('bankLineHint', () => {
     [line(-1500, 'TEST LENDER SBA LOAN PMT'), 'loan'],
     [line(-1500, 'PAYMENT 0042', 'loan'), 'loan'],
     [line(-900, 'GUSTO NET 112'), 'payroll'],
+    [line(-900, 'ADP TAX 112'), 'payroll'],
+    [line(-900, 'TOAST PAYROLL TOAST PAYR'), 'payroll'],
+    [line(-900, 'PATRIOT SOFTWARE PAYROLLTAX'), 'payroll'],
     [line(-900, 'PAYMENT 0042', 'payroll'), 'payroll'],
     [line(-6000, 'TEST OVEN SHOP', 'fixed_assets'), 'equipment'],
     [line(1164, 'TOAST DEP 0412'), 'card_deposit'],
@@ -30,6 +34,11 @@ describe('bankLineHint', () => {
     [{ amount: -1500, texts: [null, undefined, ''] }],
   ])('%j has no hint', (facts) => {
     expect(bankLineHint(facts)).toBeNull();
+  });
+
+  it('knows each provider of the list by its name', () => {
+    // "Homebase" also sells a schedule app, so only "Homebase Payroll" is payroll.
+    for (const { label } of PAYROLL_PROVIDERS) expect([label, bankLineHint(line(-900, `${label} 0042`))]).toEqual([label, 'payroll']);
   });
 
   it('trusts the selected category more than the words', () => {

@@ -26,7 +26,7 @@ The checklist shows the steps in the best order. Each step says what it does, wh
 3. **Make rules for repeated bank lines.** You decide one time, and the app does the rest.
 4. **Enter your opening balances.** This is what you had and what you owed when you started.
 5. **Start sales posting.** Your register gives your real sales.
-6. **Put payroll in the books.** Optional. Only for stores that use Gusto.
+6. **Put payroll in the books.** Optional. Works with each payroll provider.
 7. **Add your loans.** Optional.
 8. **List your equipment.** Optional.
 9. **Compare your brands.** Optional. Only for a store with more than one brand, location or department.

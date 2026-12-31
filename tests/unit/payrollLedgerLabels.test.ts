@@ -30,6 +30,7 @@ describe('payroll ledger labels', () => {
     expect(changeText({ department: null, field: 'check_date', old: '2026-03-20', new: '2026-03-23' }))
       .toBe('Check date: Mar 20, 2026 → Mar 23, 2026');
     expect(changeText({ department: null, field: 'run_type', old: 'regular', new: 'off_cycle' })).toBe('Run type: Regular → Off-cycle');
+    expect(changeText({ department: null, field: 'provider', old: 'ADP', new: 'Blue Harbor Pay' })).toBe('Provider: ADP → Blue Harbor Pay');
     expect(changeText({ department: null, field: 'departments', old: 0, new: 2 })).toBe('Departments: 0 → 2');
   });
 

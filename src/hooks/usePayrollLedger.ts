@@ -1,13 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
+import type { PayrollProvider, ProviderChoice } from '@/lib/payrollImport/providers';
 import type { NormalizedPayroll, RunType } from '@/lib/payrollImport/types';
 
 export const PAYABLE_KINDS = ['net_pay', 'paper_checks', 'taxes', 'deductions'] as const;
 export type PayableKind = (typeof PAYABLE_KINDS)[number];
+/** A bank line can also hold the fee of the provider. The fee is a cost, not an amount of the payroll. */
+export type MatchKind = PayableKind | 'fees';
 
 export interface PayrollImportRow {
   id: string;
+  provider: PayrollProvider;
+  provider_name: string | null;
   run_type: RunType;
   period_start: string;
   period_end: string;
@@ -20,7 +25,7 @@ export interface PayrollImportRow {
   paper_checks_open: number;
   taxes_open: number;
   deductions_open: number;
-  matches: { bank_transaction_id: string; kind: PayableKind; amount: number; entry_date: string }[];
+  matches: { bank_transaction_id: string; kind: MatchKind; amount: number; entry_date: string }[];
 }
 
 export interface PayrollImportResult {
@@ -30,7 +35,7 @@ export interface PayrollImportResult {
   changes: { department: string | null; field: string; old: number | string; new: number | string }[];
   /** A posted payroll has the same period and this different check date. */
   similar_check_date?: string | null;
-  /** The payroll in the books is off-cycle, and no id proves that this one is the same. */
+  /** No id proves that the payroll in the books is this one. It is off-cycle, or it has a different provider. */
   can_be_second?: boolean;
   /** The months (`YYYY-MM`) with a month end decision that is now out of date. */
   outdated_months?: string[];
@@ -43,7 +48,7 @@ export interface WithdrawalSuggestion {
   entry_day: string;
   description: string;
   amount: number;
-  /** Gusto pays back a payroll that is now lower. */
+  /** The provider pays back a payroll that is now lower. */
   is_deposit: boolean;
   kinds: PayableKind[] | null;
 }
@@ -143,11 +148,27 @@ export function useOldPayrollLines(restaurantId: string | null) {
   });
 }
 
-export function usePayrollWithdrawals(restaurantId: string | null, importId: string | null) {
+/** The provider of the last import, or null. The import form starts with it. */
+export function useLastPayrollProvider(restaurantId: string | null) {
   return useQuery({
-    queryKey: [...rootKey(restaurantId), 'withdrawals', importId],
-    queryFn: () => callRpc<WithdrawalSuggestion[]>('suggest_payroll_withdrawals', { p_import_id: importId }),
+    queryKey: [...rootKey(restaurantId), 'last-provider'],
+    queryFn: async () =>
+      (await callRpc<ProviderChoice[]>('get_last_payroll_provider', { p_restaurant_id: restaurantId }))[0] ?? null,
+    enabled: Boolean(restaurantId),
+    ...QUERY_OPTIONS,
+  });
+}
+
+/** `showAll` adds each free bank line near the check date. */
+export function usePayrollWithdrawals(restaurantId: string | null, importId: string | null, showAll = false) {
+  return useQuery({
+    queryKey: [...rootKey(restaurantId), 'withdrawals', importId, showAll],
+    queryFn: () => callRpc<WithdrawalSuggestion[]>('suggest_payroll_withdrawals',
+      { p_import_id: importId, ...(showAll ? { p_show_all: true } : {}) }),
     enabled: Boolean(restaurantId && importId),
+    // "Show all" keeps the short list on the screen until the full list arrives.
+    placeholderData: (previous: WithdrawalSuggestion[] | undefined, query) =>
+      (query?.queryKey[1] === restaurantId && query?.queryKey[3] === importId ? previous : undefined),
     ...QUERY_OPTIONS,
   });
 }
@@ -228,7 +249,7 @@ export function useMatchPayrollWithdrawal(restaurantId: string | null) {
     restaurantId,
     (input: {
       bankTransactionId: string;
-      allocations: { payroll_import_id: string; kind: PayableKind; amount: number }[];
+      allocations: { payroll_import_id: string; kind: MatchKind; amount: number }[];
     }) =>
       callRpc<unknown>('match_payroll_bank_transaction', {
         p_bank_transaction_id: input.bankTransactionId,

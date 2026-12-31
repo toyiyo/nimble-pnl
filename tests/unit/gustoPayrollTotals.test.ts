@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { fromGustoTotals, type GustoPayroll } from '@/lib/payrollImport/gustoTotals';
+import { fromPayrollTotals, type PayrollTotalsInput } from '@/lib/payrollImport/payrollTotals';
+
+type GustoPayroll = Omit<PayrollTotalsInput, 'provider' | 'provider_name' | 'payroll_id'> & { payroll_uuid?: string };
+const fromGustoTotals = ({ payroll_uuid, ...rest }: GustoPayroll) =>
+  fromPayrollTotals({ ...rest, provider: 'gusto', payroll_id: payroll_uuid });
 
 // Invented amounts.
 const SOURCE: GustoPayroll = {

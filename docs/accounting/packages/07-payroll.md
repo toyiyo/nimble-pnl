@@ -1,4 +1,8 @@
-# Package 7: payroll from Gusto
+# Package 7: payroll
+
+**Change on 2026-12-31:** the feature works for each payroll provider. Read
+[the design](../../superpowers/specs/2026-12-31-payroll-any-provider-design.md). Where the
+text below says "Gusto", it describes the first version.
 
 Goal: each payroll posts gross wages and employer taxes, and the bank lines clear it.
 All data in this package is invented.
@@ -66,10 +70,10 @@ Two adapters make the shape:
 
 | Adapter | Input | State |
 |---|---|---|
-| `gustoTotals.ts` | The payroll totals of Gusto, with the names of its API. The user types them today. An API reader can use the same function later. | Relations checked by the other chat, only for payrolls with no benefits, deductions or reimbursements |
-| `gustoJournal.ts` | The Payroll Journal CSV | Column names not confirmed |
+| `payrollTotals.ts` | The payroll totals of each provider. The field names come from the API of Gusto. The user types them today. An API reader can use the same function later. | Relations checked by the other chat, only for payrolls with no benefits, deductions or reimbursements |
+| `payrollJournal.ts` | The payroll journal CSV of each provider | Column names not confirmed |
 
-`gustoTotals.ts` uses `wages = gross_pay - employee_paycheck_tips` and
+`payrollTotals.ts` uses `wages = gross_pay - employee_paycheck_tips` and
 `tax_debit = employee_taxes + employer_taxes` and `net_pay = net_pay_debit + check_amount`.
 It reads `benefits` as the part that the company pays. That is not confirmed. If it is
 wrong, the net pay does not agree and the server refuses the payroll.
@@ -209,17 +213,15 @@ counted as wages. The report changes nothing.
 - `view:transactions` shows wages by department in the entry lines. The history holds
   no department amounts apart from those lines.
 
-## Gusto column names: not confirmed
+## Column names: not confirmed
 
-The network policy of the container blocks the Gusto help pages. A web search
-confirmed the CSV format, the department grouping, and that columns depend on the
-company. It did not confirm any column name. **Each name in `GUSTO_COLUMNS`
-(`src/lib/payrollImport/gustoJournal.ts`) is an assumption.** A real header row
-changes only that map.
+No provider confirmed a column name. **Each name in `COLUMN_NAMES`
+(`src/lib/payrollImport/payrollJournal.ts`) is an assumption.** The person selects the
+columns that the import does not find.
 
 ## TLC result
 
-- `specs/tla/ledger-payroll`: 7/7 configs matched their EXPECT. 121,486 distinct states.
+- `specs/tla/ledger-payroll`: 8/8 configs matched their EXPECT. The design config has 1,911,395 distinct states.
 - `specs/tla/ledger-payroll-accrual`: 3/3 configs matched their EXPECT. 133 distinct
   states. The model showed that the server must keep the estimate that the user saw.
   An import between the read and the post hides the old decision without it.
@@ -227,6 +229,7 @@ changes only that map.
 | Config without one guard | Invariant that breaks |
 |---|---|
 | `NoImportLock` (a file and a source id at the same time) | `OneActiveEntry` |
+| `NoProviderMatch` (a wrong provider selection) | `OneActiveEntry` |
 | `NoRowLock` | `NoOverMatch` |
 | `NoRevision` | `NoBlindReplace` |
 | `NoConfirm` | `NoBlindReplace` |

@@ -48,7 +48,7 @@ test('a chef collaborator reads that the connector can only read', async ({ page
   if (error) throw error;
 
   await page.goto('/recipes');
-  await page.getByRole('button', { name: 'Settings', exact: true }).click(); // This group starts closed.
+  await page.getByRole('button', { name: 'Settings pages' }).click(); // This group starts closed.
   await menuLink(page).click();
   await expect(heading(page)).toBeVisible();
   await expect(page.getByText('Nothing. Your role can only read with the connector.')).toBeVisible();

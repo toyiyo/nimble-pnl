@@ -4112,3 +4112,23 @@
 - **Mistake:** Two new tables and one function let the tax preparer read them. `91_tax_preparer_tables.test.sql` found it in the full run, not in the tests of the package.
 - **Correction:** Add the restrictive policy `tax_preparer_no_access`, and give the function an edit capability.
 - **Rule:** Run `91_*` together with the tests of your package when you add a table or a `SECURITY DEFINER` function.
+
+---
+
+## Category: Development Workflow (Claude and ChatGPT page)
+
+### [2026-12-31] `SET search_path` on a SECURITY INVOKER function stops the inline step
+- **Mistake:** The new `get_daily_sales_totals` got `SET search_path = public`. The first measurement compared only two new forms, and it seemed to show no cost.
+- **Correction:** A full matrix (old and new query, with and without `SET`) showed the cost. For 150,000 sale rows as `authenticated`, the old query takes 178 ms without `SET` and 595 ms with it.
+- **Rule:** For a `LANGUAGE sql` read function with SECURITY INVOKER, write full table names and no `SET` clause. When you measure, change one thing at a time and keep the old form as the base.
+
+### [2026-12-31] The setup steps of another product change without a sign
+- **Mistake:** `docs/CLAUDE_INTEGRATION.md` said that ChatGPT needs developer mode. The OpenAI help now says "You don’t need to turn on Developer Mode first."
+- **Correction:** `src/lib/connectorGuide.ts` holds the steps and `GUIDES_CHECKED_ON`. A unit test compares the names with the help article.
+- **Rule:** Before you change a step for Claude or ChatGPT, read the official page again. Then change `GUIDES_CHECKED_ON`.
+
+### [2026-12-31] A page about access must not promise more than the server does
+- **Mistake:** The first text said that an assistant "gets no more access than you have". `canUseTool` gives the sales tools to each connector role, also to a role whose menu has no sales page.
+- **Correction:** The page now names each kind of data. A unit test maps each connector tool to one line.
+- **Rule:** Check each sentence about access against the gate in `ai-execute-tool`. Do not write it from the design.
+

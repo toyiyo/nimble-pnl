@@ -4122,7 +4122,7 @@
 
 ### [2026-12-31] A sync time can say more than it knows
 - **Mistake:** The first rule waited for `last_sync_at`. `stripe-refresh-balance` also writes this column. The sync also writes it when a refresh is pending or when an insert fails.
-- **Correction:** `transactions_synced_at` has one writer. It needs a finished refresh of each account in the last hour, and no failed insert.
+- **Correction:** `transactions_synced_at` has one writer. It holds the time of the oldest finished refresh, not the time of the run. A failed insert stops it.
 - **Rule:** Before a money rule reads a time stamp, find each writer of the column and each path that writes it after a partial failure.
 
 ### [2026-12-31] A test that counts all restaurants fails after a race script or an E2E run

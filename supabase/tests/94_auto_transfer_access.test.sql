@@ -1,6 +1,6 @@
 -- Automatic bank transfers: access by role, the setting, the health rule and the gate counts. Invented data only.
 BEGIN;
-SELECT plan(53);
+SELECT plan(55);
 SET LOCAL role TO postgres;
 -- Rows of a different test can stay in a local database.
 DELETE FROM feature_releases WHERE feature_key = 'auto_bank_transfers';
@@ -74,7 +74,7 @@ SELECT throws_ok(q, '42501', NULL, 'an owner cannot run: ' || left(q, 60)) FROM 
   $$SELECT record_clear_bank_transfers(pg_temp.id('a1'))$$, $$CALL run_auto_bank_transfers()$$,
   $$SELECT * FROM clear_bank_transfers(pg_temp.id('a1'), 'on')$$, $$SELECT add_auto_transfer_proposal(pg_temp.id('1'), pg_temp.id('2'))$$,
   $$SELECT * FROM auto_bank_transfer_restaurants()$$, $$SELECT auto_bank_transfers_health(now())$$,
-  $$SELECT auto_bank_transfers_gate_report(now(), now(), NULL, 'on')$$, $$SELECT banks_synced_after(pg_temp.id('a1'), now())$$,
+  $$SELECT auto_bank_transfers_gate_report(now(), now(), NULL, 'on')$$, $$SELECT banks_synced_after(pg_temp.id('a1'), now(), '{}')$$,
   $$SELECT * FROM auto_bank_transfers$$, $$SELECT * FROM auto_bank_transfer_runs$$, $$SELECT * FROM bank_automation_settings$$,
   $$INSERT INTO bank_automation_settings (restaurant_id) VALUES (pg_temp.id('a1'))$$]) q;
 SET LOCAL role TO postgres;
@@ -126,6 +126,8 @@ SELECT exclude_bank_transaction(pg_temp.id('6031'), 'Personal');
 SELECT is(pg_temp.gate('record', 'a1'), '7/2/4/0/7', 'a person who excludes a line makes it wrong');
 UPDATE bank_transactions SET excluded_reason = bank_feed_void_reason() WHERE id = pg_temp.id('6041');
 SELECT is(pg_temp.gate('record', 'a1'), '7/2/4/0/7', 'a cancel of the bank is not known');
+SELECT pg_temp.act_as('1'); SELECT delete_bank_transaction(pg_temp.id('6011'), pg_temp.id('a1')); SELECT pg_temp.act_as(NULL);
+SELECT is(pg_temp.gate('record', 'a1'), '7/3/4/0/7', 'a person who deletes a line makes it wrong, and the record stays');
 SELECT is((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(auto_bank_transfers_gate_report(now(), now(), NULL, 'on')) k),
   (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(punch_reminders_gate_report(now(), now(), NULL, 'on')) k), 'the report has the fields of the other report');
 
@@ -142,5 +144,7 @@ SELECT post_journal_entry(pg_temp.id('a1'), '2026-03-05', 'second entry', (SELEC
   'debit', CASE account_code WHEN '1021' THEN 5 ELSE 0 END, 'credit', CASE account_code WHEN '1021' THEN 0 ELSE 5 END))
   FROM chart_of_accounts WHERE restaurant_id = pg_temp.id('a1') AND account_code IN ('1021', '1022')), 'bank_transaction', pg_temp.id('6061'));
 SELECT is(pg_temp.gate('on', 'a1'), '3/1/1/3/3', 'a line with two entries is wrong');
+SELECT pg_temp.act_as('1'); SELECT delete_bank_transaction(pg_temp.id('6072'), pg_temp.id('a1')); SELECT pg_temp.act_as(NULL);
+SELECT is(pg_temp.gate('on', 'a1'), '3/2/1/3/3', 'a deleted line of a recorded transfer is wrong');
 SELECT * FROM finish();
 ROLLBACK;

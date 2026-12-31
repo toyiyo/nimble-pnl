@@ -7,8 +7,7 @@ import {
   resultForNeedsReauth,
   resultForSubscribing,
   resultForRefresh,
-  allAccountsSynced,
-  isTransactionListFresh,
+  transactionsCompleteAt,
   shouldStampLastSyncAt,
   computeDataCurrentThrough,
   type AccountSyncResult,
@@ -125,7 +124,7 @@ serve(async (req) => {
     // because a partial list makes a good row look like an orphan.
     let fetchComplete = true;
     // These two decide transactions_synced_at only.
-    let allListsFresh = true;
+    const finishedRefreshes: Parameters<typeof transactionsCompleteAt>[1] = [];
     let insertFailed = false;
 
     // Process each account
@@ -165,7 +164,7 @@ serve(async (req) => {
       }
 
       // action.kind === 'refresh_and_fetch': already-subscribed, active account.
-      if (!isTransactionListFresh(account.transaction_refresh, Date.now())) allListsFresh = false;
+      finishedRefreshes.push(account.transaction_refresh);
       let refreshStatus: string | undefined;
       try {
         const refreshResult = await stripe.financialConnections.accounts.refresh(
@@ -452,9 +451,8 @@ serve(async (req) => {
     if (shouldStampLastSyncAt(accountResults)) {
       bankUpdate.last_sync_at = new Date().toISOString();
       // stripe-refresh-balance also writes last_sync_at. Only this function writes this column.
-      if (allAccountsSynced(accountResults) && allListsFresh && !insertFailed) {
-        bankUpdate.transactions_synced_at = bankUpdate.last_sync_at;
-      }
+      const completeAt = insertFailed ? null : transactionsCompleteAt(accountResults, finishedRefreshes);
+      if (completeAt) bankUpdate.transactions_synced_at = completeAt;
 
       // Recompute data_current_through = MAX(transaction_date) over the rows
       // we actually hold for this bank (backward index scan on

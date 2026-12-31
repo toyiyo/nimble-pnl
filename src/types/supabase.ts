@@ -758,13 +758,6 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "auto_bank_transfers_inflow_id_restaurant_id_fkey"
-            columns: ["inflow_id", "restaurant_id"]
-            isOneToOne: false
-            referencedRelation: "bank_transactions"
-            referencedColumns: ["id", "restaurant_id"]
-          },
-          {
             foreignKeyName: "auto_bank_transfers_journal_entry_id_fkey"
             columns: ["journal_entry_id"]
             isOneToOne: false
@@ -791,13 +784,6 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "journal_entries"
             referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "auto_bank_transfers_outflow_id_restaurant_id_fkey"
-            columns: ["outflow_id", "restaurant_id"]
-            isOneToOne: false
-            referencedRelation: "bank_transactions"
-            referencedColumns: ["id", "restaurant_id"]
           },
           {
             foreignKeyName: "auto_bank_transfers_restaurant_id_fkey"
@@ -15210,7 +15196,11 @@ export type Database = {
         Returns: string
       }
       banks_synced_after: {
-        Args: { p_restaurant_id: string; p_since: string }
+        Args: {
+          p_own_bank_ids: string[]
+          p_restaurant_id: string
+          p_since: string
+        }
         Returns: boolean
       }
       build_pos_sales_day_lines: {

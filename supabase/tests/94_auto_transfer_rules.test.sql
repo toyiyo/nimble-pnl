@@ -1,7 +1,7 @@
 -- The rules of a clear bank transfer, one line pair for each rule. Invented data only.
 -- Design: docs/superpowers/specs/2026-12-31-auto-bank-transfers-design.md, sections 2 and 3.
 BEGIN;
-SELECT plan(71);
+SELECT plan(72);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('94000000-0000-0000-0000-000000000001', 'auto-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES
@@ -199,6 +199,8 @@ SELECT ok(NOT pg_temp.clear(171), 'a pair that a person undid stays');
 SELECT pg_temp.pair(180);
 UPDATE bank_transactions SET created_at = now() - interval '1 hour' WHERE id = pg_temp.id('1802');
 SELECT ok(pg_temp.clear(180), 'each bank had a sync after the line');
+UPDATE connected_banks SET transactions_synced_at = now() - interval '2 hours' WHERE id IN (pg_temp.id('c1'), pg_temp.id('c2'));
+SELECT ok(pg_temp.clear(180), 'the refresh of the two banks of the pair ends before their lines come');
 UPDATE connected_banks SET transactions_synced_at = now() - interval '2 hours' WHERE id = pg_temp.id('c3');
 SELECT ok(NOT pg_temp.clear(180), 'the pair waits for a bank that did not sync yet');
 UPDATE connected_banks SET last_sync_at = now() WHERE id = pg_temp.id('c3');

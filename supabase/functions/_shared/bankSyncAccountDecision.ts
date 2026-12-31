@@ -105,28 +105,26 @@ export function shouldStampLastSyncAt(results: AccountSyncResult[]): boolean {
   return results.some((r) => r.status === 'ok');
 }
 
-const FRESH_LIST_MS = 60 * 60 * 1000;
+/** The fields of `account.transaction_refresh` that this module reads. Times are in seconds. */
+type TransactionRefresh = { status: string; last_attempted_at: number } | null | undefined;
 
 /**
- * True when Stripe finished a refresh of the account in the last hour. Read it
- * from the account before this run starts a new refresh. While a refresh is
- * pending, the list can miss the newest transactions, and the webhook starts
- * this sync again when it ends.
+ * The time up to which the app has the transactions of the bank, or null when
+ * it is not known (`connected_banks.transactions_synced_at`).
+ *
+ * Read each refresh from the account before this run starts a new one: the list
+ * can miss the transactions of a refresh that is pending. The oldest refresh
+ * decides, and not the time of this run. The job for clear transfers waits for
+ * this time, because the bank can hold the true other side of a transfer.
  */
-export function isTransactionListFresh(
-  refresh: { status: string; last_attempted_at: number } | null | undefined,
-  nowMs: number,
-): boolean {
-  return refresh?.status === 'succeeded' && nowMs - refresh.last_attempted_at * 1000 <= FRESH_LIST_MS;
-}
-
-/**
- * True when each account of the bank gave its transactions. The job for clear
- * transfers waits for this time (`connected_banks.transactions_synced_at`): one
- * account that failed can hold the true other side of a transfer.
- */
-export function allAccountsSynced(results: AccountSyncResult[]): boolean {
-  return results.length > 0 && results.every((r) => r.status === 'ok');
+export function transactionsCompleteAt(results: AccountSyncResult[], refreshes: TransactionRefresh[]): string | null {
+  const isComplete =
+    results.length > 0 &&
+    results.length === refreshes.length &&
+    results.every((r) => r.status === 'ok') &&
+    refreshes.every((refresh) => refresh?.status === 'succeeded');
+  if (!isComplete) return null;
+  return new Date(Math.min(...refreshes.map((refresh) => refresh!.last_attempted_at)) * 1000).toISOString();
 }
 
 /**

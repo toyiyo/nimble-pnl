@@ -23,15 +23,13 @@ CREATE TABLE public.auto_bank_transfers (
   journal_entry_id uuid REFERENCES public.journal_entries(id) ON DELETE SET NULL,
   -- The start of the run: all rows of one run have the same time.
   created_at       timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (outflow_id, inflow_id, mode),
-  FOREIGN KEY (outflow_id, restaurant_id) REFERENCES public.bank_transactions (id, restaurant_id) ON DELETE CASCADE,
-  FOREIGN KEY (inflow_id, restaurant_id) REFERENCES public.bank_transactions (id, restaurant_id) ON DELETE CASCADE
+  -- No foreign key to the lines: the evidence for the gate must stay when a person deletes one.
+  UNIQUE (outflow_id, inflow_id, mode)
 );
 COMMENT ON TABLE public.auto_bank_transfers IS
   'One row for each pair that the job recorded. In the mode record, the row shows what the job would do, and no transfer exists.';
 CREATE INDEX idx_auto_bank_transfers_restaurant ON public.auto_bank_transfers (restaurant_id, created_at);
 CREATE INDEX idx_auto_bank_transfers_created_at ON public.auto_bank_transfers (created_at);
-CREATE INDEX idx_auto_bank_transfers_inflow ON public.auto_bank_transfers (inflow_id);
 CREATE INDEX idx_auto_bank_transfers_entry ON public.auto_bank_transfers (journal_entry_id);
 
 CREATE TABLE public.auto_bank_transfer_runs (
@@ -53,7 +51,7 @@ COMMENT ON TABLE public.bank_automation_settings IS 'No row means that each sett
 -- last_sync_at is not sufficient: a refresh of the balance also writes it.
 ALTER TABLE public.connected_banks ADD COLUMN transactions_synced_at timestamptz;
 COMMENT ON COLUMN public.connected_banks.transactions_synced_at IS
-  'The last sync that read the transactions of each account of this bank. Only stripe-sync-transactions writes it.';
+  'The app has the transactions of each account of this bank up to this time: the oldest finished refresh of Stripe. Only stripe-sync-transactions writes it.';
 
 -- No policy: the app reads and writes through the functions below.
 ALTER TABLE public.auto_bank_transfers ENABLE ROW LEVEL SECURITY;
@@ -104,14 +102,15 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
      AND find_waiting_transfer(p_line) IS NULL;
 $$;
 
--- True when each bank gave its transactions after the line came. Before that, the
--- true other side can be in a bank that did not sync yet. After 12 hours the
+-- True when each other bank finished a refresh after the line came. Before that,
+-- the true other side can be in a bank that did not sync yet. The two banks of the
+-- pair do not count: a refresh always ends before its lines come. After 12 hours the
 -- answer is true: a bank that does not sync must not stop the job.
-CREATE FUNCTION public.banks_synced_after(p_restaurant_id uuid, p_since timestamptz)
+CREATE FUNCTION public.banks_synced_after(p_restaurant_id uuid, p_since timestamptz, p_own_bank_ids uuid[])
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT p_since < now() - interval '12 hours' OR NOT EXISTS (
     SELECT 1 FROM connected_banks b
-    WHERE b.restaurant_id = p_restaurant_id AND b.status <> 'disconnected'
+    WHERE b.restaurant_id = p_restaurant_id AND b.status <> 'disconnected' AND b.id <> ALL (p_own_bank_ids)
       AND b.stripe_financial_account_id NOT LIKE 'manual%'
       AND (b.transactions_synced_at IS NULL OR b.transactions_synced_at < p_since));
 $$;
@@ -145,7 +144,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   JOIN chart_of_accounts ia ON ia.id = ib.ledger_account_id AND ia.is_active
   WHERE NOT EXISTS (SELECT 1 FROM fiscal_periods f WHERE f.restaurant_id = p_restaurant_id AND f.is_closed
                       AND p.day BETWEEN f.period_start AND f.period_end)
-    AND banks_synced_after(p_restaurant_id, greatest(o.created_at, i.created_at))
+    AND banks_synced_after(p_restaurant_id, greatest(o.created_at, i.created_at), ARRAY[ob.id, ib.id])
     AND bank_line_can_auto_transfer(o) AND bank_line_can_auto_transfer(i)
     AND NOT EXISTS (
       SELECT 1 FROM bank_transactions t JOIN connected_banks tb ON tb.id = t.connected_bank_id
@@ -401,17 +400,18 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 
     -- The output shows whole seconds. Thus the window has whole seconds too.
     SELECT date_trunc('second', p_window_start) AS window_start, date_trunc('second', p_window_end) AS window_end
   ), record AS (
-    SELECT a.*, o AS o_line, i AS i_line,
+    SELECT a.*, o AS o_line, i AS i_line, o.id IS NULL OR i.id IS NULL AS is_deleted,
            (SELECT count(*) FROM ledger_bank_line_entries(a.restaurant_id, o.id, o.transfer_pair_id)) AS o_entries,
            (SELECT count(*) FROM ledger_bank_line_entries(a.restaurant_id, i.id, i.transfer_pair_id)) AS i_entries,
            o.is_transfer AND i.is_transfer AND o.transfer_pair_id = i.id AND i.transfer_pair_id = o.id AS is_pair
     FROM params w
     JOIN auto_bank_transfers a ON a.created_at >= w.window_start AND a.created_at < w.window_end AND a.mode = p_mode
      AND (p_restaurant_id IS NULL OR a.restaurant_id = p_restaurant_id)
-    JOIN bank_transactions o ON o.id = a.outflow_id
-    JOIN bank_transactions i ON i.id = a.inflow_id
+    LEFT JOIN bank_transactions o ON o.id = a.outflow_id
+    LEFT JOIN bank_transactions i ON i.id = a.inflow_id
   ), verdict AS (
     SELECT r.*, CASE
+      WHEN r.is_deleted THEN 'wrong'  -- Only a person deletes a line.
       WHEN r.o_entries > 1 OR r.i_entries > 1 THEN 'wrong'
       WHEN COALESCE(r.is_pair, false) THEN CASE WHEN r.o_entries = 1 AND r.i_entries = 1 THEN 'correct' ELSE 'wrong' END
       -- A cancel of the bank after the record is not an error of the job.

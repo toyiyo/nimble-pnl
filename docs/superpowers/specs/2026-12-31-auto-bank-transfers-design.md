@@ -40,7 +40,7 @@ A pair is clear when all of these are true:
 | 8 | The outflow has no open expense that fits exactly. Such an expense is a second possible match. |
 | 9 | The day is not in a closed month. |
 | 10 | No line has `automation_hold` or a transfer entry, also a reversed one. The job has no earlier record of this pair in this mode. |
-| 11 | Each bank that is not disconnected gave its transactions after the two lines came. After 12 hours the pair does not wait more. |
+| 11 | Each other bank that is not disconnected finished a refresh after the two lines came. After 12 hours the pair does not wait more. |
 | 12 | No second line of the same account, amount and day exists. Some banks send two copies of one payment, and a copy can come after the record. |
 | 13 | No recorded transfer waits for one of the two lines (`find_waiting_transfer`). |
 
@@ -78,7 +78,8 @@ In the mode `record`, step 7 writes the row only.
 
 **Why cron and not the sync.** The sync and the file import both bring bank lines. One cron job reads the result of both. It also finds a pair whose second bank synced later. The sync function writes one
 new column, `connected_banks.transactions_synced_at`. `last_sync_at` is not sufficient, because `stripe-refresh-balance` also writes it.
-The sync writes the new column only when each account finished a refresh in the last hour, and each new line was stored.
+The new column holds the time of the oldest finished refresh of the accounts, not the time of the sync. The sync writes it only when
+each account gave its list and each new line was stored.
 
 **Why the source `rule`.** No person accepted the entry, and it is not AI. `assert_accept_source` now also accepts `rule`, but
 only when the request has no user. A client can thus not use this label.
@@ -137,7 +138,7 @@ The switch shows only when the mode is `on`. Before that, it would control nothi
 | Verdict | Mode `record` | Mode `on` |
 |---|---|---|
 | Correct | A person joined the same two lines | The two lines are a pair with one entry |
-| Wrong | A person gave one line a category, a split, an exclude or a different pair | A person undid the transfer, or a line has two entries |
+| Wrong | A person gave one line a category, a split, an exclude or a different pair, or deleted it | A person undid the transfer or deleted a line, or a line has two entries |
 | Not known | Both lines are still open, or the bank canceled one | The bank canceled one line |
 
 ## 9. Limits

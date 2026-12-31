@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
-  allAccountsSynced,
-  isTransactionListFresh,
+  transactionsCompleteAt,
   decideAccountAction,
   resultForNeedsReauth,
   resultForSubscribing,
@@ -106,37 +105,31 @@ describe('mixed-subscription account set (design §5b)', () => {
   });
 });
 
-describe('isTransactionListFresh', () => {
-  const NOW = 1_800_000_000_000;
-  const refresh = (status: string, minutesAgo: number) => ({ status, last_attempted_at: NOW / 1000 - minutesAgo * 60 });
+describe('transactionsCompleteAt', () => {
+  const ok = { accountId: 'a', synced: 0, status: 'ok' as const };
+  const refresh = (time: string, status = 'succeeded') => ({ status, last_attempted_at: Date.parse(time) / 1000 });
+  const EARLY = '2026-03-05T10:00:00.000Z';
+  const LATE = '2026-03-05T10:50:00.000Z';
+
+  it('gives the time of the oldest refresh, not the time of the run', () => {
+    expect(transactionsCompleteAt([ok], [refresh(EARLY)])).toBe(EARLY);
+    expect(transactionsCompleteAt([ok, ok], [refresh(LATE), refresh(EARLY)])).toBe(EARLY);
+  });
 
   it.each([
-    ['a refresh that ended now', refresh('succeeded', 1), true],
-    ['a refresh of one hour ago', refresh('succeeded', 60), true],
-    ['an older refresh', refresh('succeeded', 61), false],
-    ['a pending refresh', refresh('pending', 1), false],
-    ['a failed refresh', refresh('failed', 1), false],
-    ['no refresh', null, false],
-  ])('%s gives %s', (_name, value, expected) => {
-    expect(isTransactionListFresh(value, NOW)).toBe(expected);
-  });
-});
-
-describe('allAccountsSynced', () => {
-  const ok = { accountId: 'a', synced: 0, status: 'ok' as const };
-
-  it('is true only when each account gave its transactions', () => {
-    expect(allAccountsSynced([ok, { ...ok, accountId: 'b' }])).toBe(true);
-    expect(allAccountsSynced([ok, { ...ok, accountId: 'b', status: 'refresh_failed' }])).toBe(false);
-    expect(allAccountsSynced([ok, { ...ok, accountId: 'b', status: 'needs_reauth' }])).toBe(false);
-    expect(allAccountsSynced([])).toBe(false);
+    ['a pending refresh', [ok], [refresh(LATE, 'pending')]],
+    ['a failed refresh', [ok], [refresh(LATE, 'failed')]],
+    ['no refresh', [ok], [null]],
+    ['one account that failed', [ok, { ...ok, status: 'refresh_failed' as const }], [refresh(LATE), refresh(LATE)]],
+    ['one account that needs a new sign-in', [ok, { ...ok, status: 'needs_reauth' as const }], [refresh(LATE)]],
+    ['no account', [], []],
+  ])('gives null for %s', (_name, results, refreshes) => {
+    expect(transactionsCompleteAt(results, refreshes)).toBeNull();
   });
 
   it('decides transactions_synced_at, and the balance refresh does not write it', () => {
     const read = (name: string) => readFileSync(resolve(__dirname, `../../supabase/functions/${name}/index.ts`), 'utf8');
-    expect(read('stripe-sync-transactions')).toMatch(
-      /if \(allAccountsSynced\(accountResults\) && allListsFresh && !insertFailed\) \{\s+bankUpdate\.transactions_synced_at/,
-    );
+    expect(read('stripe-sync-transactions')).toContain('insertFailed ? null : transactionsCompleteAt(accountResults, finishedRefreshes)');
     expect(read('stripe-refresh-balance')).not.toContain('transactions_synced_at');
   });
 });

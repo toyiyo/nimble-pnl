@@ -88,7 +88,7 @@ Start the connection again in Claude or ChatGPT.
 Your role in EasyShiftHQ does not permit this data or this change.
 
 **The assistant says that sales are hidden.**
-Your role cannot see sales in EasyShiftHQ, so Claude or ChatGPT cannot see them. Ask the owner of the restaurant about your role.
+Claude and ChatGPT get sales only if your role can open POS Sales or Profit & Loss in EasyShiftHQ. Ask the owner of the restaurant about your role.
 
 **An answer looks wrong.**
 Ask the assistant which dates and which restaurant it used. Then compare the number with the page in EasyShiftHQ.

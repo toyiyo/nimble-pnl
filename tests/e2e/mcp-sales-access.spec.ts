@@ -120,8 +120,8 @@ function caller(request: APIRequestContext, token: string, restaurantId: string)
 type Call = ReturnType<typeof caller>;
 type Reply = Awaited<ReturnType<Call>>;
 
-/** The sales of the seed: 7313, and 6313 and 1000 for its orders. */
-const holdsSales = (text: string) => /7,?313|6,?313/.test(text);
+/** The sales of the seed: 7313, and 6313 for its larger order. The characters on each side exclude a part of a UUID. */
+const holdsSales = (text: string) => /(?<![0-9a-f-])[67],?313(?![0-9a-f-])/i.test(text);
 
 function check(label: string, reply: Reply, expected: Answer) {
   if (expected === 'refused') {

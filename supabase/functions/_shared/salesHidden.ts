@@ -11,7 +11,7 @@ export const SALES_HIDDEN_REASON =
 
 /** get_recipe_analytics keeps the margins, so its reason names only what is left out. */
 export const RECIPE_SALES_HIDDEN_REASON =
-  'Sales are hidden for your role, so the total sales and the quantity sold of each recipe are not available. An order by sales is not available: the order is by margin.';
+  'Sales are hidden for your role, so the total sales and the quantity sold of each recipe are not available. The tool cannot order by sales: it uses the margin in place of the sales.';
 
 export const STOCK_USE_SALES_HIDDEN_REASON =
   'Sales are hidden for your role, so the stock use of a POS sale does not name the sale or the order.';
@@ -55,8 +55,10 @@ export function redactRecipeSales<R extends { selling_price: number; total_sales
  * get_inventory_transactions: the stock use of a sale names the item, the
  * amount for the sale and the order. process_unified_inventory_deduction writes
  * "(Recipe: ...)" in the reason of each such row, for each transaction type.
+ * A prep run has the prefix "Production" and is not a sale, so its row stays.
  */
 export function redactStockUseSale<T extends { reason: string | null; reference_id: string | null }>(row: T): T {
-  if (!/\(Recipe: |POS sale/i.test(row.reason ?? '')) return row;
+  const reason = row.reason ?? '';
+  if (reason.startsWith('Production: ') || !/\(Recipe: |POS sale/i.test(reason)) return row;
   return { ...row, reason: 'Stock use from a recipe', reference_id: null };
 }

@@ -119,7 +119,7 @@ describe('redactStockUseSale', () => {
         .toEqual({ quantity: -0.375, reason: 'Stock use from a recipe', reference_id: null });
     });
 
-  it.each(['Receipt import', null])('keeps a row that is not from a sale: %s', (reason) => {
+  it.each(['Receipt import', 'Production: Sauce (Recipe: Sauce) [Tomato: 2 lb → 2 lb]', null])('keeps a row that is not from a sale: %s', (reason) => {
     const row = { reason, reference_id: 'receipt-1' };
     expect(redactStockUseSale(row)).toBe(row);
   });

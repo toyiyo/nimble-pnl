@@ -72,8 +72,13 @@ const MODE_OF_STEP = new Map<string, GateCountsArgs['p_mode']>([
   ['all', 'on'],
 ]);
 
-/** These steps count all restaurants. Thus they permit no restaurant id. */
-const GLOBAL_STEPS = new Set(['record', 'all']);
+/**
+ * A demo and the first step run in one restaurant, and `all` in all of them. A
+ * record can run in one or in all. The request says which one, and the report does
+ * not guess: a record of the wrong scope gives `mode_since` null.
+ */
+const STEPS_WITH_NO_ID = new Set(['record', 'all']);
+const STEPS_WITH_ID = new Set(['record', 'demo', 'first']);
 
 /** The only fields of the query result that the response can hold. */
 const COUNT_FIELDS = [
@@ -117,7 +122,8 @@ function readInput(params: URLSearchParams): GateCountsArgs | string {
   const length = readTime(windowEnd) - start;
   if (!(length > 0 && length <= MAX_WINDOW_MS)) return 'window_end';
   const restaurantId = params.get('restaurant_id');
-  const isValidId = GLOBAL_STEPS.has(step) ? restaurantId === null : UUID.test(restaurantId ?? '');
+  const isValidId =
+    restaurantId === null ? STEPS_WITH_NO_ID.has(step) : STEPS_WITH_ID.has(step) && UUID.test(restaurantId);
   if (!isValidId) return 'restaurant_id';
   return {
     p_window_start: windowStart as string,
@@ -129,14 +135,16 @@ function readInput(params: URLSearchParams): GateCountsArgs | string {
 
 /**
  * The time when the mode of the step started, or null when the applicable row
- * has another mode. A restaurant row has priority over the global row.
+ * has another mode. A restaurant row has priority over the global row. A record of
+ * one restaurant needs its own row: the global row is a record of all restaurants.
  *
  * The time goes up to a whole second, because the counts give whole seconds. A
  * window that starts at this time is then not before it.
  */
 function modeSince(rows: ModeRow[], { p_restaurant_id: id, p_mode: mode }: GateCountsArgs): string | null {
-  const row =
-    rows.find((r) => id !== null && r.restaurant_id === id) ?? rows.find((r) => r.restaurant_id === null);
+  const ownRow = rows.find((r) => id !== null && r.restaurant_id === id);
+  const globalRow = rows.find((r) => r.restaurant_id === null);
+  const row = id !== null && mode === 'record' ? ownRow : (ownRow ?? globalRow);
   if (!row || row.mode !== mode) return null;
   // Date.parse drops the microseconds. Thus read them from the text.
   const fraction = /\.(\d+)/.exec(row.updated_at)?.[1] ?? '';

@@ -1,6 +1,6 @@
 # Outcome contract: automatic bank transfers
 
-Feature key: `auto_bank_transfers`. Status: draft.
+Feature key: `auto_bank_transfers`. Status: approved by the owner on 2026-12-31.
 
 ## Who
 
@@ -49,10 +49,11 @@ An owner or a manager stops it immediately with: Banks, Rules, "Record clear tra
 
 ## Owner decisions
 
+The owner approved this page and the build on 2026-12-31. The feature stays `off` until the owner approves each next step.
+
 | Decision | Necessary before |
 |---|---|
-| This page | Stage 2 |
-| The app writes transfers in the books without a click | Stage 2 |
+| Each change of the mode (`record`, `demo`, `first`, `all`) | The change |
 | The merge of each PR with a protected path | The merge |
 | Two test bank accounts with invented lines in the demo restaurant | The step `demo` |
 | The Grafana check for the health endpoint | Stage 5 |

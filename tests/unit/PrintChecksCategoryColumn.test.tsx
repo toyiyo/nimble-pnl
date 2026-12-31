@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 
 const claimCheckNumbersMock = vi.fn();
@@ -131,12 +132,12 @@ describe('PrintChecks — per-row Category column', () => {
   });
 
   it('renders a Category column header', () => {
-    render(<PrintChecks />);
+    render(<PrintChecks />, { wrapper: MemoryRouter });
     expect(screen.getByRole('columnheader', { name: /category/i })).toBeInTheDocument();
   });
 
   it('renders a per-row category selector with a row-scoped aria-label', () => {
-    render(<PrintChecks />);
+    render(<PrintChecks />, { wrapper: MemoryRouter });
     expect(
       screen.getByRole('button', { name: /category for check row 1/i }),
     ).toBeInTheDocument();
@@ -144,7 +145,7 @@ describe('PrintChecks — per-row Category column', () => {
 
   it('passes the chosen category_id through to createPendingOutflow', async () => {
     const user = userEvent.setup();
-    render(<PrintChecks />);
+    render(<PrintChecks />, { wrapper: MemoryRouter });
 
     await user.type(screen.getByPlaceholderText(/vendor name/i), 'Sysco');
     await user.type(screen.getByPlaceholderText('0.00'), '125.50');
@@ -165,7 +166,7 @@ describe('PrintChecks — per-row Category column', () => {
 
   it('defaults category_id to null when no category is picked', async () => {
     const user = userEvent.setup();
-    render(<PrintChecks />);
+    render(<PrintChecks />, { wrapper: MemoryRouter });
 
     await user.type(screen.getByPlaceholderText(/vendor name/i), 'Sysco');
     await user.type(screen.getByPlaceholderText('0.00'), '99.00');

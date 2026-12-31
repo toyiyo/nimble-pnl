@@ -67,7 +67,6 @@ describe('ROLE_CAPABILITIES - Existing Roles (Regression Prevention)', () => {
 
     it('should have full dashboard access', () => {
       expect(ownerCaps).toContain('view:dashboard');
-      expect(ownerCaps).toContain('view:ai_assistant');
     });
 
     it('should have full financial access', () => {
@@ -136,7 +135,6 @@ describe('ROLE_CAPABILITIES - Existing Roles (Regression Prevention)', () => {
 
     it('should have dashboard access', () => {
       expect(managerCaps).toContain('view:dashboard');
-      expect(managerCaps).toContain('view:ai_assistant');
     });
 
     it('should have most financial access', () => {
@@ -416,18 +414,6 @@ describe('Collaborator Isolation', () => {
       expect(caps).not.toContain('manage:integrations');
     }
   });
-
-  it('collaborators should NEVER have AI assistant access, except operations manager (approved design exception)', () => {
-    const collaboratorRoles = getCollaboratorRoles();
-
-    for (const role of collaboratorRoles) {
-      if (role === 'collaborator_operations_manager') continue; // explicitly granted per design
-      const caps = ROLE_CAPABILITIES[role];
-      expect(caps).not.toContain('view:ai_assistant');
-    }
-
-    expect(ROLE_CAPABILITIES['collaborator_operations_manager']).toContain('view:ai_assistant');
-  });
 });
 
 // ============================================================
@@ -592,7 +578,6 @@ describe('Capability Coverage', () => {
     // These are all the capabilities we expect to be defined
     const expectedCapabilities: Capability[] = [
       'view:dashboard',
-      'view:ai_assistant',
       'view:transactions',
       'edit:transactions',
       'view:banking',

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -12,7 +12,8 @@ import { LoanDrawDialog } from '@/components/loans/LoanDrawDialog';
 import { LoanPaymentDialog } from '@/components/loans/LoanPaymentDialog';
 import { useAssetLedgerStatus } from '@/hooks/useAssetLedger';
 import { useLedgerAccountOptions } from '@/hooks/useLedgerAccountOptions';
-import { useLoans } from '@/hooks/useLoans';
+import { useLoans, useLoanBankLine } from '@/hooks/useLoans';
+import type { LoanStartValues } from '@/lib/loanStart';
 import { formatDay } from '@/lib/monthlyEntries';
 import { formatAssetCurrency } from '@/types/assets';
 import type { Loan, LoanPaymentCandidate } from '@/hooks/useLoans';
@@ -34,12 +35,29 @@ function loanWarnings(loan: Loan): string[] {
   return warnings;
 }
 
+type LineNotice = 'no-match' | 'several' | 'missing' | 'error';
+const LINE_NOTICES: Record<LineNotice, string> = {
+  'no-match': 'This bank line does not fit a loan of your list, or its payment is already in the books.',
+  several: 'This bank line fits more than one loan.',
+  missing: 'The app did not find this bank line.',
+  error: 'The bank line did not load.',
+};
+
 interface LoansPanelProps {
   restaurantId: string;
   canEdit: boolean;
+  /** A link asks for the form, or for the split of one bank line. */
+  start?: LoansStart | null;
+  /** The panel used `start`, so a refresh must not use it again. */
+  onStarted?: () => void;
 }
 
-export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>) {
+export interface LoansStart {
+  /** null: only open the form. */
+  lineId: string | null;
+}
+
+export function LoansPanel({ restaurantId, canEdit, start = null, onStarted }: Readonly<LoansPanelProps>) {
   const { loans, candidates, isLoading, isRefreshingCandidates, error, saveLoan, recordDraw, recordPayment, undoActivity } = useLoans(restaurantId);
   const options = useLedgerAccountOptions(restaurantId);
   const { accounts, accountForRole } = options;
@@ -48,6 +66,32 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
   const [drawLoan, setDrawLoan] = useState<Loan | null>(null);
   const [payment, setPayment] = useState<LoanPaymentCandidate | null>(null);
   const [openLoanId, setOpenLoanId] = useState<string | null>(null);
+  const [startValues, setStartValues] = useState<LoanStartValues>();
+  const [notice, setNotice] = useState<LineNotice | null>(null);
+  const line = useLoanBankLine(restaurantId, start?.lineId ?? null);
+
+  // After an error the list is empty, and that is not the same as "no loan".
+  const isReady = !error && !options.error && !isLoading && !options.isLoading && !isRefreshingCandidates && !line.isLoading;
+  useEffect(() => {
+    if (!start || !isReady || !canEdit) return;
+    const matches = candidates.filter((c) => c.transaction_id === start.lineId);
+    if (matches.length === 1) setPayment(matches[0]);
+    else if (matches.length > 1) setNotice('several');
+    else if (start.lineId && line.error) setNotice('error');
+    else if (start.lineId && !line.data) setNotice('missing');
+    else if (start.lineId && loans.length > 0) setNotice('no-match');
+    else {
+      setStartValues(line.data ?? undefined);
+      setEditing('new');
+    }
+    onStarted?.();
+  }, [start, isReady, canEdit, candidates, loans.length, line.data, line.error, onStarted]);
+
+  const openForm = (loan: Loan | 'new') => {
+    setStartValues(undefined);
+    setNotice(null);
+    setEditing(loan);
+  };
 
   if (isLoading) return <div className="space-y-3"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>;
   const loadError = error ?? options.error;
@@ -61,11 +105,29 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
           <p className="text-[13px] text-muted-foreground">What the business owes, and the split of each payment.</p>
         </div>
         {canEdit && (
-          <Button className={PRIMARY_BUTTON} disabled={options.isLoading} onClick={() => setEditing('new')}>
+          <Button className={PRIMARY_BUTTON} disabled={options.isLoading} onClick={() => openForm('new')}>
             <Plus className="mr-2 h-4 w-4" aria-hidden="true" /> Add loan
           </Button>
         )}
       </div>
+
+      {notice && (
+        <div role={notice === 'error' ? 'alert' : 'status'} className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-[13px] text-foreground">
+          <p className="font-medium">{LINE_NOTICES[notice]}</p>
+          {notice === 'no-match' && (
+            <p>
+              Select <strong>Edit</strong> on its loan, and fill in <strong>Usual payment</strong> or{' '}
+              <strong>Text on the bank line</strong>. For a different loan, select <strong>Add loan</strong>.
+            </p>
+          )}
+          {notice === 'several' && (
+            <p>In <strong>Payments to split</strong>, find the correct loan and select <strong>Split</strong>.</p>
+          )}
+          {(notice === 'missing' || notice === 'error') && (
+            <p>To type the values yourself, select <strong>Add loan</strong>.</p>
+          )}
+        </div>
+      )}
 
       {candidates.length > 0 && (
         <section aria-label="Payments to split" className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden">
@@ -103,7 +165,12 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
         <div className="rounded-xl border border-dashed border-border/40 p-8 text-center">
           <Landmark className="mx-auto mb-2 h-8 w-8 text-muted-foreground" aria-hidden="true" />
           <p className="text-[14px] font-medium text-foreground">No loan yet</p>
-          <p className="text-[13px] text-muted-foreground">Add a loan to split its payments into interest and principal.</p>
+          <p className="text-[13px] text-muted-foreground">
+            First, select Add loan. You need the lender, the start date and the yearly rate. They are in your loan agreement.
+          </p>
+          <p className="text-[13px] text-muted-foreground">
+            The app then finds the payments in your bank lines, and splits each one into interest and principal.
+          </p>
         </div>
       ) : (
         <ul className="space-y-3">
@@ -132,7 +199,7 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
                     {canEdit && (
                       <>
                         <Button variant="outline" size="sm" aria-label={`Record a draw of ${loan.lender}`} disabled={options.isLoading || assets.isLoading} onClick={() => setDrawLoan(loan)}>Record a draw</Button>
-                        <Button variant="ghost" size="sm" className={GHOST_BUTTON} aria-label={`Edit ${loan.lender}`} onClick={() => setEditing(loan)}>Edit</Button>
+                        <Button variant="ghost" size="sm" className={GHOST_BUTTON} aria-label={`Edit ${loan.lender}`} onClick={() => openForm(loan)}>Edit</Button>
                       </>
                     )}
                   </div>
@@ -153,7 +220,8 @@ export function LoansPanel({ restaurantId, canEdit }: Readonly<LoansPanelProps>)
 
       {editing && (
         <LoanDialog
-          open onOpenChange={(open) => !open && setEditing(null)} loan={editing === 'new' ? null : editing}
+          open onOpenChange={(open) => !open && setEditing(null)} loan={editing === 'new' ? null : editing} startValues={startValues}
+          usedAccountIds={loans.map((loan) => loan.liability_account_id)}
           accounts={accounts} defaultInterestAccountId={accountForRole('loan_interest')}
           onSave={saveLoan.mutateAsync} isSaving={saveLoan.isPending}
         />

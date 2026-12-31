@@ -92,7 +92,7 @@ human merges.
 **Rollback.** A rollback question comes before all other work. Ask the owner immediately to approve the merge
 of the rollback PR. With the question, give the immediate stop: a manager setting, for one restaurant. For
 `punch_reminders`: in Settings, `Notifications`, `Time clock`, turn off `Email` and `Push` for `Late clock-in`
-and `Missed clock-out`.
+and `Missed clock-out`. For `auto_bank_transfers`: in Banks, `Rules`, turn off `Record clear transfers automatically`.
 
 **Protected paths.** When a PR changes a protected path, the `factory-gate` check fails by design. Claude does
 not merge that PR. The owner merges it. The list is `PROTECTED_PATHS` in
@@ -153,7 +153,7 @@ Give the migration a timestamp later than the latest migration on `main`. Use
 the exact statement of the README. The gate refuses each other form.
 
 This stage does these two PRs for the step `record`. The endpoint reads
-`punch_reminders` only. For a new feature, first add its counts to the endpoint,
+`punch_reminders` and `auto_bank_transfers`, with the parameter `feature`. For a new feature, first add its counts to the endpoint,
 and make its release file with `restaurants.demo` and `restaurants.first`.
 
 ## Stage 5 - Proof
@@ -201,7 +201,7 @@ gives exit code 2. If the check passes in the step `all`, do stage 7.
 
 | Step | Mode change | Gate files that the change needs |
 |---|---|---|
-| `record` | Null row to `record` | None |
+| `record` | Null row to `record`, or the first restaurant only when the owner wants that (`record_restaurant` in the release file, `restaurant_id` in the report) | None |
 | `demo` | Demo restaurant to `on` | None |
 | `first` | First restaurant to `on` | `record` and `demo` |
 | `all` | Null row to `on` | `first` |

@@ -21,7 +21,7 @@ This article walks owners, managers, and accountants through every banking featu
 
 Linking a live account lets EasyShiftHQ pull in transactions automatically.
 
-1. Go to **Banking** in the main navigation.
+1. In the menu, open **Money In & Out** and select **Banks**.
 2. In the **Connected Banks** section, click **Connect Bank**.
 3. A secure Stripe Financial Connections window opens. Follow the prompts to search for your bank and sign in with your banking username and password.
 4. Select the account (or accounts) you want to share, then confirm.
@@ -61,18 +61,30 @@ Once a transaction is categorized it appears on the **Categorized** tab. You can
 
 ## Changes from the bank
 
-A bank can change a transaction after it shows as pending. The final amount can be different, or the bank can cancel it. The sync applies these changes for you:
+A bank can change a transaction after it shows as pending. The final amount can be different, or the bank can cancel it.
 
-- A new amount replaces the old amount. The category stays, and your books use the new amount.
-- A canceled transaction goes to the **Excluded** tab and leaves your books. You cannot undo this exclude.
+- **A new amount:** the sync replaces the old amount. The category stays, and your books use the new amount.
+- **A canceled transaction with a good copy:** some banks send one payment two times, and then cancel one copy. If the canceled copy is in your books, the good copy takes its place. The category, the split and each match stay. Your totals do not change.
+- **A canceled transaction with no good copy:** it stays in your books until you decide.
 
-Some transactions need your decision first, for example a split, a transfer, a reconciled transaction, or a transaction in a closed month. They show under **Changes from the bank** in the **For Review** tab:
+Transactions that need your decision show under **Changes from the bank** in the **For Review** tab. Examples are a canceled transaction, a split, a transfer, a reconciled transaction, or a transaction in a closed month.
 
 1. Read the change and the next step on the row.
 2. If the row tells you to undo something first, do that step.
-3. Click **Accept** to use the values of the bank, or **Keep as is** to keep the transaction. For a split with a new amount, **Accept** deletes the split, and you split the new amount again. For a canceled split, **Accept** excludes the full transaction.
+3. For a new amount, click **Accept** to use the amount of the bank, or **Keep as is**. For a split, **Accept** deletes the split, and you split the new amount again.
+4. For a canceled transaction, look at your bank statement:
+   - If the row shows one or more copies, click **Use this copy** on the correct one.
+   - If there is no copy and the payment is on the statement, click **Keep it**.
+   - You cannot undo the next step. If there is no copy and the payment is not on the statement, click **Take it out**.
 
-If older transactions differ from the bank, the owner sees a **Check** button in the same tab. It opens a report. Nothing changes until the owner confirms the report.
+If older transactions differ from the bank, the owner sees a **Check** button in the same tab. It opens a report with these groups. Nothing changes until the owner confirms the report.
+
+| Group | What occurs |
+|---|---|
+| **Swap to the good copy** | The good copy takes the place of the canceled copy. Your totals do not change. |
+| **Get a new amount** | Your books get the new amount of the bank. |
+| **Needs your decision** | Nothing changes now. You decide each one under **Changes from the bank**. |
+| **Status only** | We save the values of the bank. Your books do not change. |
 
 ## Auto-categorize all uncategorized transactions with AI
 
@@ -128,7 +140,7 @@ To apply all active rules to your existing uncategorized transactions immediatel
 
 Reconcile proves that your books agree with one bank or card statement. Do it for each account, each month.
 
-1. Click **Reconcile** on the Banking page or on the Transactions page.
+1. In the menu, open **Books** and select **Reconcile**. Then click the **Reconcile** button.
 2. Select the **Account**. The start balance is the end balance of the last reconciliation.
 3. Enter the **Statement ending date** and the **Statement ending balance**. For a card, enter the balance that you owe.
 4. If the statement shows interest or fees that are not in your books yet, enter them. They post when you finish.
@@ -146,7 +158,7 @@ Some older bank lines can have a reconciled mark with no saved report. An owner 
 
 A closed month accepts no new entry, so your reports for that month do not change. Only an owner can close or reopen a month.
 
-1. Open the **Reconciliation** tab and find **Month close**.
+1. In the menu, open **Books** and select **Month Close**.
 2. Click **Review** next to the month. The checklist shows what is not done.
 3. Reconcile each bank account through the last day of the month. A card needs a statement with a date in that month. The trial balance must also agree. You cannot skip these items.
    - If a card has no statement in the month, but it has one from the last day of the month before, an owner can write a reason to use that statement.
@@ -169,7 +181,7 @@ Beyond **For Review** and **Categorized**, three additional tabs provide visibil
 
 You can download the currently visible transactions as a spreadsheet for use in external accounting tools or record-keeping.
 
-1. Go to **Banking** or navigate to **Transactions** in the main menu.
+1. Go to **Banking** or open **Bank Transactions** in the menu.
 2. Apply any search terms, filters, or sorting you want to capture in the export.
 3. Click **Export** (shown as a download icon on some screen sizes).
 4. A CSV file is downloaded to your computer containing the date, description, merchant, bank, amount, status, and category for each transaction that matched your current view.
@@ -217,7 +229,7 @@ When you disconnect, EasyShiftHQ asks whether you want to keep or delete the exi
 A transaction is in **Excluded** for one of these reasons:
 
 - It is a transfer between your own accounts.
-- Your bank canceled it.
+- Your bank canceled it, and you took it out, or a good copy took its place.
 - A user excluded it from your profit and loss.
 
 You can review the excluded transactions there at any time.

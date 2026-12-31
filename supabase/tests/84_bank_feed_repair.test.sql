@@ -1,7 +1,7 @@
 -- The owner approves the changes of older lines, and the report of old pending lines.
 -- Design: docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md. Invented data only.
 BEGIN;
-SELECT plan(41);
+SELECT plan(43);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -128,10 +128,10 @@ SELECT is(pg_temp.err($$SELECT pg_temp.accept('0101')$$) || pg_temp.err($$SELECT
 
 -- The preview
 SELECT is(preview_bank_feed_repair(pg_temp.id('a1')) - 'token' - 'rows',
-  '{"total":6,"amount_count":2,"void_count":2,"status_count":1,"review_count":1}', 'the preview counts each result');
+  '{"total":6,"swap_count":0,"amount_count":2,"status_count":1,"review_count":3}', 'the preview counts each result');
 SELECT is((SELECT string_agg(right(x->>'bank_transaction_id', 4) || ' ' || (x->>'result') || COALESCE(' ' || (x->>'reason'), ''), ', ' ORDER BY x->>'bank_transaction_id')
            FROM jsonb_array_elements(preview_bank_feed_repair(pg_temp.id('a1'))->'rows') x),
-  '0101 amount, 0102 void, 0103 amount, 0104 review split, 0105 void, 0106 facts', 'each row has its result');
+  '0101 amount, 0102 review no_copy, 0103 amount, 0104 review split, 0105 review no_copy, 0106 facts', 'each row has its result');
 SELECT is((SELECT count(*)::int FROM before b WHERE b.state IS DISTINCT FROM pg_temp.state(right(b.id::text, 4)) AND right(b.id::text, 4) <> '0107'), 0, 'the preview changes nothing');
 SELECT is(pg_temp.err($$SELECT apply_bank_feed_repair(pg_temp.id('a1'), pg_temp.token())$$), 'LG043', 'the owner must confirm');
 SELECT is(pg_temp.err($$SELECT apply_bank_feed_repair(pg_temp.id('a1'), 'old', true)$$), 'LG043', 'an old token fails');
@@ -146,9 +146,9 @@ SELECT is((SELECT jsonb_build_array(connected_bank_id, line_count, held_count, t
 
 -- Two parts
 CREATE TEMP TABLE part AS SELECT pg_temp.repair(4) AS r;
-SELECT is((SELECT r - 'next_token' FROM part), '{"moved":4,"applied":3,"sent_to_review":1,"remaining":2}', 'the first part has four lines');
+SELECT is((SELECT r - 'next_token' FROM part), '{"moved":4,"applied":2,"sent_to_review":2,"remaining":2}', 'the first part has four lines');
 SELECT is((SELECT apply_bank_feed_repair(pg_temp.id('a1'), r->>'next_token', true) - 'next_token' FROM part),
-  '{"moved":2,"applied":2,"sent_to_review":0,"remaining":0}', 'the next token does the remaining lines');
+  '{"moved":2,"applied":1,"sent_to_review":1,"remaining":0}', 'the next token does the remaining lines');
 -- A sync adds a line between two parts
 SELECT pg_temp.line('0111', -21);
 SELECT pg_temp.line('0112', -22);
@@ -161,6 +161,8 @@ SELECT is(pg_temp.err($$SELECT apply_bank_feed_repair(pg_temp.id('a1'), (SELECT 
 SELECT is(pg_temp.state('0112') || ' / ' || pg_temp.state('0113'), 'pending -22.00 / pending -23.00', 'the lines wait for a new preview');
 SELECT is(pg_temp.repair()->>'moved', '2', 'the new preview does them');
 SELECT is(pg_temp.state('0101'), 'posted -84.00 entry -84.00,84.00', 'the owner repair posts the final amount');
+SELECT is(pg_temp.state('0102') || ' / ' || pg_temp.state('0105'), 'pending -30.00 entry -30.00,30.00 / void -15.00 entry -15.00,15.00', 'no canceled line leaves the books in the repair');
+SELECT is((pg_temp.accept('0102')->>'action') || ' ' || (pg_temp.accept('0105')->>'action'), 'excluded excluded', 'the owner takes both lines out');
 SELECT is(pg_temp.state('0102') || ' / ' || pg_temp.state('0105'), 'void -30.00 excluded / void -15.00 excluded', 'both canceled lines leave the books');
 SELECT is(pg_temp.state('0103') || ' / ' || pg_temp.state('0106'), 'posted -11.00 / posted -16.00', 'the open lines have the bank values');
 SELECT is(pg_temp.state('0104') || ' ' || pg_temp.reason('0104'), 'pending -100.00 entry -100.00,40.00,60.00 split', 'the split line moves to the review');

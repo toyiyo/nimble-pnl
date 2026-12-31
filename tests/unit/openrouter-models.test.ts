@@ -12,8 +12,6 @@ import {
 } from '../../supabase/functions/_shared/openrouter-models';
 import {
   MODELS as ROUTER_MODELS,
-  getModel,
-  getMalformedFallbackModels,
 } from '../../supabase/functions/_shared/model-router';
 import { PREFERENCE_MODELS } from '../../supabase/functions/_shared/schedule-preference-llm';
 // The real limits from the edge functions. A local copy could drift from production.
@@ -196,13 +194,5 @@ describe('router and preference model ids', () => {
     for (const retired of RETIRED_OPENROUTER_MODEL_IDS) {
       expect(ids).not.toContain(retired);
     }
-  });
-
-  it('getMalformedFallbackModels includes anthropic/claude-haiku-5.5', () => {
-    expect(getMalformedFallbackModels()).toContain('anthropic/claude-haiku-5.5');
-  });
-
-  it('narrative routing selects anthropic/claude-haiku-5.5', () => {
-    expect(getModel({ routingKey: 'narrative' }).model).toBe('anthropic/claude-haiku-5.5');
   });
 });

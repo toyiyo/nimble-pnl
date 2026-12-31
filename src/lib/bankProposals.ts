@@ -21,9 +21,13 @@ export const canAccept = (proposal: BankProposal | null): proposal is BankPropos
 export const needsLoanScreen = (proposal: BankProposal): boolean =>
   proposal.action === 'ask' && proposal.candidate_kind === 'loan';
 
-/** The label of an automatic posting, or null when a person posted the line. */
+/** The job for clear transfers recorded this line. No person accepted it. */
+export const isAutoTransfer = (proposal: BankProposal | null): boolean =>
+  proposal?.status === 'posted' && proposal.candidate_kind === 'auto_transfer';
+
+/** The label of an automatic posting, or null when a person posted the line. A recorded transfer has its own label. */
 export function postedLabel(proposal: BankProposal | null): 'AI' | 'Rule' | null {
-  if (proposal?.status !== 'posted') return null;
+  if (proposal?.status !== 'posted' || isAutoTransfer(proposal)) return null;
   return proposal.source === 'rule' ? 'Rule' : 'AI';
 }
 

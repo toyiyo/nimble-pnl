@@ -30,23 +30,23 @@ describe('App.tsx mounts ViewModeProvider and wires LayoutSwitcher', () => {
     );
   });
 
-  it('mounts ViewModeProvider inside RestaurantProvider, wrapping AiChatProvider/StaffRoleChecker/LayoutSwitcher', () => {
+  it('mounts ViewModeProvider inside RestaurantProvider, wrapping StaffRoleChecker/LayoutSwitcher', () => {
     const restaurantProviderOpenIndex = appSource.indexOf('<RestaurantProvider>');
     const viewModeProviderOpenIndex = appSource.indexOf('<ViewModeProvider>');
-    const aiChatProviderOpenIndex = appSource.indexOf('<AiChatProvider>');
+    const staffRoleCheckerIndex = appSource.indexOf('<StaffRoleChecker');
     const viewModeProviderCloseIndex = appSource.indexOf('</ViewModeProvider>');
     const restaurantProviderCloseIndex = appSource.indexOf('</RestaurantProvider>');
 
     expect(restaurantProviderOpenIndex).toBeGreaterThan(-1);
     expect(viewModeProviderOpenIndex).toBeGreaterThan(-1);
-    expect(aiChatProviderOpenIndex).toBeGreaterThan(-1);
+    expect(staffRoleCheckerIndex).toBeGreaterThan(-1);
     expect(viewModeProviderCloseIndex).toBeGreaterThan(-1);
     expect(restaurantProviderCloseIndex).toBeGreaterThan(-1);
 
-    // RestaurantProvider > ViewModeProvider > AiChatProvider ... </ViewModeProvider> ... </RestaurantProvider>
+    // RestaurantProvider > ViewModeProvider > StaffRoleChecker ... </ViewModeProvider> ... </RestaurantProvider>
     expect(restaurantProviderOpenIndex).toBeLessThan(viewModeProviderOpenIndex);
-    expect(viewModeProviderOpenIndex).toBeLessThan(aiChatProviderOpenIndex);
-    expect(aiChatProviderOpenIndex).toBeLessThan(viewModeProviderCloseIndex);
+    expect(viewModeProviderOpenIndex).toBeLessThan(staffRoleCheckerIndex);
+    expect(staffRoleCheckerIndex).toBeLessThan(viewModeProviderCloseIndex);
     expect(viewModeProviderCloseIndex).toBeLessThan(restaurantProviderCloseIndex);
   });
 

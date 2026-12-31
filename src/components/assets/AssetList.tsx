@@ -101,7 +101,7 @@ export function AssetList({
         </div>
         <h3 className="text-lg font-medium">No assets yet</h3>
         <p className="text-muted-foreground mt-1">
-          Add your first asset to start tracking equipment and depreciation.
+          First, select Add Asset. Start with your largest item, for example the oven or the walk-in cooler.
         </p>
       </div>
     );

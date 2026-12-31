@@ -73,7 +73,7 @@ test('an owner sets up sales posting, and sees one status line after the start',
   await step(page, /2\. Accounts/).press('Enter');
   await expect(page.getByText('Items such as Pretzel')).toBeVisible();
   await expect(page.getByText('Register code 12')).toBeVisible();
-  await expect(page.getByText(/guid/)).toHaveCount(0);
+  await expect(page.getByText(/\bguid\b/)).toHaveCount(0);
 
   // All categories go back in the main account. The other main accounts stay.
   await page.getByRole('button', { name: /^Use \d+ suggested accounts?$/ }).first().click();

@@ -64,13 +64,4 @@ describe('the AI tools get_proactive_insights and resolve_inbox_item are deleted
     expect(src).not.toContain('executeGetProactiveInsights');
     expect(src).not.toContain('executeResolveInboxItem');
   });
-
-  it('ai-chat-stream/index.ts does not prompt for proactive insights', () => {
-    const src = readFileSync(
-      resolve(root, 'supabase/functions/ai-chat-stream/index.ts'),
-      'utf-8',
-    );
-    expect(src).not.toContain('get_proactive_insights');
-    expect(src).not.toContain('PROACTIVE INSIGHTS');
-  });
 });

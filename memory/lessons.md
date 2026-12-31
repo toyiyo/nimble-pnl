@@ -4112,3 +4112,49 @@
 - **Mistake:** Two new tables and one function let the tax preparer read them. `91_tax_preparer_tables.test.sql` found it in the full run, not in the tests of the package.
 - **Correction:** Add the restrictive policy `tax_preparer_no_access`, and give the function an edit capability.
 - **Rule:** Run `91_*` together with the tests of your package when you add a table or a `SECURITY DEFINER` function.
+
+## Category: Automatic bank transfers (2026-12-31)
+
+### [2026-12-31] TLA+ found an undo that no hold protects
+- **Mistake:** The design used `automation_hold` and the row of the job to stop a second record after an undo. A caller with no user can undo a transfer that a person recorded by hand. Then neither one exists.
+- **Correction:** The job also refuses a line with a reversed `bank_transfer` entry (`CheckReversed` in `LedgerAutoTransfers.tla`). The entry names the outflow only, so a trigger marks both lines (`transfer_undone`).
+- **Rule:** For "do not do this again after an undo", list each writer that can undo, and each writer that can make the first record. Model all pairs.
+
+### [2026-12-31] A sync time can say more than it knows
+- **Mistake:** The first rule waited for `last_sync_at`. `stripe-refresh-balance` also writes this column. The sync also writes it when a refresh is pending or when an insert fails.
+- **Correction:** `transactions_synced_at` has one writer. It holds the time of the oldest finished refresh, not the time of the run. A failed insert or a deferred re-key stops it. `transactions_stored_at` holds the start of a full sync, because the sync stores lines one by one and two syncs can overlap.
+- **Rule:** Before a money rule reads a time stamp, find each writer of the column and each path that writes it after a partial failure.
+
+### [2026-12-31] A test that counts all restaurants fails after a race script or an E2E run
+- **Mistake:** Four assertions failed with PR 951 on top. The cause was old rows of other tests, not the pull request.
+- **Correction:** The test deletes the rows of its feature in its transaction.
+- **Rule:** When a function reads all restaurants, clear its tables at the start of the pgTAP transaction.
+
+### [2026-12-31] Cloud session: images, functions and the browser
+- **Mistake:** `public.ecr.aws` gave "Data limit exceeded" for each image. A new edge function gave 404 after a restart. Playwright 1.56 wanted the browser build 1194.
+- **Correction:** Pull from `mirror.gcr.io/supabase`, `mirror.gcr.io/library` (kong), `mirror.gcr.io/postgrest` and `mirror.gcr.io/axllent` (mailpit), and tag the image. Run `supabase stop --no-backup` and start again for a new function. Point `PLAYWRIGHT_BROWSERS_PATH` at a folder with small start scripts.
+- **Rule:** Do these steps before the first test. After `npm install`, restore `package-lock.json`, and do not use `git commit -a`.
+
+---
+
+## Category: Development Workflow (Claude and ChatGPT page)
+
+### [2026-12-31] `SET search_path` on a SECURITY INVOKER function stops the inline step
+- **Mistake:** The new `get_daily_sales_totals` got `SET search_path = public`. The first measurement compared only two new forms, and it seemed to show no cost.
+- **Correction:** A full matrix (old and new query, with and without `SET`) showed the cost. For 150,000 sale rows as `authenticated`, the old query takes 178 ms without `SET` and 595 ms with it.
+- **Rule:** For a `LANGUAGE sql` read function with SECURITY INVOKER, write full table names and no `SET` clause. When you measure, change one thing at a time and keep the old form as the base.
+
+### [2026-12-31] The setup steps of another product change without a sign
+- **Mistake:** `docs/CLAUDE_INTEGRATION.md` said that ChatGPT needs developer mode. The OpenAI help now says "You don’t need to turn on Developer Mode first."
+- **Correction:** `src/lib/connectorGuide.ts` holds the steps and `GUIDES_CHECKED_ON`. A unit test compares the names with the help article.
+- **Rule:** Before you change a step for Claude or ChatGPT, read the official page again. Then change `GUIDES_CHECKED_ON`.
+
+### [2026-12-31] A page about access must not promise more than the server does
+- **Mistake:** The first text said that an assistant "gets no more access than you have". `canUseTool` gives the sales tools to each connector role, also to a role whose menu has no sales page.
+- **Correction:** The page now names each kind of data. A unit test maps each connector tool to one line.
+- **Rule:** Check each sentence about access against the gate in `ai-execute-tool`. Do not write it from the design.
+
+### [2026-12-31] A lock file change can break the E2E job when the runner image is new
+- **Mistake:** All E2E shards of PR #953 failed with "Playwright does not support chromium on ubuntu26.04-x64". Other pull requests passed on the same image, because their browser cache existed.
+- **Correction:** The E2E job uses `ubuntu-24.04`. The delete of `mermaid` changed `package-lock.json`, so the cache key was new and the install ran.
+- **Rule:** When only one pull request fails in a setup step, compare the "Cache hit" lines with a run that passed.

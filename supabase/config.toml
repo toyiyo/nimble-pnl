@@ -178,9 +178,6 @@ verify_jwt = false
 [functions.stripe-sync-invoice-status]
 verify_jwt = true
 
-[functions.ai-chat-stream]
-verify_jwt = true
-
 [functions.ai-execute-tool]
 verify_jwt = true
 
@@ -268,6 +265,10 @@ verify_jwt = false
 # Public health check for Grafana Synthetic Monitoring. It accepts GET and
 # HEAD only and returns {"ok": boolean}.
 [functions.punch-reminders-health]
+verify_jwt = false
+
+# The same check for the automatic bank transfers.
+[functions.auto-bank-transfers-health]
 verify_jwt = false
 
 # Gate counts for the factory session. The function checks the Bearer itself

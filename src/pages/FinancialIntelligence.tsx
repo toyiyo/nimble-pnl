@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { PageHeader } from '@/components/PageHeader';
 import { PeriodSelector, Period } from '@/components/PeriodSelector';
 import { BankingIntelligenceDashboard } from '@/components/banking/BankingIntelligenceDashboard';
@@ -37,11 +38,12 @@ export default function FinancialIntelligence() {
     <div className="min-h-screen bg-background">
       <PageHeader
         icon={Brain}
-        title="Financial Intelligence"
-        subtitle="Deep insights from your banking data"
+        title="Cash & Spending"
+        subtitle="Where your money goes, from your bank lines"
       />
 
       <div className="w-full px-4 py-8 space-y-6">
+        <PagePurpose page="/financial-intelligence" />
         <FeatureGate featureKey="financial_intelligence">
           <PeriodSelector
             selectedPeriod={selectedPeriod}

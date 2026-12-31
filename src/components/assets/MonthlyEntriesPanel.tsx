@@ -122,7 +122,7 @@ export function MonthlyEntriesPanel({ restaurantId, canEdit }: Readonly<MonthlyE
         <h2 className="text-[17px] font-semibold text-foreground">Months to post</h2>
         {months.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border/40 p-6 text-center text-[14px] text-muted-foreground">
-            Each complete month has its depreciation and amortization.
+            No month waits. After you add equipment or a schedule, each finished month shows here with its part of the cost.
           </p>
         ) : (
           <ul className="space-y-2">
@@ -189,7 +189,10 @@ export function MonthlyEntriesPanel({ restaurantId, canEdit }: Readonly<MonthlyE
         {schedules.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border/40 p-6 text-center">
             <CalendarClock className="mx-auto mb-2 h-8 w-8 text-muted-foreground" aria-hidden="true" />
-            <p className="text-[14px] text-muted-foreground">No schedule yet.</p>
+            <p className="text-[14px] font-medium text-foreground">No schedule yet</p>
+            <p className="text-[13px] text-muted-foreground">
+              Add one for a fee or an allowance that covers many months, for example a franchise fee for 10 years.
+            </p>
           </div>
         ) : (
           <ul className="space-y-2">

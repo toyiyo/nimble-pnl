@@ -272,7 +272,7 @@ describe('routeAreas – customCollaboratorRoutes', () => {
   });
 
   it('falls back to /help for a role granted nothing', () => {
-    // "This role can sign in and see nothing" is a state the editor allows;
+    // A role with no areas is a state the editor allows;
     // it must still resolve to a page rather than an empty redirect target.
     expect(customCollaboratorRoutes({}).landing).toBe('/help');
   });

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { PageHeader } from '@/components/PageHeader';
 import { AccountsTab } from '@/components/sales-posting/AccountsTab';
 import { DaysTab } from '@/components/sales-posting/DaysTab';
@@ -175,6 +176,8 @@ function RestaurantSalesPosting() {
           ) : undefined
         }
       />
+
+      <PagePurpose page="/banking/sales-posting" />
 
       {settings.error && <LoadError message={settings.error.message} />}
 

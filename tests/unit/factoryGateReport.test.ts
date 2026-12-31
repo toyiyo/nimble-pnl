@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
-import { createGateReportResponder, SEND_SECRETS } from '../../supabase/functions/_shared/factoryGateReport';
+import { createGateReportResponder, FEATURES, SEND_SECRETS } from '../../supabase/functions/_shared/factoryGateReport';
 
 // The report endpoint gives gate counts of production to a session with no
 // database access. It must give counts, times and one restaurant id only.
@@ -118,7 +118,8 @@ describe('factory gate report: input', () => {
     ['window_end', { ...RECORD, window_end: '2026-12-31T00:00:00' }],
     ['window_end', { ...RECORD, window_end: '2026-12-30T00:00:00Z' }],
     ['window_end', { ...RECORD, window_end: '2027-01-30T00:00:01Z' }],
-    ['restaurant_id', { ...RECORD, restaurant_id: DEMO }],
+    ['restaurant_id', { ...RECORD, restaurant_id: 'x' }],
+    ['restaurant_id', { ...RECORD, restaurant_id: '' }],
     ['restaurant_id', { ...ON, step: 'all' }],
     ['restaurant_id', without(ON, 'restaurant_id')],
     ['restaurant_id', { ...ON, step: 'first', restaurant_id: 'x' }],
@@ -141,7 +142,7 @@ describe('factory gate report: output', () => {
   it('reads all restaurants in mode record for the step record', async () => {
     const { respond, fetchCounts } = setup();
     await respond(request(RECORD));
-    expect(fetchCounts).toHaveBeenCalledWith({
+    expect(fetchCounts).toHaveBeenCalledWith('punch_reminders', {
       p_window_start: RECORD.window_start,
       p_window_end: RECORD.window_end,
       p_restaurant_id: null,
@@ -153,14 +154,14 @@ describe('factory gate report: output', () => {
     const { respond, fetchCounts, fetchModeRows } = setup();
     const response = await respond(request({ ...RECORD, step: 'all' }));
     expect(response.status).toBe(200);
-    expect(fetchCounts).toHaveBeenCalledWith(expect.objectContaining({ p_restaurant_id: null, p_mode: 'on' }));
-    expect(fetchModeRows).toHaveBeenCalledWith(null);
+    expect(fetchCounts).toHaveBeenCalledWith('punch_reminders', expect.objectContaining({ p_restaurant_id: null, p_mode: 'on' }));
+    expect(fetchModeRows).toHaveBeenCalledWith('punch_reminders', null);
   });
 
   it.each(['demo', 'first'])('reads one restaurant in mode on for the step %s', async (step) => {
     const { respond, fetchCounts } = setup();
     await respond(request({ ...ON, step }));
-    expect(fetchCounts).toHaveBeenCalledWith(expect.objectContaining({ p_restaurant_id: DEMO, p_mode: 'on' }));
+    expect(fetchCounts).toHaveBeenCalledWith('punch_reminders', expect.objectContaining({ p_restaurant_id: DEMO, p_mode: 'on' }));
   });
 
   it('gives the counts and mode_since only', async () => {
@@ -206,6 +207,77 @@ describe('factory gate report: output', () => {
     expect(await response.json()).toEqual({ error: 'report_failed' });
     expect(log).toHaveBeenCalled();
     log.mockRestore();
+  });
+});
+
+// A record can run in one restaurant. The request then names it. The query filters
+// the counts by this id. A request with the wrong scope gives no start.
+describe('factory gate report: a record of one restaurant', () => {
+  const row = (restaurant_id: string, hour: number, mode = 'record'): Row =>
+    ({ restaurant_id, mode, updated_at: `2026-12-30T${hour}:00:00Z` });
+  const demo = row(DEMO, 10);
+  const other = row(OTHER, 11);
+  const all = globalRow('record');
+  const ALL_SINCE = '2026-12-29T20:00:00Z';
+
+  /** The answer for a table. The filter is the one of factory-gate-report/index.ts. */
+  async function read(table: Row[], id: string | null) {
+    const fetchCounts = vi.fn(async (_feature: string, args: { p_restaurant_id: string | null }) =>
+      ({ ...counts, restaurant_id: args.p_restaurant_id }));
+    const fetchModeRows = async (_feature: string, wanted: string | null) =>
+      table.filter((r) => r.restaurant_id === null || (wanted !== null && r.restaurant_id === wanted));
+    const respond = createGateReportResponder({ secret: SECRET, fetchCounts, fetchModeRows, readEnv });
+    const { mode_since, restaurant_id } = await (await respond(request(id === null ? RECORD : { ...RECORD, restaurant_id: id }))).json();
+    expect(fetchCounts).toHaveBeenCalledWith('punch_reminders', expect.objectContaining({ p_restaurant_id: id, p_mode: 'record' }));
+    return { mode_since, restaurant_id };
+  }
+
+  it.each<[string, Row[], string | null, string | null]>([
+    ['no row, all restaurants', [], null, null],
+    ['no row, one restaurant', [], DEMO, null],
+    ['one row, its restaurant', [demo], DEMO, '2026-12-30T10:00:00Z'],
+    ['one row, another restaurant', [demo], OTHER, null],
+    ['one row, all restaurants', [demo], null, null],
+    ['two rows, the first one', [demo, other], DEMO, '2026-12-30T10:00:00Z'],
+    ['two rows, the second one', [demo, other], OTHER, '2026-12-30T11:00:00Z'],
+    ['two rows, all restaurants', [demo, other], null, null],
+    ['a null row and a row, its restaurant', [all, demo], DEMO, '2026-12-30T10:00:00Z'],
+    ['a null row and a row, another restaurant', [all, demo], OTHER, null],
+    ['a null row, one restaurant', [all], DEMO, null],
+    ['a null row and a row, all restaurants', [all, demo], null, ALL_SINCE],
+    ['a null row and a row that is off, its restaurant', [all, row(DEMO, 10, 'off')], DEMO, null],
+    ['a null row that is off and a row, its restaurant', [globalRow('off'), demo], DEMO, '2026-12-30T10:00:00Z'],
+  ])('%s', async (_name, table, id, since) => {
+    expect(await read(table, id)).toEqual({ mode_since: since, restaurant_id: id });
+  });
+});
+
+describe('factory gate report: the feature', () => {
+  it('reads the counts and the mode of the feature in the request', async () => {
+    const { respond, fetchCounts, fetchModeRows } = setup();
+    const response = await respond(request({ ...RECORD, feature: 'auto_bank_transfers' }));
+    expect(response.status).toBe(200);
+    expect(fetchCounts).toHaveBeenCalledWith('auto_bank_transfers', expect.objectContaining({ p_mode: 'record' }));
+    expect(fetchModeRows).toHaveBeenCalledWith('auto_bank_transfers', null);
+    expect(FEATURES.auto_bank_transfers.rpc).toBe('auto_bank_transfers_gate_report');
+  });
+
+  it.each(['', 'toString', '__proto__', 'x'])('refuses the feature "%s"', async (feature) => {
+    const { respond, fetchCounts } = setup();
+    const response = await respond(request({ ...RECORD, feature }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'invalid_feature' });
+    expect(fetchCounts).not.toHaveBeenCalled();
+  });
+
+  it('does not ask for an email secret for a feature that sends nothing', async () => {
+    const env: Record<string, string> = { SUPABASE_URL: 'x', SUPABASE_SERVICE_ROLE_KEY: 'x' };
+    const respond = createGateReportResponder({
+      secret: SECRET, fetchCounts: async () => counts, fetchModeRows: async () => [], readEnv: (name) => env[name],
+    });
+    const secretsOk = async (feature: string) => (await (await respond(request({ ...RECORD, feature }))).json()).secrets_ok;
+    expect(await secretsOk('auto_bank_transfers')).toBe(true);
+    expect(await secretsOk('punch_reminders')).toBe(false);
   });
 });
 
@@ -266,6 +338,6 @@ describe('factory gate report: the round trip of mode_since', () => {
     const windowEnd = new Date(Date.parse(since) + 86_400_000).toISOString();
     const response = await second.respond(request({ step: 'record', window_start: since, window_end: windowEnd }));
     expect(response.status).toBe(200);
-    expect(second.fetchCounts).toHaveBeenCalledWith(expect.objectContaining({ p_window_start: since }));
+    expect(second.fetchCounts).toHaveBeenCalledWith('punch_reminders', expect.objectContaining({ p_window_start: since }));
   });
 });

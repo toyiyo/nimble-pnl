@@ -107,7 +107,6 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionTier, SubscriptionPlan> = {
     },
     features: [
       'Everything in Growth',
-      'AI Assistant',
       'Bank Account Connections',
       'Automated Transaction Sync',
       'Customer Invoicing',
@@ -268,17 +267,6 @@ export const SUBSCRIPTION_FEATURES = {
   // ============================================
   // PRO TIER - Stripe-Powered Features
   // ============================================
-  ai_assistant: {
-    key: 'ai_assistant',
-    name: 'AI Assistant',
-    requiredTier: 'pro' as SubscriptionTier,
-    description: 'Conversational AI assistant for your restaurant data',
-    benefits: [
-      'Ask questions about your restaurant data',
-      'Get instant insights and recommendations',
-      'Natural language queries for reports',
-    ],
-  },
   banking: {
     key: 'banking',
     name: 'Bank Account Connections',

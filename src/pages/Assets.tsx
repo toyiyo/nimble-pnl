@@ -1,4 +1,6 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -112,20 +114,32 @@ function pendingMetric(count: number | undefined, error: Error | null) {
     return { value: 0, icon: CheckCircle, description: 'All caught up', trend: 'positive' as const };
   }
   return {
-    value: count, icon: AlertTriangle, description: 'Assets need depreciation', trend: 'warning' as const,
+    value: count, icon: AlertTriangle, description: 'Items need their monthly cost', trend: 'warning' as const,
     className: 'ring-1 ring-amber-200 dark:ring-amber-800',
   };
 }
 
 export default function Assets() {
-  const [view, setView] = useState<View>('equipment');
+  const [params, setParams] = useSearchParams();
   const { selectedRestaurant } = useRestaurantContext();
   const restaurantId = selectedRestaurant?.restaurant_id;
   const { hasCapability } = usePermissions();
   // Loans, schedules and the review list hold bank data.
   const canViewBooks = hasCapability('view:transactions');
   const canEditBooks = hasCapability('edit:transactions');
-  const canEditAssets = canEditBooks && hasCapability('edit:assets');
+  const canAddAssets = hasCapability('edit:assets');
+  const canEditAssets = canEditBooks && canAddAssets;
+
+  // An unknown tab, or a tab that the role cannot open, shows the equipment.
+  const view: View = (canViewBooks && VIEWS.find(({ key }) => key === params.get('tab'))?.key) || 'equipment';
+  const setView = (next: View) => {
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      if (next === 'equipment') updated.delete('tab');
+      else updated.set('tab', next);
+      return updated;
+    }, { replace: true });
+  };
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -143,6 +157,21 @@ export default function Assets() {
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
   const [importedItems, setImportedItems] = useState<AssetLineItem[]>([]);
   const [importDocumentFile, setImportDocumentFile] = useState<File | undefined>(undefined);
+
+  // A link can open the form. Clear the parameter, so a refresh does not open it again.
+  const opensForm = params.get('add') === '1';
+  useEffect(() => {
+    if (!opensForm) return;
+    if (canAddAssets) {
+      setSelectedAsset(null);
+      setIsDialogOpen(true);
+    }
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      updated.delete('add');
+      return updated;
+    }, { replace: true });
+  }, [opensForm, canAddAssets, setParams]);
 
   const {
     assets,
@@ -248,7 +277,7 @@ export default function Assets() {
               <h1 className="text-xl sm:text-2xl font-bold">Assets & Equipment</h1>
             </div>
             <p className="text-blue-100 text-sm sm:text-base max-w-md">
-              Track fixed assets, depreciation, and equipment across your restaurant.
+              The equipment that you own, the loans, and the part of the cost that each month gets.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
@@ -273,6 +302,8 @@ export default function Assets() {
           </div>
         </div>
       </div>
+
+      <PagePurpose page="/assets" />
 
       <Tabs value={view} onValueChange={(next) => setView(next as View)} className="space-y-6">
       {canViewBooks && (
@@ -319,7 +350,7 @@ export default function Assets() {
           title="Net Book Value"
           value={formatAssetCurrency(summary.totalNetBookValue)}
           icon={TrendingDown}
-          description="Current book value"
+          description="Price, less the used part"
           trend="positive"
         />
         <MetricCard

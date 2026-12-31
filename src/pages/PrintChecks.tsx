@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { PageHeader } from '@/components/PageHeader';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -340,7 +341,8 @@ function PrintChecksContent() {
     return (
       <div className="min-h-screen bg-background">
         <PageHeader icon={Printer} title="Print Checks" />
-        <div className="w-full px-4 py-8">
+        <div className="w-full px-4 py-8 space-y-6">
+          <PagePurpose page="/print-checks" />
           <Card className="max-w-2xl mx-auto">
             <CardContent className="py-12 text-center">
               <Settings className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
@@ -386,6 +388,7 @@ function PrintChecksContent() {
       />
 
       <div className="w-full px-4 py-8 space-y-6">
+        <PagePurpose page="/print-checks" className="mb-6" />
         {/* Tabs */}
         <div className="flex border-b border-border/40">
           <button

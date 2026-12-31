@@ -42,7 +42,7 @@ describe('buildRolePreview — summary', () => {
   it('says nothing is granted when the grant set is empty', () => {
     const { summary } = buildRolePreview({}, []);
     expect(summary).toMatch(/no areas yet/i);
-    expect(summary).toMatch(/sign in and see nothing/i);
+    expect(summary).toMatch(/sees only the help center/i);
   });
 
   it('renders "can" phrases per granted row and a per-group "can\'t fully reach" roll-up (post menu-mirror re-cut)', () => {
@@ -60,8 +60,8 @@ describe('buildRolePreview — summary', () => {
     expect(summary).toBe(
       'Weekend Supervisor can Ticket-level sales from your POS; publish and edit schedules; ' +
         'Saved reports and P&L trends; and Roster, jobs, wage assignments. ' +
-        "Can't fully reach Main: 1 of 6 pages, Operations: 1 of 5 pages, Inventory: 1 of 6 pages, " +
-        'Accounting: 0 of 13 pages, Admin: 1 of 3 pages, or costs and margins.'
+        "Can't fully reach Main: 1 of 7 pages, Operations: 1 of 5 pages, Inventory: 1 of 6 pages, " +
+        'Money In & Out: 0 of 7 pages, Books: 0 of 8 pages, Reports & Taxes: 0 of 4 pages, Admin: 1 of 3 pages, or costs and margins.'
     );
   });
 
@@ -97,7 +97,7 @@ describe('buildRolePreview — summary', () => {
 });
 
 describe('buildRolePreview — navPreview', () => {
-  it('groups nav items into the five sidebar groups, in sidebar order, matching AREA_DEFINITIONS', () => {
+  it('groups nav items into the sidebar groups, in sidebar order, matching AREA_DEFINITIONS', () => {
     // One grant per group so every group has something to show — an empty
     // group is dropped entirely (see the next test).
     const grants: Partial<Record<AreaKey, AreaLevel>> = {
@@ -109,7 +109,7 @@ describe('buildRolePreview — navPreview', () => {
     };
     const { navPreview } = buildRolePreview(grants, []);
     const labels = navPreview.map((g) => g.label);
-    expect(labels).toEqual(['Main', 'Operations', 'Inventory', 'Accounting', 'Admin']);
+    expect(labels).toEqual(['Main', 'Operations', 'Inventory', 'Money In & Out', 'Admin']);
   });
 
   it('omits an item entirely when its area is not granted — a literal preview, not a decorated full menu', () => {

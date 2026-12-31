@@ -150,7 +150,7 @@ export interface PageArea {
 }
 
 /**
- * The 34 pages' permission metadata, in sidebar order, reconstructed from
+ * The 34 pages' permission metadata, in the order of AREA_PRIORITY, reconstructed from
  * `PAGE_AREA_ROWS` (areaData.ts — split out there so its structurally
  * repetitive rows don't score as duplication against this file's actual
  * logic; see that file's header). Source of truth for `AREA_DEFINITIONS`
@@ -191,19 +191,18 @@ interface AreaCapabilities {
  * the same pair — `Expenses.tsx` reads `pending_outflows` unconditionally
  * via `usePendingOutflows`, so Expenses access without Print Checks must
  * still satisfy that table's RLS; see the matching `IF` branches in
- * `user_has_capability` rather than a VALUES-map row), and `reports`'s
- * manage tier means "use the AI assistant" via the hardcoded
- * `area_key = 'reports' AND level = 'manage'` check rather than a
- * `view:ai_assistant` row in the VALUES map itself. `dashboard`, `budget`,
+ * `user_has_capability` rather than a VALUES-map row), and `reports` has a
+ * manage level in the catalog that adds nothing here: its one capability was
+ * for a chat that the app no longer has. `dashboard`, `budget`,
  * `labor` and `stripe_account` carry no capability at all (spec §3.4) —
  * gated purely by routing, same as today.
  *
- * `view:ai_assistant` and `view:financial_intelligence` are included
+ * `view:financial_intelligence` is included
  * unconditionally here, exactly as they were before the re-cut — the SQL
- * ANDs them with `has_subscription_feature(...)`, but that is a runtime,
+ * ANDs it with `has_subscription_feature(...)`, but that is a runtime,
  * per-restaurant subscription check with no place in a pure (grants, flags)
  * -> Capability[] function, and today's static ROLE_CAPABILITIES table
- * already grants them unconditionally by role. Subscription gating happens
+ * already grants it unconditionally by role. Subscription gating happens
  * downstream of this function, same as it does today downstream of
  * ROLE_CAPABILITIES.
  */
@@ -278,7 +277,7 @@ const AREA_CAPABILITIES: Record<AreaKey, AreaCapabilities> = {
   },
   reports: {
     view: ['view:reports'],
-    manageAdds: ['view:ai_assistant'], // manage on Reports means "use the AI assistant"
+    manageAdds: [],
   },
   budget: {
     view: [],
@@ -433,8 +432,8 @@ function deriveAreaDefinitions(): AreaDefinition[] {
 }
 
 /**
- * The 34 editor rows, in sidebar order (Main, Operations, Inventory,
- * Accounting, then Admin). Derived from `navigationGroups` joined against
+ * The 34 editor rows, in sidebar order (Main, Operations, Inventory, the
+ * three accounting groups, then Admin). Derived from `navigationGroups` joined against
  * `PAGE_AREAS` — see `deriveAreaDefinitions`.
  */
 export const AREA_DEFINITIONS: readonly AreaDefinition[] = deriveAreaDefinitions();
@@ -455,11 +454,11 @@ export const AREA_LANDING_PATHS: Record<AreaKey, string> = PAGE_AREAS.reduce(
 
 /**
  * Priority order for picking a landing path (or, in `preview.ts`, the "opens
- * here" nav item) when multiple areas are granted — mirrors
- * `AREA_DEFINITIONS`' sidebar ordering (Main, then Operations, Inventory,
- * Accounting, Admin).
+ * here" nav item) when multiple areas are granted. It has its own order, from
+ * `PAGE_AREAS`. A new menu order must not move a custom role to a different
+ * landing page.
  */
-export const AREA_PRIORITY: readonly AreaKey[] = AREA_DEFINITIONS.map((area) => area.key);
+export const AREA_PRIORITY: readonly AreaKey[] = PAGE_AREAS.map((area) => area.key);
 
 /**
  * A role's area rows collapsed into the level-per-`area_key` map that

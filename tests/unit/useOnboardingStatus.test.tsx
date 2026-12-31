@@ -64,6 +64,12 @@ let mockSelectedRestaurant: Pick<UserRestaurant, 'id' | 'restaurant_id' | 'user_
   role: 'owner',
 };
 
+// The state of the books comes from a different request.
+const accounting = vi.hoisted(() => ({
+  data: undefined as unknown, error: null as Error | null, isLoading: false, refetch: vi.fn(),
+}));
+vi.mock('@/hooks/useAccountingGuide', () => ({ useAccountingSetup: () => accounting }));
+
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: vi.fn(() => ({
     selectedRestaurant: mockSelectedRestaurant,
@@ -75,6 +81,7 @@ describe('useOnboardingStatus', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.assign(accounting, { data: undefined, error: null });
     queryClient = new QueryClient({
       defaultOptions: {
         queries: {
@@ -438,6 +445,37 @@ describe('useOnboardingStatus', () => {
     );
 
     expect(missingRestaurantFilter).toHaveLength(0);
+  });
+
+  describe('the state of the books', () => {
+    const load = async () => {
+      const { result } = renderHook(() => useOnboardingStatus(), { wrapper });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      return result;
+    };
+
+    it('leaves the step out, with no error, for a role that cannot read the books', async () => {
+      const result = await load();
+      expect(result.current.steps.some((step) => step.id === 'accounting')).toBe(false);
+      expect(result.current.error).toBeNull();
+    });
+
+    it('gives the error of a failed request, and tries both requests again', async () => {
+      accounting.error = new Error('no answer');
+      const result = await load();
+      expect(result.current.error?.message).toBe('no answer');
+      const before = mockQueries.length;
+      act(() => { result.current.refetch(); });
+      expect(accounting.refetch).toHaveBeenCalled();
+      await waitFor(() => expect(mockQueries.length).toBeGreaterThan(before));
+    });
+
+    it('keeps the steps when a later request fails', async () => {
+      Object.assign(accounting, { data: { has_accounts: false }, error: new Error('no answer') });
+      const result = await load();
+      expect(result.current.steps.some((step) => step.id === 'accounting')).toBe(true);
+      expect(result.current.error).toBeNull();
+    });
   });
 
   describe('request cost', () => {

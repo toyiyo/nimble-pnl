@@ -214,7 +214,10 @@ jobs:
 
   e2e-tests:
     name: E2E Tests (Shard ${{ matrix.shardIndex }}/${{ matrix.shardTotal }})
-    runs-on: ubuntu-latest
+    # Playwright 1.56 cannot install Chromium on ubuntu-26.04, which is
+    # ubuntu-latest now. A cache hit hides this until package-lock.json changes.
+    # Use ubuntu-latest again after an update of Playwright.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false

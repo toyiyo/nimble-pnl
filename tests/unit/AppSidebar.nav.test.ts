@@ -2,7 +2,7 @@
  * Tests for AppSidebar navigation filtering logic for operations_manager.
  *
  * The operations_manager role must see all navigation groups EXCEPT:
- * - The "Accounting" group (entirely removed)
+ * - The accounting groups and the accounting home page
  * - The "/integrations" item (filtered out from whichever group it appears in)
  */
 import { describe, it, expect } from 'vitest';
@@ -17,6 +17,7 @@ import {
   operationsManagerNav,
   staffNav,
 } from '@/components/AppSidebar.nav';
+import { ACCOUNTING_GROUP_LABELS } from '@/components/AppSidebar.nav.data';
 import { allowedPathsForAreas, UNIVERSAL_PATHS } from '@/lib/permissions/routeAreas';
 import type { AreaKey, AreaLevel } from '@/lib/permissions/areas';
 import { COLLABORATOR_ROUTES } from '@/App';
@@ -28,9 +29,13 @@ describe('AppSidebar.nav – operations_manager', () => {
     expect(nav.length).toBeGreaterThan(0);
   });
 
-  it('excludes the Accounting group entirely', () => {
-    const labels = nav.map((g) => g.label);
-    expect(labels).not.toContain('Accounting');
+  it('excludes each accounting page', () => {
+    const accountingPaths = navigationGroups
+      .filter((g) => ACCOUNTING_GROUP_LABELS.includes(g.label))
+      .flatMap((g) => g.items.map((i) => i.path));
+    expect(accountingPaths.length).toBeGreaterThan(15);
+    const paths = nav.flatMap((g) => g.items.map((i) => i.path));
+    for (const path of ['/accounting', ...accountingPaths]) expect(paths).not.toContain(path);
   });
 
   it('excludes the /integrations item from every group', () => {
@@ -38,9 +43,9 @@ describe('AppSidebar.nav – operations_manager', () => {
     expect(allPaths).not.toContain('/integrations');
   });
 
-  it('includes all non-Accounting groups that are in the full nav', () => {
+  it('includes all other groups that are in the full nav', () => {
     const fullGroupLabels = navigationGroups
-      .filter((g) => g.label !== 'Accounting')
+      .filter((g) => !ACCOUNTING_GROUP_LABELS.includes(g.label))
       .map((g) => g.label);
     const opsGroupLabels = nav.map((g) => g.label);
     expect(opsGroupLabels).toEqual(fullGroupLabels);
@@ -50,7 +55,7 @@ describe('AppSidebar.nav – operations_manager', () => {
     for (const opsGroup of nav) {
       const fullGroup = navigationGroups.find((g) => g.label === opsGroup.label);
       if (!fullGroup) continue; // only check groups carried over from full nav
-      const expectedItems = fullGroup.items.filter((i) => i.path !== '/integrations' && i.path !== '/returning-guests');
+      const expectedItems = fullGroup.items.filter((i) => !['/integrations', '/returning-guests', '/accounting'].includes(i.path));
       expect(opsGroup.items).toEqual(expectedItems);
     }
   });
@@ -60,9 +65,11 @@ describe('AppSidebar.nav – operations_manager', () => {
     expect(ownerNav).toEqual(navigationGroups);
   });
 
-  it('returns full nav for manager role', () => {
+  it('returns the full nav for the manager role, less the page that only the owner can open', () => {
     const managerNav = getNavigationForRole('manager');
-    expect(managerNav).toEqual(navigationGroups);
+    expect(managerNav).toEqual(navigationGroups.map((group) => ({
+      ...group, items: group.items.filter((item) => item.path !== '/stripe-account'),
+    })));
   });
 
   it('returns empty array for kiosk role', () => {
@@ -172,7 +179,7 @@ describe('AppSidebar.nav – viewMode param', () => {
 
   it('returns unchanged behavior when viewMode is omitted', () => {
     expect(getNavigationForRole('owner')).toEqual(navigationGroups);
-    expect(getNavigationForRole('manager')).toEqual(navigationGroups);
+    expect(getNavigationForRole('manager', undefined)).toEqual(getNavigationForRole('manager'));
     expect(getNavigationForRole('operations_manager')).toEqual(
       getNavigationForRole('operations_manager', undefined)
     );
@@ -180,7 +187,7 @@ describe('AppSidebar.nav – viewMode param', () => {
 
   it('returns unchanged behavior when viewMode is "admin"', () => {
     expect(getNavigationForRole('owner', 'admin')).toEqual(navigationGroups);
-    expect(getNavigationForRole('manager', 'admin')).toEqual(navigationGroups);
+    expect(getNavigationForRole('manager', 'admin')).toEqual(getNavigationForRole('manager'));
     expect(getNavigationForRole('operations_manager', 'admin')).toEqual(
       getNavigationForRole('operations_manager')
     );
@@ -214,7 +221,7 @@ describe('AppSidebar.nav – custom roles derive their nav from granted areas', 
     // regenerated. Passing a role's grants must not re-derive its sidebar.
     const grants: Grants = { books: 'manage' };
     expect(getNavigationForRole('owner', undefined, grants)).toEqual(navigationGroups);
-    expect(getNavigationForRole('manager', undefined, grants)).toEqual(navigationGroups);
+    expect(getNavigationForRole('manager', undefined, grants)).toEqual(getNavigationForRole('manager'));
     expect(getNavigationForRole('chef', undefined, grants)).toEqual(getNavigationForRole('chef'));
     expect(getNavigationForRole('operations_manager', undefined, grants)).toEqual(operationsManagerNav);
     expect(getNavigationForRole('staff', undefined, grants)).toEqual(staffNav);
@@ -254,7 +261,7 @@ describe('AppSidebar.nav – custom roles derive their nav from granted areas', 
   it('drops groups left with no items', () => {
     const nav = getNavigationForAreas(INVENTORY_ROLE);
     expect(nav.every((group) => group.items.length > 0)).toBe(true);
-    expect(nav.map((group) => group.label)).not.toContain('Accounting');
+    for (const label of ACCOUNTING_GROUP_LABELS) expect(nav.map((group) => group.label)).not.toContain(label);
     expect(nav.map((group) => group.label)).not.toContain('Operations');
   });
 
@@ -309,9 +316,9 @@ describe('AppSidebar.nav – custom roles derive their nav from granted areas', 
     expect(paths).toContain('/receipt-import');
   });
 
-  it('shows nothing but Help for a role granted no areas', () => {
+  it('shows only the universal pages for a role granted no areas', () => {
     const nav = getNavigationForAreas({});
-    expect(nav.flatMap((group) => group.items.map((item) => item.path))).toEqual(['/help']);
+    expect(nav.flatMap((group) => group.items.map((item) => item.path))).toEqual(['/connect-ai', '/help']);
   });
 });
 

@@ -138,7 +138,8 @@ Runs = probes x minutes. With 2 probes and one run each 60 seconds:
 | 31 days | 89,280 |
 
 The free tier includes 100,000 API test executions each month
-(<https://grafana.com/pricing/>). No other check has series on this stack.
+(<https://grafana.com/pricing/>). The check
+`auto-bank-transfers-health` uses the rest: see [its cost table](../auto-bank-transfers/README.md#cost).
 The alert proof adds less than 100 runs.
 
 Metrics from the check can also count as usage. The rules depend on the date

@@ -269,7 +269,7 @@ describe('factory skill', () => {
       const readme = read('docs/factory/releases/README.md');
       expect(skill + readme).not.toContain('00000000-0000');
       expect(flat(readme)).toContain('| `step` | `record`, `demo`, `first` or `all`. |');
-      expect(flat(readme)).toContain('Not permitted for `record` and `all`.');
+      expect(flat(readme)).toContain('Necessary for `demo` and `first`. Not permitted for `all`.');
     });
 
     it('hides no other failure of a demo with 0 to 2 records', () => {

@@ -6,7 +6,6 @@ import {
   WRITE_TOOLS,
   missingRequiredArgs,
 } from '../../supabase/functions/_shared/tools-registry';
-import { WRITE_TOOL_NAMES } from '../../supabase/functions/_shared/aiWriteTools';
 import { AVAILABILITY_WRITE_TOOLS } from '../../supabase/functions/_shared/mcpAvailabilityTools';
 import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
 
@@ -26,13 +25,11 @@ describe('availability tools in the registry', () => {
     expect(names).toEqual(expect.arrayContaining(ALL));
   });
 
-  it('puts the 2 writes in WRITE_TOOLS and WRITE_TOOL_NAMES, and not the read', () => {
+  it('puts the 2 writes in WRITE_TOOLS, and not the read', () => {
     for (const name of WRITES) {
       expect(WRITE_TOOLS).toContain(name);
-      expect(WRITE_TOOL_NAMES).toContain(name);
     }
     expect(WRITE_TOOLS).not.toContain(READ);
-    expect(WRITE_TOOL_NAMES).not.toContain(READ);
   });
 
   it('keeps the literal names in WRITE_TOOLS equal to AVAILABILITY_WRITE_TOOLS', () => {

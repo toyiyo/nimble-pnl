@@ -18,6 +18,7 @@ vi.mock('@/hooks/useCategorizationRulesV2', () => {
     useCreateRuleV2: action, useUpdateRuleV2: action, useDeleteRuleV2: action, useApplyRulesV2: action,
   };
 });
+vi.mock('@/components/banking/AutoTransferSetting', () => ({ AutoTransferSetting: () => null }));
 vi.mock('@/hooks/useSuppliers', () => ({ useSuppliers: () => ({ suppliers: [], createSupplier: vi.fn() }) }));
 vi.mock('@/hooks/useChartOfAccounts', () => ({ useChartOfAccounts: () => ({ accounts: [] }) }));
 vi.mock('@/hooks/useConnectedBanks', () => ({ useConnectedBanks: () => ({ data: [], isSuccess: true }) }));

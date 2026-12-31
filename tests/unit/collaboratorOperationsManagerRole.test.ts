@@ -26,7 +26,6 @@ void _typeCheck;
 
 const GRANTED: Capability[] = [
   'view:dashboard',
-  'view:ai_assistant',
   'view:inventory',
   'edit:inventory',
   'view:inventory_audit',

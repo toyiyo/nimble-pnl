@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FileArchive, Lock } from 'lucide-react';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { HistoryTab } from '@/components/tax-package/HistoryTab';
 import { LedgerTab } from '@/components/tax-package/LedgerTab';
 import { PackageTab } from '@/components/tax-package/PackageTab';
@@ -142,6 +143,7 @@ export default function TaxPackage() {
           <p className="text-[13px] text-muted-foreground">The year-end files, the tax lines and the sales tax worksheet</p>
         </div>
       </header>
+      <PagePurpose page="/tax-package" />
       {renderBody()}
     </div>
   );

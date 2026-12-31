@@ -349,17 +349,18 @@ export default function OAuthConsent() {
           <ul className="p-4 space-y-3 text-[14px] text-foreground">
             <li className="flex gap-3">
               <BarChart3 className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Read sales, P&amp;L, labor, inventory, recipe, and banking data that your role can see.</span>
+              <span>Read sales, P&amp;L, labor, inventory, recipe, banking, and employee data that your role can see.</span>
             </li>
             <li className="flex gap-3">
               <PencilLine className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Change the categories of bank transactions and POS sales when you ask it to.</span>
+              <span>Change data that your role can change when you ask it to, for example shifts, time punches, tips and
+                categories.</span>
             </li>
             <li className="flex gap-3">
               <ShieldCheck className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                Act as you, with your access. To stop the access, go to Integrations and revoke the app under
-                Connected apps.
+                Act as you, with your access. To stop the access, go to Use Claude or ChatGPT in the menu and revoke
+                the app.
               </span>
             </li>
           </ul>

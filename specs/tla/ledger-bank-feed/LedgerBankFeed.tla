@@ -92,6 +92,9 @@ Finish(p) ==
   /\ owner' = IF owner = p THEN "none" ELSE owner
 
 Blocked(r) == r.kind = "split" \/ r.rec
+\* This model has no second copy of the payment, so a cancel of a line in the books
+\* always waits for a person. LedgerBankFeedCopies.tla has the copies.
+NeedsPerson(r, c) == Blocked(r) \/ (c.status = "void" /\ r.excl = "none")
 
 SyncCommit(s) ==
   /\ pc[s] = "commit"
@@ -108,13 +111,13 @@ SyncCommit(s) ==
           THEN /\ row' = facts /\ review' = 0
                /\ back' = (back \/ c.ver < row.ver)
                /\ UNCHANGED <<entry, silent>>
-        ELSE IF effect /\ Blocked(r) /\ CheckBlockers
+        ELSE IF effect /\ NeedsPerson(r, c) /\ CheckBlockers
           THEN /\ review' = c.ver
                /\ UNCHANGED <<row, entry, silent, back>>
         ELSE /\ row' = [facts EXCEPT !.excl = IF c.status = "void" THEN "void" ELSE "none"]
              /\ entry' = IF c.status = "void" THEN 0 ELSE c.amt
              /\ review' = 0
-             /\ silent' = (silent \/ (effect /\ Blocked(row)))
+             /\ silent' = (silent \/ (effect /\ NeedsPerson(row, c)))
              /\ back' = (back \/ c.ver < row.ver)
   /\ Finish(s)
   /\ UNCHANGED <<stripe, copy, seen, act, userOut>>

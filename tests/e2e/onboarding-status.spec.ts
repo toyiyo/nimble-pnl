@@ -17,7 +17,7 @@ test.describe('onboarding status', () => {
 
     // The owner is the only member, so the collaborators step is not complete.
     let drawer = await openDrawer(page);
-    await expect(drawer.getByText('0 / 7 completed')).toBeVisible();
+    await expect(drawer.getByText('0 / 8 completed')).toBeVisible();
 
     await exposeSupabaseHelpers(page);
     const restaurantId = await page.evaluate(() =>
@@ -38,7 +38,7 @@ test.describe('onboarding status', () => {
     });
 
     drawer = await openDrawer(page);
-    await expect(drawer.getByText('1 / 7 completed')).toBeVisible();
+    await expect(drawer.getByText('1 / 8 completed')).toBeVisible();
 
     expect(rowChecks.length).toBeGreaterThan(0);
     for (const { prefer, url } of rowChecks) {

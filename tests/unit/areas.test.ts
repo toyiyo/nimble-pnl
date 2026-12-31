@@ -6,7 +6,7 @@ import {
   type AreaKey,
   type AreaLevel,
 } from '@/lib/permissions/areas';
-import { AREA_ROUTES } from '@/lib/permissions/routeAreas';
+import { AREA_ROUTES, UNIVERSAL_PATHS } from '@/lib/permissions/routeAreas';
 import { navigationGroups } from '@/components/AppSidebar.nav.data';
 import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Capability } from '@/lib/permissions/types';
@@ -15,7 +15,7 @@ describe('areas.ts derives from the sidebar', () => {
   it('has exactly one area per gateable sidebar page — the drift alarm', () => {
     const navPaths = navigationGroups
       .flatMap((g) => g.items.map((i) => i.path))
-      .filter((p) => p !== '/help');
+      .filter((p) => !UNIVERSAL_PATHS.includes(p));
     const areaPaths = PAGE_AREAS.map((a) => a.path);
 
     // `/team` carries two areas (team + collaborators), so compare as sets.
@@ -26,8 +26,13 @@ describe('areas.ts derives from the sidebar', () => {
     // A page can also share the area of a different page. Such a page must
     // have its own AREA_ROUTES row, so a role that holds the area can open it.
     const shared = navPaths.filter((path) => !areaPaths.includes(path));
-    expect(shared).toEqual(['/journal-entries']);
-    expect(AREA_ROUTES.find((route) => route.path === '/journal-entries')?.area).toBe('transactions');
+    expect(shared).toEqual([
+      '/accounting', '/banking/deposit-match', '/banking/sales-posting', '/payroll/books', '/loans',
+      '/journal-entries', '/banking/reconcile', '/banking/month-close',
+    ]);
+    for (const path of shared) {
+      expect(AREA_ROUTES.some((route) => route.path === path), path).toBe(true);
+    }
     expect(new Set([...areaPaths, ...shared])).toEqual(new Set(navPaths));
   });
 
@@ -87,18 +92,18 @@ const ALL_AREA_KEYS: AreaKey[] = [
   'inventory_audit',
   'purchasing',
   'reports',
-  'budget',
+  'banking',
+  'transactions',
+  'expenses',
+  'print_checks',
   'customers',
   'invoices',
   'stripe_account',
-  'banking',
-  'expenses',
-  'print_checks',
-  'assets',
-  'financial_intelligence',
-  'transactions',
   'chart_of_accounts',
+  'assets',
   'financial_statements',
+  'budget',
+  'financial_intelligence',
   'tax_package',
   'employees',
   'team',
@@ -190,9 +195,9 @@ describe('expandAreas', () => {
     expect(expandAreas({ assets: 'manage' }, [])).toContain('edit:assets');
   });
 
-  it('grants view:ai_assistant only when reports is at manage (matches the legacy CASE, minus the subscription gate)', () => {
-    expect(expandAreas({ reports: 'view' }, [])).not.toContain('view:ai_assistant');
-    expect(expandAreas({ reports: 'manage' }, [])).toContain('view:ai_assistant');
+  it('gives reports no manage level, because no capability is behind it', () => {
+    expect(PAGE_AREAS.find((a) => a.key === 'reports')?.hasManageTier).toBe(false);
+    expect(expandAreas({ reports: 'manage' }, [])).toEqual(expandAreas({ reports: 'view' }, []));
   });
 
   it('grants view:financial_intelligence at either financial_intelligence tier (matches the legacy CASE, minus the subscription gate)', () => {

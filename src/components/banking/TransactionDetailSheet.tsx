@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { useChartOfAccounts } from "@/hooks/useChartOfAccounts";
 import { SearchableAccountSelector } from "./SearchableAccountSelector";
+import { BankLineHint } from "@/components/accounting-guide/BankLineHint";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeftRight, Building2, Calendar, DollarSign, FileText, Sparkles, Split, Settings2 } from "lucide-react";
@@ -399,6 +400,15 @@ export function TransactionDetailSheet({
                 <div className="text-xs text-muted-foreground">
                   {selectedAccount.account_code} • {selectedAccount.account_type}
                 </div>
+              )}
+              {isOpen && (
+                <BankLineHint
+                  lineId={transaction.id}
+                  amount={transaction.amount}
+                  texts={[transaction.description, transaction.merchant_name, transaction.normalized_payee]}
+                  accountSubtype={selectedAccount?.account_subtype}
+                  isTransfer={transaction.is_transfer}
+                />
               )}
             </div>
 

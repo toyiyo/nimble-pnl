@@ -1,6 +1,6 @@
 /**
- * Definitions of the publish and notification tools for the AI chat and the
- * MCP connector. The handlers are in mcpPublishTools.ts.
+ * Definitions of the publish and notification tools of the MCP connector.
+ * The handlers are in mcpPublishTools.ts.
  *
  * Design: docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md
  *

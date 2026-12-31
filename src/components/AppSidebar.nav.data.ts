@@ -10,10 +10,18 @@
  *
  * Adding a page here without a matching entry in PAGE_AREAS
  * (src/lib/permissions/areas.ts) fails tests/unit/areas.test.ts. A page that
- * shares an area, for example /journal-entries, has a row in routeAreas.ts.
+ * shares an area, for example /loans, has a row in routeAreas.ts.
  */
 import {
+  ArrowLeftRight,
   BookOpen,
+  BookOpenCheck,
+  Calculator,
+  HandCoins,
+  Landmark,
+  Lock,
+  Scale,
+  Tags,
   Repeat,
   Home,
   Plug,
@@ -42,6 +50,7 @@ import {
   LifeBuoy,
   Banknote,
   Star,
+  Sparkles,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -56,13 +65,30 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-// Full navigation structure (owner / manager / chef default)
+/** The setup checklist and the list of all accounting pages. */
+export const ACCOUNTING_HOME_PATH = '/accounting';
+
+/** The steps to connect Claude or ChatGPT. Open to each role that can use the connector. */
+export const CONNECT_AI_PATH = '/connect-ai';
+
+/** The page sends each role except the owner away. */
+export const STRIPE_ACCOUNT_PATH = '/stripe-account';
+
+/** A role with no accounting right gets none of these groups. */
+export const ACCOUNTING_GROUP_LABELS: readonly string[] = ['Money In & Out', 'Books', 'Reports & Taxes'];
+
+/** The menus of the collaborators use this item too. */
+export const CONNECT_AI_ITEM: NavItem = { path: CONNECT_AI_PATH, label: 'Use Claude or ChatGPT', icon: Sparkles };
+
+// Full navigation structure (owner default)
 export const navigationGroups: NavGroup[] = [
   {
     label: 'Main',
     items: [
       { path: '/', label: 'Dashboard', icon: Home },
+      { path: ACCOUNTING_HOME_PATH, label: 'Accounting', icon: Calculator },
       { path: '/integrations', label: 'Integrations', icon: Plug },
+      CONNECT_AI_ITEM,
       { path: '/pos-sales', label: 'POS Sales', icon: ShoppingCart },
       { path: '/goals', label: 'Goals', icon: Goal },
       { path: '/reviews', label: 'Reviews', icon: Star },
@@ -90,22 +116,39 @@ export const navigationGroups: NavGroup[] = [
       { path: '/reports', label: 'Reports', icon: FileText },
     ],
   },
+  // The accounting pages, by job. ACCOUNTING_GROUP_LABELS names the three groups.
   {
-    label: 'Accounting',
+    label: 'Money In & Out',
     items: [
-      { path: '/budget', label: 'Budget & Run Rate', icon: Target },
-      { path: '/customers', label: 'Customers', icon: Users },
-      { path: '/invoices', label: 'Invoices', icon: FileText },
-      { path: '/stripe-account', label: 'Financial Account', icon: CreditCard },
       { path: '/banking', label: 'Banks', icon: Wallet },
+      { path: '/transactions', label: 'Bank Transactions', icon: Receipt },
+      { path: '/banking/deposit-match', label: 'Card Deposit Match', icon: ArrowLeftRight },
       { path: '/expenses', label: 'Expenses', icon: DollarSign },
       { path: '/print-checks', label: 'Print Checks', icon: Printer },
+      { path: '/customers', label: 'Customers', icon: Users },
+      { path: '/invoices', label: 'Invoices', icon: FileText },
+      { path: STRIPE_ACCOUNT_PATH, label: 'Stripe Account', icon: CreditCard },
+    ],
+  },
+  {
+    label: 'Books',
+    items: [
+      { path: '/chart-of-accounts', label: 'Categories & Accounts', icon: Tags },
+      { path: '/banking/sales-posting', label: 'Sales Posting', icon: BookOpenCheck },
+      { path: '/payroll/books', label: 'Payroll in the Books', icon: HandCoins },
+      { path: '/loans', label: 'Loans', icon: Landmark },
       { path: '/assets', label: 'Assets & Equipment', icon: Building2 },
-      { path: '/financial-intelligence', label: 'Financial Intelligence', icon: TrendingUp },
-      { path: '/transactions', label: 'Transactions', icon: Receipt },
       { path: '/journal-entries', label: 'Journal Entries', icon: BookOpen },
-      { path: '/chart-of-accounts', label: 'Chart of Accounts', icon: FileText },
-      { path: '/financial-statements', label: 'Statements', icon: FileText },
+      { path: '/banking/reconcile', label: 'Reconcile', icon: Scale },
+      { path: '/banking/month-close', label: 'Month Close', icon: Lock },
+    ],
+  },
+  {
+    label: 'Reports & Taxes',
+    items: [
+      { path: '/financial-statements', label: 'Profit & Loss', icon: FileText },
+      { path: '/budget', label: 'Budget & Run Rate', icon: Target },
+      { path: '/financial-intelligence', label: 'Cash & Spending', icon: TrendingUp },
       { path: '/tax-package', label: 'Tax Package', icon: FileArchive },
     ],
   },

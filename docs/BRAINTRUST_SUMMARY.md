@@ -23,7 +23,6 @@ Provides centralized telemetry utilities:
 
 ### 3. Instrumented Edge Functions
 All AI-powered edge functions now include telemetry:
-- `ai-chat-stream` - Chat assistant
 - `ai-categorize-transactions` - Bank transaction categorization
 - `ai-categorize-pos-sales` - POS sales categorization
 - `process-receipt` - Receipt OCR parsing
@@ -143,7 +142,6 @@ supabase/functions/_shared/streaming.ts
 supabase/functions/ai-categorize-transactions/index.ts
 supabase/functions/ai-categorize-pos-sales/index.ts
 supabase/functions/process-receipt/index.ts
-supabase/functions/ai-chat-stream/index.ts
 supabase/functions/ai-execute-tool/index.ts
 supabase/functions/enhance-product-ai/index.ts
 supabase/functions/enhanced-ocr/index.ts

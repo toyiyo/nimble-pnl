@@ -26,6 +26,7 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 | Edge function entry | `supabase/functions/mcp/index.ts` |
 | Tool logic and permission gates (not changed) | `supabase/functions/ai-execute-tool/index.ts` |
 | Consent page | `src/pages/OAuthConsent.tsx` |
+| Setup page for the user | `src/pages/ConnectAi.tsx`, `src/lib/connectorGuide.ts` |
 | Consent REST client | `src/lib/oauthConsentApi.ts` |
 | Return path after sign-in | `src/lib/oauthReturnPath.ts` |
 | Local OAuth server config | `supabase/config.toml` (`[auth.oauth_server]`) |
@@ -33,17 +34,17 @@ Claude ──(1) POST /functions/v1/mcp, no token──────────�
 ## Who can use it
 
 - Owners, managers, chefs, and collaborators can connect.
-- Staff and kiosk memberships are refused. The in-app assistant is hidden
-  for these roles too.
-- Each tool keeps the same role and capability gates as the in-app assistant.
-  For example, bank transactions need a manager or owner role.
+- Staff and kiosk memberships are refused.
+- `collaborator_tax_preparer` can connect, but `canUseTool` refuses each data
+  tool. The page **Use Claude or ChatGPT** is not in the menu of this role.
+- Each tool has a role or capability gate in `ai-execute-tool`. For example, bank transactions need a manager or owner role.
 
 ## Tools
 
 | Tool | Access | Notes |
 |------|--------|-------|
 | `list_restaurants` | read | Call it first. It gives the `restaurant_id` values. |
-| `get_kpis`, `get_sales_summary`, `get_daily_sales_totals` | read | Revenue, COGS, labor, prime cost. |
+| `get_kpis`, `get_sales_summary`, `get_daily_sales_totals` | read | Revenue, COGS, labor, prime cost. All three read the orders and the order lines from the SQL function `get_daily_sales_totals` (`_shared/dailySales.ts`). See "Order count" below. |
 | `get_inventory_status`, `get_inventory_transactions` | read | |
 | `get_recipe_analytics` | read | |
 | `get_labor_costs`, `get_schedule_overview`, `get_hourly_sales` | read | Need `view:scheduling` or `view:payroll`. `get_hourly_sales` gives sales by time of day, with a staff count recommendation per hour. The `employee_breakdown` of `get_labor_costs` leaves out an inactive employee with 0 hours and 0 cost. Set `include_inactive: true` to keep all rows. |
@@ -77,6 +78,25 @@ Every tool except `list_restaurants` requires `restaurant_id`. The schema lists
 it in `required`. A call without it fails, also for a user with one restaurant.
 No call falls back to a restaurant that the caller did not name.
 
+### Sales access
+
+A role gets sales from the connector only when it sees sales in the app: with
+`view:pos_sales` (POS Sales) or `view:financial_statements` (Profit & Loss).
+The check is `hasSalesViewCapability` in `tools-registry.ts`. It asks
+`user_has_capability`, so a custom role follows its own areas.
+
+- `get_sales_summary`, `get_daily_sales_totals`, and `get_hourly_sales` are refused (`SALES_ONLY_TOOLS`).
+- `get_kpis` leaves out the revenue, the profit, and each percent. `get_recipe_analytics` leaves out the sales total and the quantity, and rounds the price to cents. `get_inventory_transactions` does not name the sale or the order in a stock use row. Each adds `sales_hidden` (`_shared/salesHidden.ts`).
+- Add a new tool that gives only sales to `SALES_ONLY_TOOLS`.
+
+### Order count
+
+- `order_count` is the number of distinct (`pos_system`, `external_order_id`) pairs of each day. The Sales Trends panel uses the same rule.
+- `line_item_count` is the number of lines on these orders. A sale that a user split into categories is one line. A line with a quantity of 3 is one line. `get_item_sales` gives quantities.
+- `average_order_value` is net sales divided by `order_count`. Net sales leaves out the sales in a liability category, such as gift cards. `order_count` includes these orders.
+- A typed sale, or a file with no order column, has a new order id for each line. Each of these lines counts as one order. A Focus daily report has one order id for each day, so it counts as one order.
+- A Focus "Register correction" row is a sale row of its order. It adds one line and no order.
+
 ### Scheduling read fields
 
 These fields are on the shift rows of `get_schedule_overview`
@@ -108,7 +128,7 @@ These fields are on the shift rows of `get_schedule_overview`
 
 ### Shift write tools (preview and confirm)
 
-These four tools are MCP-only. The in-app assistant does not offer them.
+These four tools change shifts:
 
 1. Call the tool with `preview: true`. The result shows the change, the
    conflicts, the labor change, and the people to notify. It gives a
@@ -132,7 +152,7 @@ The server instructions in `mcpHandler.ts` tell Claude to send the
 ### Web-only tools
 
 These tools do the work of web pages that the connector did not have. They
-are MCP-only. The in-app assistant does not offer them. Each group is a pure
+are in groups. Each group is a pure
 module in `supabase/functions/_shared/`. The router is `mcpWebTools.ts`, and
 the definitions and gates are in `mcpWebToolDefs.ts`. Design:
 `docs/superpowers/specs/2026-12-06-mcp-web-only-tools-design.md`.
@@ -401,18 +421,32 @@ https://app.easyshifthq.com/mcp
 Before the `MCP_PUBLIC_URL` secret is set, use the function URL
 `https://ncdujvdgqtaunuyigflp.supabase.co/functions/v1/mcp`.
 
-- **claude.ai and Claude Desktop:** open **Settings → Connectors → Add custom
-  connector**. Enter the name `EasyShiftHQ` and the URL. Click **Connect**,
-  sign in to EasyShiftHQ, and click **Allow**.
+The page **Use Claude or ChatGPT** (`/connect-ai`) gives the steps to a user.
+The text is in `src/lib/connectorGuide.ts`. The steps come from these pages,
+read on 2026-12-31. Read them again before you change a step.
+
+| Product | Source |
+|---------|--------|
+| Claude | `support.claude.com` articles 11175166 and 11176164 |
+| ChatGPT | `help.openai.com` articles 12584461 and 11487775, `developers.openai.com/api/docs/guides/developer-mode` |
+
+- **claude.ai and Claude Desktop:** open `https://claude.ai/customize/connectors`.
+  Select **Add**, **Custom**, **Web** (or **Add custom connector**). Enter the
+  name `EasyShiftHQ` and the URL. For the sign-in, use OAuth with automatic
+  registration. Sign in to EasyShiftHQ, and click **Allow**.
 - **Claude Code:** run the command below, then run `/mcp` and select
   `easyshifthq` to sign in.
 
   ```bash
   claude mcp add --transport http easyshifthq https://app.easyshifthq.com/mcp
   ```
-- **ChatGPT:** turn on developer mode (**Settings → Apps & Connectors →
-  Advanced settings**), then create a connector with the URL and OAuth
-  authentication. The consent page allows the `chatgpt.com` callback.
+- **ChatGPT (web only):** open `https://chatgpt.com/plugins`. Select the plus
+  button, then **Add custom MCP server**. Enter the name and the URL, and
+  select OAuth. Accept the warning, then select **Create as a plugin** and
+  install the plugin. Developer mode is no longer necessary. The help of OpenAI
+  names the Business, Enterprise and Edu plans. It does not say if Free, Go,
+  Plus and Pro have this function. The consent page allows the `chatgpt.com`
+  callback.
 
 Example questions:
 
@@ -423,11 +457,13 @@ Example questions:
 
 After a deploy that adds or changes a tool, disconnect and connect the
 connector again in Claude. Claude saves the tool list when it connects, and it
-does not load the list again by itself.
+does not load the list again by itself. In ChatGPT, open the connection on the
+plugins page and select **Refresh**.
 
 ## Stop the access
 
-1. In EasyShiftHQ, open **Integrations → AI assistants and connected apps**.
+1. In EasyShiftHQ, open **Use Claude or ChatGPT → How to disconnect**. The same
+   list is in **Integrations → AI assistants and connected apps**.
 2. Click **Revoke** next to the app. Supabase Auth deletes the grant, and the
    tokens of that app stop working.
 3. In Claude or ChatGPT, delete the connector.
@@ -491,9 +527,9 @@ Submit at [claude.ai/directory/manage](https://claude.ai/directory/manage) →
 | HTTPS server on the EasyShiftHQ domain | `https://app.easyshifthq.com/mcp` (setup step 5) |
 | OAuth with dynamic client registration | Supabase OAuth server (setup step 1) |
 | A `title` and `readOnlyHint` or `destructiveHint` on every tool | `MCP_TOOL_TITLES` and `MCP_WRITE_TOOLS` in `supabase/functions/_shared/mcpHandler.ts` |
-| Tool descriptions describe the tool and do not tell Claude how to behave | `tools-registry.ts`, `payHidden.ts`. A unit test in `tests/unit/mcpHandler.test.ts` checks it. The preview-first rule for write tools is in the server instructions (`mcpHandler.ts`) and the in-app prompt (`ai-chat-stream`). |
+| Tool descriptions describe the tool and do not tell Claude how to behave | `tools-registry.ts`, `payHidden.ts`. A unit test in `tests/unit/mcpHandler.test.ts` checks it. The preview-first rule for write tools is in the server instructions (`mcpHandler.ts`). |
 | Public privacy policy URL | Owner: legal. Must cover collection, use, storage, sharing, retention, and a contact. |
-| Public documentation with setup steps and at least 3 example prompts | Publish this page's "Connect" and "Example questions" as a help article. |
+| Public documentation with setup steps and at least 3 example prompts | The help article `use-claude-or-chatgpt`. The help center needs a sign-in, so the directory also needs a public copy. |
 | Support contact, icon, company details | Portal fields |
 | Reviewer test account with a fully populated restaurant | A demo login with sales, labor, inventory, and banking data |
 | Every tool tested in Claude | Portal step **Test & launch** |

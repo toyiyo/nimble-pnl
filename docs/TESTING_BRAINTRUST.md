@@ -22,13 +22,7 @@ Choose any of these operations to test:
 - Click "AI Categorize" button
 - Check logs for Braintrust initialization
 
-**Option B: Chat with AI Assistant**
-- Go to Dashboard
-- Open AI chat assistant
-- Ask: "What are my top selling items?"
-- Check for trace logging
-
-**Option C: Process a Receipt**
+**Option B: Process a Receipt**
 - Go to Inventory > Receipts
 - Upload a receipt image
 - Watch OCR processing with AI
@@ -94,11 +88,10 @@ To test the fallback chain:
 
 ### Test Streaming Operations
 
-**Test streaming with chat:**
-1. Open AI chat assistant
-2. Ask a complex question requiring long response
-3. Observe streaming chunks in logs
-4. Verify complete content is logged in Braintrust
+**Test streaming with a receipt:**
+1. Import a receipt image
+2. Observe streaming chunks in logs
+3. Verify complete content is logged in Braintrust
 
 ### Verify Token Usage Tracking
 

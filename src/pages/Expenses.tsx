@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { loadStripe } from "@stripe/stripe-js";
 
+import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -110,6 +111,7 @@ export default function Expenses() {
 
       <div className="w-full px-4 py-8">
         <div className="space-y-6">
+          <PagePurpose page="/expenses" />
           {/* Stats Overview */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <Card className="hover:shadow-lg transition-all duration-200">

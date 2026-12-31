@@ -32,7 +32,7 @@
 
 import { navigationGroups } from '@/components/AppSidebar.nav';
 import { STRIPE_ACCOUNT_PATH } from '@/components/AppSidebar.nav.data';
-import { AREA_ROUTES, allowedPathsForAreas } from './routeAreas';
+import { AREA_ROUTES, UNIVERSAL_PATHS, allowedPathsForAreas } from './routeAreas';
 import {
   AREA_DEFINITIONS,
   AREA_PRIORITY,
@@ -130,11 +130,11 @@ function buildSummary(
   // Per sidebar group, how much of it this role reaches — "Books: 3 of 8
   // pages". A group the role fully reaches has nothing worth naming in the
   // "can't" half. The preview is the menu of the role, so the text and the
-  // preview give the same count. /help is open to each role, and only the owner opens the Stripe account.
+  // preview give the same count. UNIVERSAL_PATHS are open to each role, and only the owner opens the Stripe account.
   const preview = buildNavPreview(grants);
   const blocked: string[] = [];
   for (const { label, items } of navigationGroups) {
-    const total = items.filter((item) => item.path !== '/help' && item.path !== STRIPE_ACCOUNT_PATH).length;
+    const total = items.filter((item) => !UNIVERSAL_PATHS.includes(item.path) && item.path !== STRIPE_ACCOUNT_PATH).length;
     const reached = preview.find((group) => group.label === label)?.items.length ?? 0;
     if (reached < total) blocked.push(`${label}: ${reached} of ${total} pages`);
   }

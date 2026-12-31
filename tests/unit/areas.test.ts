@@ -6,7 +6,7 @@ import {
   type AreaKey,
   type AreaLevel,
 } from '@/lib/permissions/areas';
-import { AREA_ROUTES } from '@/lib/permissions/routeAreas';
+import { AREA_ROUTES, UNIVERSAL_PATHS } from '@/lib/permissions/routeAreas';
 import { navigationGroups } from '@/components/AppSidebar.nav.data';
 import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Capability } from '@/lib/permissions/types';
@@ -15,7 +15,7 @@ describe('areas.ts derives from the sidebar', () => {
   it('has exactly one area per gateable sidebar page — the drift alarm', () => {
     const navPaths = navigationGroups
       .flatMap((g) => g.items.map((i) => i.path))
-      .filter((p) => p !== '/help');
+      .filter((p) => !UNIVERSAL_PATHS.includes(p));
     const areaPaths = PAGE_AREAS.map((a) => a.path);
 
     // `/team` carries two areas (team + collaborators), so compare as sets.

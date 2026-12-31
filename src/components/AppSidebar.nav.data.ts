@@ -50,6 +50,7 @@ import {
   LifeBuoy,
   Banknote,
   Star,
+  Sparkles,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -67,6 +68,9 @@ export interface NavGroup {
 /** The setup checklist and the list of all accounting pages. */
 export const ACCOUNTING_HOME_PATH = '/accounting';
 
+/** The steps to connect Claude or ChatGPT. Open to each role that can use the connector. */
+export const CONNECT_AI_PATH = '/connect-ai';
+
 /** The page sends each role except the owner away. */
 export const STRIPE_ACCOUNT_PATH = '/stripe-account';
 
@@ -81,6 +85,7 @@ export const navigationGroups: NavGroup[] = [
       { path: '/', label: 'Dashboard', icon: Home },
       { path: ACCOUNTING_HOME_PATH, label: 'Accounting', icon: Calculator },
       { path: '/integrations', label: 'Integrations', icon: Plug },
+      { path: CONNECT_AI_PATH, label: 'Use Claude or ChatGPT', icon: Sparkles },
       { path: '/pos-sales', label: 'POS Sales', icon: ShoppingCart },
       { path: '/goals', label: 'Goals', icon: Goal },
       { path: '/reviews', label: 'Reviews', icon: Star },

@@ -24,7 +24,7 @@
  * it yet.
  */
 
-import { ACCOUNTING_HOME_PATH } from '@/components/AppSidebar.nav.data';
+import { ACCOUNTING_HOME_PATH, CONNECT_AI_PATH } from '@/components/AppSidebar.nav.data';
 import { AREA_DEFINITIONS, AREA_PRIORITY, AREA_LANDING_PATHS } from './areas';
 import type { AreaKey, AreaLevel } from './areas';
 
@@ -65,8 +65,12 @@ export const AREA_ROUTES: readonly AreaRoute[] = [
   { path: '/payroll/books', area: 'transactions' as const, minLevel: 'view' as const, alsoNeeds: ['payroll'] },
 ];
 
-/** Reachable holding no areas at all, exactly as every collaborator nav has /help today. */
-export const UNIVERSAL_PATHS: readonly string[] = ['/help'];
+/**
+ * Reachable holding no areas at all, as every collaborator nav has /help. The
+ * connector accepts each custom role, so its page is here too. /help stays
+ * first: customCollaboratorRoutes lands a role with no areas on the first path.
+ */
+export const UNIVERSAL_PATHS: readonly string[] = ['/help', CONNECT_AI_PATH];
 
 /**
  * Paths no collaborator-flavored role reaches, whatever it was granted.

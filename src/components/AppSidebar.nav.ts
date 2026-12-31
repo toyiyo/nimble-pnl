@@ -20,6 +20,7 @@ import {
   CalendarDays,
   Utensils,
   LifeBuoy,
+  Sparkles,
 } from 'lucide-react';
 import { allowedPathsForAreas } from '@/lib/permissions/routeAreas';
 import type { AreaKey, AreaLevel } from '@/lib/permissions/areas';
@@ -28,6 +29,7 @@ import type { NavItem, NavGroup } from '@/components/AppSidebar.nav.data';
 import {
   ACCOUNTING_GROUP_LABELS,
   ACCOUNTING_HOME_PATH,
+  CONNECT_AI_PATH,
   navigationGroups,
   STRIPE_ACCOUNT_PATH,
   SUPPLEMENTAL_NAV_ITEMS,
@@ -37,6 +39,8 @@ import {
 // tests) don't need to change when this data moved to AppSidebar.nav.data.ts.
 export type { NavItem, NavGroup } from '@/components/AppSidebar.nav.data';
 export { navigationGroups, SUPPLEMENTAL_NAV_ITEMS };
+
+const CONNECT_AI_ITEM: NavItem = { path: CONNECT_AI_PATH, label: 'Use Claude or ChatGPT', icon: Sparkles };
 
 const ACCOUNTING_GROUPS = new Set(ACCOUNTING_GROUP_LABELS);
 
@@ -73,6 +77,7 @@ export const collaboratorAccountantNav: NavGroup[] = [
     label: 'Settings',
     items: [
       { path: '/settings', label: 'Settings', icon: Settings },
+      CONNECT_AI_ITEM,
       { path: '/help', label: 'Help Center', icon: LifeBuoy },
     ],
   },
@@ -107,6 +112,7 @@ export const collaboratorInventoryNav: NavGroup[] = [
     label: 'Settings',
     items: [
       { path: '/settings', label: 'Settings', icon: Settings },
+      CONNECT_AI_ITEM,
       { path: '/help', label: 'Help Center', icon: LifeBuoy },
     ],
   },
@@ -130,6 +136,7 @@ export const collaboratorChefNav: NavGroup[] = [
     label: 'Settings',
     items: [
       { path: '/settings', label: 'Settings', icon: Settings },
+      CONNECT_AI_ITEM,
       { path: '/help', label: 'Help Center', icon: LifeBuoy },
     ],
   },
@@ -185,7 +192,8 @@ export const operationsManagerNav: NavGroup[] = withoutReturningGuests(
 // (fail-open risk flagged in Phase 2.5 design review).
 //   - Accounting groups: dropped entirely.
 //   - Main: trimmed to POS Sales only (no Dashboard, Integrations).
-//   - Admin: relabelled "Settings", trimmed to Settings + Help — /team and
+//   - Admin: relabelled "Settings", trimmed to Settings + Help, plus
+//     the Claude and ChatGPT page — /team and
 //     /employees are intentionally excluded (/employees stays in the route
 //     allow-list for scheduling context, but is not surfaced in the sidebar).
 //   - Operations: kept as-is.
@@ -203,7 +211,9 @@ export const collaboratorOperationsManagerNav: NavGroup[] = withoutReturningGues
     if (group.label === 'Admin') {
       return {
         label: 'Settings',
-        items: group.items.filter((item) => item.path === '/settings' || item.path === '/help'),
+        items: group.items
+          .filter((item) => item.path === '/settings' || item.path === '/help')
+          .flatMap((item) => (item.path === '/help' ? [CONNECT_AI_ITEM, item] : [item])),
       };
     }
     return group;

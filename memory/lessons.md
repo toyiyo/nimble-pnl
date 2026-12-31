@@ -4131,3 +4131,8 @@
 - **Mistake:** The first text said that an assistant "gets no more access than you have". `canUseTool` gives the sales tools to each connector role, also to a role whose menu has no sales page.
 - **Correction:** The page now names each kind of data. A unit test maps each connector tool to one line.
 - **Rule:** Check each sentence about access against the gate in `ai-execute-tool`. Do not write it from the design.
+
+### [2026-12-31] A lock file change can break the E2E job when the runner image is new
+- **Mistake:** All E2E shards of PR #953 failed with "Playwright does not support chromium on ubuntu26.04-x64". Other pull requests passed on the same image, because their browser cache existed.
+- **Correction:** The E2E job uses `ubuntu-24.04`. The delete of `mermaid` changed `package-lock.json`, so the cache key was new and the install ran.
+- **Rule:** When only one pull request fails in a setup step, compare the "Cache hit" lines with a run that passed.

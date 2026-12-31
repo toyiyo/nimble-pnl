@@ -4112,3 +4112,25 @@
 - **Mistake:** Two new tables and one function let the tax preparer read them. `91_tax_preparer_tables.test.sql` found it in the full run, not in the tests of the package.
 - **Correction:** Add the restrictive policy `tax_preparer_no_access`, and give the function an edit capability.
 - **Rule:** Run `91_*` together with the tests of your package when you add a table or a `SECURITY DEFINER` function.
+
+## Category: Automatic bank transfers (2026-12-31)
+
+### [2026-12-31] TLA+ found an undo that no hold protects
+- **Mistake:** The design used `automation_hold` and the row of the job to stop a second record after an undo. A caller with no user can undo a transfer that a person recorded by hand. Then neither one exists.
+- **Correction:** The job also refuses a line with a reversed `bank_transfer` entry (`CheckReversed` in `LedgerAutoTransfers.tla`).
+- **Rule:** For "do not do this again after an undo", list each writer that can undo, and each writer that can make the first record. Model all pairs.
+
+### [2026-12-31] A sync time can say more than it knows
+- **Mistake:** The first rule waited for `last_sync_at`. `stripe-refresh-balance` also writes this column. The sync also writes it when a refresh is pending or when an insert fails.
+- **Correction:** `transactions_synced_at` has one writer. It needs a finished refresh of each account in the last hour, and no failed insert.
+- **Rule:** Before a money rule reads a time stamp, find each writer of the column and each path that writes it after a partial failure.
+
+### [2026-12-31] A test that counts all restaurants fails after a race script or an E2E run
+- **Mistake:** Four assertions failed with PR 951 on top. The cause was old rows of other tests, not the pull request.
+- **Correction:** The test deletes the rows of its feature in its transaction.
+- **Rule:** When a function reads all restaurants, clear its tables at the start of the pgTAP transaction.
+
+### [2026-12-31] Cloud session: images, functions and the browser
+- **Mistake:** `public.ecr.aws` gave "Data limit exceeded" for each image. A new edge function gave 404 after a restart. Playwright 1.56 wanted the browser build 1194.
+- **Correction:** Pull from `mirror.gcr.io/supabase`, `mirror.gcr.io/library` (kong), `mirror.gcr.io/postgrest` and `mirror.gcr.io/axllent` (mailpit), and tag the image. Run `supabase stop --no-backup` and start again for a new function. Point `PLAYWRIGHT_BROWSERS_PATH` at a folder with small start scripts.
+- **Rule:** Do these steps before the first test. After `npm install`, restore `package-lock.json`, and do not use `git commit -a`.

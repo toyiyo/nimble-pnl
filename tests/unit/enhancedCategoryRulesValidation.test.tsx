@@ -52,6 +52,7 @@ vi.mock('@/hooks/useCategorizationRulesV2', () => ({
   useApplyRulesV2: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+vi.mock('@/components/banking/AutoTransferSetting', () => ({ AutoTransferSetting: () => null }));
 vi.mock('@/hooks/useSuppliers', () => ({
   useSuppliers: () => ({
     suppliers: [{ id: 'sup-sygma', name: 'SYGMA Network', is_active: true }],

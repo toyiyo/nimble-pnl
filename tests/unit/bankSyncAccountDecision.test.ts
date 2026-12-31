@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
+  transactionStamps,
   decideAccountAction,
   resultForNeedsReauth,
   resultForSubscribing,
@@ -99,6 +102,54 @@ describe('mixed-subscription account set (design §5b)', () => {
 
     const totalSynced = results.reduce((sum, r) => sum + r.synced, 0);
     expect(totalSynced).toBe(49);
+  });
+});
+
+describe('transactionStamps', () => {
+  const ok = { accountId: 'a', synced: 0, status: 'ok' as const };
+  const refresh = (time: string, status = 'succeeded') => ({ status, last_attempted_at: Date.parse(time) / 1000 });
+  const EARLY = '2026-03-05T10:00:00.000Z';
+  const LATE = '2026-03-05T10:50:00.000Z';
+  const START = '2026-03-05T11:00:00.000Z';
+  const stamps = (o: Partial<Parameters<typeof transactionStamps>[0]> = {}) =>
+    transactionStamps({ results: [ok], refreshes: [refresh(EARLY)], insertFailed: false, deferredCount: 0, startedAt: START, ...o });
+
+  it('gives the start of the run, and the time of the oldest refresh', () => {
+    expect(stamps()).toEqual({ transactions_stored_at: START, transactions_synced_at: EARLY });
+    expect(stamps({ results: [ok, ok], refreshes: [refresh(LATE), refresh(EARLY)] }).transactions_synced_at).toBe(EARLY);
+  });
+
+  it.each([
+    ['pending', refresh(LATE, 'pending')],
+    ['failed', refresh(LATE, 'failed')],
+    ['missing', null],
+  ])('gives only the start of the run when the refresh is %s', (_name, value) => {
+    expect(stamps({ refreshes: [value] })).toEqual({ transactions_stored_at: START });
+  });
+
+  it.each([
+    ['one account failed', { results: [ok, { ...ok, status: 'refresh_failed' as const }] }],
+    ['one account needs a new sign-in', { results: [ok, { ...ok, status: 'needs_reauth' as const }] }],
+    ['the bank has no account', { results: [], refreshes: [] }],
+    ['an insert failed', { insertFailed: true }],
+    ['one re-key waits for the next run', { deferredCount: 1 }],
+  ])('gives no time when %s', (_name, o) => {
+    expect(stamps(o)).toEqual({});
+  });
+
+  const read = (name: string) => readFileSync(resolve(__dirname, `../../supabase/functions/${name}/index.ts`), 'utf8');
+
+  // Two runs of one bank can overlap, so the end of a run is no proof.
+  it('uses a time from before the first list call', () => {
+    const source = read('stripe-sync-transactions');
+    const start = source.indexOf('const startedAt = new Date().toISOString()');
+    expect(start).toBeGreaterThan(0);
+    expect(start).toBeLessThan(source.indexOf('transactions.list('));
+  });
+
+  it('is the only source of the two times', () => {
+    expect(read('stripe-sync-transactions')).toContain('Object.assign(bankUpdate, transactionStamps({');
+    expect(read('stripe-refresh-balance')).not.toMatch(/transactions_(synced|stored)_at/);
   });
 });
 

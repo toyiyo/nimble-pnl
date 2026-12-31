@@ -7,6 +7,7 @@ import {
   resultForNeedsReauth,
   resultForSubscribing,
   resultForRefresh,
+  transactionStamps,
   shouldStampLastSyncAt,
   computeDataCurrentThrough,
   type AccountSyncResult,
@@ -39,6 +40,8 @@ serve(async (req) => {
 
   try {
     console.log("[SYNC-TRANSACTIONS] Starting transaction sync");
+    // Before the first list call. transactions_stored_at needs this order.
+    const startedAt = new Date().toISOString();
 
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
@@ -122,6 +125,9 @@ serve(async (req) => {
     // False when a Stripe list call fails. The store step then does nothing,
     // because a partial list makes a good row look like an orphan.
     let fetchComplete = true;
+    // These two decide transactions_stored_at and transactions_synced_at only.
+    const finishedRefreshes: Parameters<typeof transactionStamps>[0]['refreshes'] = [];
+    let insertFailed = false;
 
     // Process each account
     for (const accountId of accountIds) {
@@ -160,6 +166,7 @@ serve(async (req) => {
       }
 
       // action.kind === 'refresh_and_fetch': already-subscribed, active account.
+      finishedRefreshes.push(account.transaction_refresh);
       let refreshStatus: string | undefined;
       try {
         const refreshResult = await stripe.financialConnections.accounts.refresh(
@@ -376,6 +383,7 @@ serve(async (req) => {
             skippedCount++;
           } else {
             console.error("[SYNC-TRANSACTIONS] Error inserting transaction:", insertError);
+            insertFailed = true;
           }
         } else if (isNewForUser(decision.txn)) {
           syncedCount++;
@@ -444,6 +452,10 @@ serve(async (req) => {
 
     if (shouldStampLastSyncAt(accountResults)) {
       bankUpdate.last_sync_at = new Date().toISOString();
+      // stripe-refresh-balance also writes last_sync_at. Only this function writes these two times.
+      Object.assign(bankUpdate, transactionStamps({
+        results: accountResults, refreshes: finishedRefreshes, insertFailed, deferredCount, startedAt,
+      }));
 
       // Recompute data_current_through = MAX(transaction_date) over the rows
       // we actually hold for this bank (backward index scan on

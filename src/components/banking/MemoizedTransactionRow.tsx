@@ -34,6 +34,8 @@ export interface TransactionDisplayValues {
   hasSuggestion: boolean;
   /** 'AI' or 'Rule' when automation posted the line. */
   postedLabel?: 'AI' | 'Rule' | null;
+  /** The app recorded this transfer with no click. */
+  isAutoTransfer?: boolean;
   linkedInfo?: LinkedInfoResult | null;
   pendingOutflowMatch?: PendingOutflowMatchDisplay | null;
 }
@@ -46,6 +48,7 @@ export interface MemoizedTransactionRowProps {
   isSelected: boolean;
   isCategorizing?: boolean;
   isConfirmingMatch?: boolean;
+  isUndoingTransfer?: boolean;
   // Callbacks - passed from parent, should be stable (wrapped in useCallback)
   onSelectionToggle: (id: string, event: React.MouseEvent) => void;
   onQuickAccept: (transaction: BankTransaction) => void;
@@ -82,6 +85,7 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
   isSelected,
   isCategorizing = false,
   isConfirmingMatch = false,
+  isUndoingTransfer = false,
   onSelectionToggle,
   onQuickAccept,
   onOpenDetail,
@@ -184,6 +188,23 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
             isSplit={transaction.is_split}
             className="mt-1"
           />
+          {displayValues.isAutoTransfer && (
+            <div className="flex items-center gap-1.5 mt-1 text-[13px] text-muted-foreground">
+              <span>Recorded automatically</span>
+              {!transaction.is_reconciled && !isSelectionMode && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[12px] shrink-0"
+                  disabled={isUndoingTransfer}
+                  aria-label={`Undo the automatic transfer: ${transaction.description}`}
+                  onClick={() => onUndoTransfer(transaction.id)}
+                >
+                  Undo
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -354,7 +375,7 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
                   </DropdownMenuItem>
                 )}
                 {!transaction.is_reconciled && (transaction.is_transfer ? (
-                  <DropdownMenuItem onClick={() => onUndoTransfer(transaction.id)}>
+                  <DropdownMenuItem onClick={() => onUndoTransfer(transaction.id)} disabled={isUndoingTransfer}>
                     <Undo2 className="h-4 w-4 mr-2" />
                     Undo Transfer
                   </DropdownMenuItem>
@@ -408,6 +429,7 @@ export const MemoizedTransactionRow = memo(function MemoizedTransactionRow({
     prevProps.isSelectionMode === nextProps.isSelectionMode &&
     prevProps.isCategorizing === nextProps.isCategorizing &&
     prevProps.isConfirmingMatch === nextProps.isConfirmingMatch &&
+    prevProps.isUndoingTransfer === nextProps.isUndoingTransfer &&
     prevProps.status === nextProps.status &&
     // Display values are pre-computed, check by reference (parent should memoize)
     prevProps.displayValues === nextProps.displayValues

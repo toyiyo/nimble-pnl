@@ -251,6 +251,13 @@ test.describe('factory-gate-report endpoint', () => {
     });
   }
 
+  test('reads the feature of the request', async ({ request }) => {
+    const body = await readReport(request, { ...demoParams(), feature: 'auto_bank_transfers' });
+    expect(body).toMatchObject({ mode: 'on', restaurant_id: target, records: 0, sent: 0, mode_since: null, secrets_ok: true });
+    const bad = await request.get(reportUrl({ ...demoParams(), feature: 'x' }), { headers: bearer(SECRET!) });
+    expect(await bad.json()).toEqual({ error: 'invalid_feature' });
+  });
+
   test('gives mode_since null when the release row has another mode', async ({ request }) => {
     const body = await readReport(request, { ...demoParams(), restaurant_id: other });
     expect(body).toMatchObject({ restaurant_id: other, records: 1, sent: 1, mode_since: null });

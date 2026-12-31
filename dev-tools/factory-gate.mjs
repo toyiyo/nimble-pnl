@@ -85,6 +85,7 @@ const PROTECTED_PATHS = [
   'supabase/functions/factory-gate-report/**',
   'supabase/functions/_shared/cronAuth.ts',
   'supabase/functions/punch-reminders-health/**',
+  'supabase/functions/auto-bank-transfers-health/**',
   'ops/grafana/**',
   // The configuration of the deploy
   'supabase/config.toml',

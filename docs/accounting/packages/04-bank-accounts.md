@@ -90,6 +90,8 @@ and "Repairs" is `84_bank_repairs.test.sql`.
   They cannot write a split row. They can add an open line.
 - `accept_bank_transfer` and `confirm_pending_outflow_match` have a last argument
   `p_source`: `user` (default), `connector` or `ai`. A different value gives `22023`.
+  The job for clear transfers uses `rule`, which a request with a user cannot use. Design:
+  [2026-12-31-auto-bank-transfers-design.md](../../superpowers/specs/2026-12-31-auto-bank-transfers-design.md).
   The new entry and the reversal of an earlier entry have this source. A join posts no
   entry, so its row in `ledger_history` has the source.
 - Clients cannot call `mark_as_transfer`. They use `accept_bank_transfer`, which has more checks.

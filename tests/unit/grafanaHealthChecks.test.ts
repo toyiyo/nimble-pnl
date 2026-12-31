@@ -4,10 +4,18 @@ import { parse } from 'yaml';
 import { beforeAll, describe, it, expect } from 'vitest';
 
 // The files in this directory define the Grafana check, SLO and alert
-// for punch reminders. A person applies them. These tests keep the values.
+// for each feature. A person applies them. These tests keep the values.
 
-const DIR = path.resolve(__dirname, '../../ops/grafana/punch-reminders');
-const JOB = 'punch-reminders-health';
+const FEATURES = [
+  { name: 'punch-reminders', probes: 2, frequency: 60_000, expr: 'max(probe_success{job="punch-reminders-health"})' },
+  // One run each 5 minutes keeps the two checks together inside the free allowance.
+  {
+    name: 'auto-bank-transfers', probes: 1, frequency: 300_000,
+    expr: 'max(last_over_time(probe_success{job="auto-bank-transfers-health"}[10m]))',
+  },
+];
+const dirOf = (name: string) => path.resolve(__dirname, '../../ops/grafana', name);
+const runsIn31Days = ({ probes, frequency }: { probes: number; frequency: number }) => (31 * 24 * 60 * 60 * 1000 * probes) / frequency;
 
 type Check = {
   apiVersion: string;
@@ -59,9 +67,15 @@ type Alert = {
   };
 };
 
-const read = (name: string) => readFileSync(path.join(DIR, name), 'utf8');
+it('all checks together stay inside the free allowance', () => {
+  expect(FEATURES.reduce((sum, feature) => sum + runsIn31Days(feature), 0)).toBeLessThan(100_000);
+});
 
-describe('Grafana definitions for punch reminders', () => {
+describe.each(FEATURES)('Grafana definitions for $name', ({ name: feature, probes, frequency, expr }) => {
+  const DIR = dirOf(feature);
+  const JOB = `${feature}-health`;
+  const read = (name: string) => readFileSync(path.join(DIR, name), 'utf8');
+
   let check: Check;
   let slo: Slo;
   let alert: Alert;
@@ -72,11 +86,11 @@ describe('Grafana definitions for punch reminders', () => {
     alert = parse(read('alert.yaml')) as Alert;
   });
 
-  it('checks the health endpoint of punch reminders', () => {
+  it('checks the health endpoint of the feature', () => {
     expect(check.kind).toBe('Check');
     expect(check.spec.job).toBe(JOB);
     expect(check.spec.enabled).toBe(true);
-    expect(check.spec.target).toMatch(/^https:\/\/.+\/functions\/v1\/punch-reminders-health$/);
+    expect(check.spec.target).toMatch(new RegExp(`^https://.+/functions/v1/${JOB}$`));
     expect(check.spec.settings.http.method).toBe('GET');
   });
 
@@ -84,12 +98,10 @@ describe('Grafana definitions for punch reminders', () => {
     expect(check.spec.settings.http.validStatusCodes).toEqual([200]);
   });
 
-  it('runs each 60 seconds from 2 probes, inside the free allowance', () => {
-    expect(check.spec.frequency).toBe(60_000);
+  it('runs at its interval from its probes', () => {
+    expect(check.spec.frequency).toBe(frequency);
     expect(check.spec.timeout).toBeLessThan(check.spec.frequency);
-    expect(new Set(check.spec.probes).size).toBe(2);
-    const runsIn31Days = (31 * 24 * 60 * 60 * 1000 * check.spec.probes.length) / check.spec.frequency;
-    expect(runsIn31Days).toBeLessThan(100_000);
+    expect(new Set(check.spec.probes).size).toBe(probes);
     // The one alert is the Grafana rule. The check makes no more alerts.
     expect(check.spec.alertSensitivity).toBe('none');
   });
@@ -111,8 +123,8 @@ describe('Grafana definitions for punch reminders', () => {
 
     const { A, B, C } = alert.spec.expressions;
     expect(A.datasourceUID).toBe('grafanacloud-prom');
-    // max() is 0 only when each probe fails.
-    expect(A.model.expr).toBe(`max(probe_success{job="${JOB}"})`);
+    // The value is 0 only when each probe fails.
+    expect(A.model.expr).toBe(expr);
     expect(B.model).toMatchObject({ type: 'reduce', expression: 'A' });
     expect(C.source).toBe(true);
     expect(C.model).toMatchObject({ type: 'threshold', expression: 'B' });

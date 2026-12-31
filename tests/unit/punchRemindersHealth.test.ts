@@ -44,12 +44,9 @@ describe('createHealthResponder', () => {
   });
 });
 
-describe('punch-reminders-health entry file', () => {
+describe.each(['punch-reminders-health', 'auto-bank-transfers-health'])('%s entry file', (name) => {
   it('answers through the shared health responder', () => {
-    const source = readFileSync(
-      resolve(__dirname, '../../supabase/functions/punch-reminders-health/index.ts'),
-      'utf8',
-    );
+    const source = readFileSync(resolve(__dirname, `../../supabase/functions/${name}/index.ts`), 'utf8');
     expect(source).toContain('createHealthResponder(');
     expect(source).toContain('respond()');
   });

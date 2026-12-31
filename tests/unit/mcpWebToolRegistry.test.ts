@@ -184,10 +184,6 @@ describe('wiring', () => {
     expect(source).toMatch(/else if \(isWebTool\(tool_name\)\)\s*\{\s*\/\/[^\n]*\n\s*const denial = await webToolGateDenial\(tool_name,[^;]*;\s*if \(denial\) return toolErrorResponse\(403, denial\);/);
     expect(source).toMatch(/else if \(isWebTool\(tool_name\)\)\s*\{\s*result = await runWebTool\(/);
   });
-
-  it('keeps the web tools out of the in-app chat', () => {
-    expect(read('supabase/functions/ai-chat-stream/index.ts')).toMatch(/!isWebTool\(tool\.name\)/);
-  });
 });
 
 describe('get_item_sales (design D4)', () => {

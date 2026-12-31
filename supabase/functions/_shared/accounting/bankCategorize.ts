@@ -1,4 +1,4 @@
-// Categorize bank transactions for the AI chat and the Claude connector. It
+// Categorize bank transactions for the connector (Claude and ChatGPT). It
 // calls bulk_categorize_bank_transactions, the same SQL function as the
 // Banking page, so each path posts the same ledger entry.
 

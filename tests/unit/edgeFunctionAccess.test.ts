@@ -142,7 +142,6 @@ const FUNCTIONS: Record<string, { kind: Kind; proof: RegExp; file?: string }> = 
   'toast-bulk-sync': { kind: 'schedule', proof: /toast_connections/ },
 
   // No write to the data of a restaurant
-  'ai-chat-stream': { kind: 'read', proof: /user_restaurants/ },
   'enhance-product-ai': { kind: 'read', proof: /OPENROUTER_API_KEY/ },
   'enhanced-ocr': { kind: 'read', proof: /OPENROUTER_API_KEY/ },
   'grok-ocr': { kind: 'read', proof: /OPENROUTER_API_KEY/ },

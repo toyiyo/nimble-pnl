@@ -8,12 +8,10 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { RestaurantProvider, useRestaurantContext } from "@/contexts/RestaurantContext";
 import { ViewModeProvider, useViewMode } from "@/contexts/ViewModeContext";
-import { AiChatProvider } from "@/contexts/AiChatContext";
-import { AiChatBubble } from "@/components/ai-chat/AiChatBubble";
-import { AiChatPanel } from "@/components/ai-chat/AiChatPanel";
 import { AppHeader } from "@/components/AppHeader";
 import { SkipToContent, MAIN_CONTENT_ID } from "@/components/SkipToContent";
 import { AppSidebar } from "@/components/AppSidebar";
+import { CONNECT_AI_PATH } from "@/components/AppSidebar.nav.data";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { InstallBanner } from "@/components/InstallBanner";
 import { SpeedInsightsGate } from '@/components/SpeedInsightsGate';
@@ -53,6 +51,7 @@ const Accounting = lazy(() => import("./pages/Accounting"));
 const Loans = lazy(() => import("./pages/Loans"));
 const Reconcile = lazy(() => import("./pages/Reconcile"));
 const MonthClose = lazy(() => import("./pages/MonthClose"));
+const ConnectAi = lazy(() => import("./pages/ConnectAi"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 import Transactions from "./pages/Transactions";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
@@ -116,28 +115,23 @@ function LayoutSwitcher({ children, noChrome, isMobile }: { children: React.Reac
   }
 
   return (
-    <>
-      <SidebarProvider defaultOpen={true}>
-        <SkipToContent />
-        <div className="min-h-screen flex w-full bg-background overflow-x-clip">
-          <AppSidebar />
-          <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
-            <AppHeader />
-            <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 container px-4 py-4 md:py-6 max-w-full overflow-x-clip scroll-mt-14 focus:outline-none">
-              {viewMode === 'work' && (
-                <div className="mb-4">
-                  <PersonalViewBanner variant="desktop" />
-                </div>
-              )}
-              {children}
-            </main>
-          </div>
+    <SidebarProvider defaultOpen={true}>
+      <SkipToContent />
+      <div className="min-h-screen flex w-full bg-background overflow-x-clip">
+        <AppSidebar />
+        <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
+          <AppHeader />
+          <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 container px-4 py-4 md:py-6 max-w-full overflow-x-clip scroll-mt-14 focus:outline-none">
+            {viewMode === 'work' && (
+              <div className="mb-4">
+                <PersonalViewBanner variant="desktop" />
+              </div>
+            )}
+            {children}
+          </main>
         </div>
-      </SidebarProvider>
-      {/* Floating AI Chat - only for non-kiosk authenticated pages */}
-      <AiChatBubble />
-      <AiChatPanel />
-    </>
+      </div>
+    </SidebarProvider>
   );
 }
 
@@ -190,13 +184,11 @@ function ProtectedRoute({ children, allowStaff = false, noChrome = false }: { ch
   return (
     <RestaurantProvider>
       <ViewModeProvider>
-        <AiChatProvider>
-          <StaffRoleChecker allowStaff={allowStaff} currentPath={pathname}>
-            <LayoutSwitcher noChrome={noChrome} isMobile={isMobile}>
-              {children}
-            </LayoutSwitcher>
-          </StaffRoleChecker>
-        </AiChatProvider>
+        <StaffRoleChecker allowStaff={allowStaff} currentPath={pathname}>
+          <LayoutSwitcher noChrome={noChrome} isMobile={isMobile}>
+            {children}
+          </LayoutSwitcher>
+        </StaffRoleChecker>
       </ViewModeProvider>
     </RestaurantProvider>
   );
@@ -253,6 +245,7 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/employees', // View for payroll context
       '/settings',
       '/help',
+      CONNECT_AI_PATH,
     ],
   },
   collaborator_inventory: {
@@ -264,6 +257,7 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/receipt-import',
       '/settings',
       '/help',
+      CONNECT_AI_PATH,
     ],
   },
   collaborator_chef: {
@@ -274,6 +268,7 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/inventory', // View-only for ingredient context
       '/settings',
       '/help',
+      CONNECT_AI_PATH,
     ],
   },
   collaborator_operations_manager: {
@@ -298,11 +293,13 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/employees', // read-only, scheduling context
       '/settings',
       '/help',
+      CONNECT_AI_PATH,
     ],
   },
   // The areas of this role also open /transactions, /assets and the statements.
   // Those pages have buttons that change the books, so they are not here.
   // /tax-package has the reports, the ledger and the history.
+  // The connector refuses each of its tools for this role, so CONNECT_AI_PATH is not here.
   collaborator_tax_preparer: {
     landing: '/tax-package',
     allowed: ['/tax-package', '/settings', '/help'],
@@ -426,6 +423,7 @@ const App = () => (
             <Route path="/team" element={<ProtectedRoute><Team /></ProtectedRoute>} />
             <Route path="/employees" element={<ProtectedRoute><Employees /></ProtectedRoute>} />
           <Route path="/integrations" element={<ProtectedRoute><Integrations /></ProtectedRoute>} />
+          <Route path={CONNECT_AI_PATH} element={<ProtectedRoute><LazyPage><ConnectAi /></LazyPage></ProtectedRoute>} />
           <Route path="/recipes" element={<ProtectedRoute><Recipes /></ProtectedRoute>} />
           <Route path="/prep-recipes" element={<ProtectedRoute><PrepRecipesEnhanced /></ProtectedRoute>} />
           <Route path="/pos-sales" element={<ProtectedRoute><POSSales /></ProtectedRoute>} />

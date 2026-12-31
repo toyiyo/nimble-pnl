@@ -191,19 +191,18 @@ interface AreaCapabilities {
  * the same pair — `Expenses.tsx` reads `pending_outflows` unconditionally
  * via `usePendingOutflows`, so Expenses access without Print Checks must
  * still satisfy that table's RLS; see the matching `IF` branches in
- * `user_has_capability` rather than a VALUES-map row), and `reports`'s
- * manage tier means "use the AI assistant" via the hardcoded
- * `area_key = 'reports' AND level = 'manage'` check rather than a
- * `view:ai_assistant` row in the VALUES map itself. `dashboard`, `budget`,
+ * `user_has_capability` rather than a VALUES-map row), and `reports` has a
+ * manage level in the catalog that adds nothing here: its one capability was
+ * for a chat that the app no longer has. `dashboard`, `budget`,
  * `labor` and `stripe_account` carry no capability at all (spec §3.4) —
  * gated purely by routing, same as today.
  *
- * `view:ai_assistant` and `view:financial_intelligence` are included
+ * `view:financial_intelligence` is included
  * unconditionally here, exactly as they were before the re-cut — the SQL
- * ANDs them with `has_subscription_feature(...)`, but that is a runtime,
+ * ANDs it with `has_subscription_feature(...)`, but that is a runtime,
  * per-restaurant subscription check with no place in a pure (grants, flags)
  * -> Capability[] function, and today's static ROLE_CAPABILITIES table
- * already grants them unconditionally by role. Subscription gating happens
+ * already grants it unconditionally by role. Subscription gating happens
  * downstream of this function, same as it does today downstream of
  * ROLE_CAPABILITIES.
  */
@@ -278,7 +277,7 @@ const AREA_CAPABILITIES: Record<AreaKey, AreaCapabilities> = {
   },
   reports: {
     view: ['view:reports'],
-    manageAdds: ['view:ai_assistant'], // manage on Reports means "use the AI assistant"
+    manageAdds: [],
   },
   budget: {
     view: [],

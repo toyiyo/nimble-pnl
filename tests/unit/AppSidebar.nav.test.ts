@@ -316,9 +316,9 @@ describe('AppSidebar.nav – custom roles derive their nav from granted areas', 
     expect(paths).toContain('/receipt-import');
   });
 
-  it('shows nothing but Help for a role granted no areas', () => {
+  it('shows only the universal pages for a role granted no areas', () => {
     const nav = getNavigationForAreas({});
-    expect(nav.flatMap((group) => group.items.map((item) => item.path))).toEqual(['/help']);
+    expect(nav.flatMap((group) => group.items.map((item) => item.path))).toEqual(['/connect-ai', '/help']);
   });
 });
 

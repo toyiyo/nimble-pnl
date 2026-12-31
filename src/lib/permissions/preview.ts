@@ -31,6 +31,8 @@
  */
 
 import { navigationGroups } from '@/components/AppSidebar.nav';
+import { STRIPE_ACCOUNT_PATH } from '@/components/AppSidebar.nav.data';
+import { AREA_ROUTES, allowedPathsForAreas } from './routeAreas';
 import {
   AREA_DEFINITIONS,
   AREA_PRIORITY,
@@ -125,28 +127,16 @@ function buildSummary(
   const uniquePhrases = canPhrases.filter((phrase, index) => canPhrases.indexOf(phrase) === index);
   const canStr = joinList(uniquePhrases, 'and');
 
-  // Per sidebar group, how much of it this role reaches — "Accounting: 3 of
-  // 12 pages" — the same roll-up shape PR 2's header needs. A group the role
-  // fully reaches has nothing worth naming in the "can't" half. Counted by
-  // unique `path`, not by row: `team`/`collaborators` are two AREA_DEFINITIONS
-  // rows sharing one sidebar page (/team), and this text says "pages".
-  const totalByGroup = new Map<string, Set<string>>();
-  const reachedByGroup = new Map<string, Set<string>>();
-  for (const row of AREA_DEFINITIONS) {
-    const total = totalByGroup.get(row.uiGroup) ?? new Set<string>();
-    total.add(row.path);
-    totalByGroup.set(row.uiGroup, total);
-
-    if (rowLevel(row, grants) !== null) {
-      const reached = reachedByGroup.get(row.uiGroup) ?? new Set<string>();
-      reached.add(row.path);
-      reachedByGroup.set(row.uiGroup, reached);
-    }
-  }
+  // Per sidebar group, how much of it this role reaches — "Books: 3 of 8
+  // pages". A group the role fully reaches has nothing worth naming in the
+  // "can't" half. The preview is the menu of the role, so the text and the
+  // preview give the same count. /help is open to each role, and only the owner opens the Stripe account.
+  const preview = buildNavPreview(grants);
   const blocked: string[] = [];
-  for (const [group, total] of totalByGroup) {
-    const reached = reachedByGroup.get(group)?.size ?? 0;
-    if (reached < total.size) blocked.push(`${group}: ${reached} of ${total.size} pages`);
+  for (const { label, items } of navigationGroups) {
+    const total = items.filter((item) => item.path !== '/help' && item.path !== STRIPE_ACCOUNT_PATH).length;
+    const reached = preview.find((group) => group.label === label)?.items.length ?? 0;
+    if (reached < total) blocked.push(`${label}: ${reached} of ${total} pages`);
   }
   if (!flags.includes('view:costs')) blocked.push('costs and margins');
 
@@ -176,6 +166,7 @@ function buildNavPreview(grants: Partial<Record<AreaKey, AreaLevel>>): NavPrevie
   // sidebar order (Main, Operations, Inventory, Accounting, Admin) for free.
   for (const row of AREA_DEFINITIONS) {
     const level = grants[row.key] ?? null;
+    if (row.path === STRIPE_ACCOUNT_PATH) continue; // The page accepts only the owner, so no menu of a custom role has it.
     if (level === null) continue; // a literal render of the sidebar this role gets — ungranted pages are absent, not decorated.
 
     let group = groups.find((g) => g.label === row.uiGroup);
@@ -205,7 +196,31 @@ function buildNavPreview(grants: Partial<Record<AreaKey, AreaLevel>>): NavPrevie
     });
   }
 
-  return groups;
+  return withSharedPages(groups, grants);
+}
+
+/**
+ * Adds the menu pages that have no editor row of their own, for example /loans.
+ * AREA_ROUTES gives the areas that such a page needs.
+ */
+function withSharedPages(groups: NavPreviewGroup[], grants: Partial<Record<AreaKey, AreaLevel>>): NavPreviewGroup[] {
+  const rowPaths = new Set(AREA_DEFINITIONS.map((row) => row.path));
+  const allowed = new Set(allowedPathsForAreas(grants));
+  const shared = new Map(
+    AREA_ROUTES.filter((route) => !rowPaths.has(route.path) && allowed.has(route.path)).map((route) => [route.path, route])
+  );
+
+  return navigationGroups
+    .map((navGroup) => {
+      const built = groups.find((group) => group.label === navGroup.label)?.items ?? [];
+      const items = navGroup.items.flatMap(({ path, label }) => {
+        const route = shared.get(path);
+        if (route) return [{ path, label, readOnly: grants[route.area] === 'view', isLanding: false }];
+        return built.filter((item) => item.path === path);
+      });
+      return { label: navGroup.label, items };
+    })
+    .filter((group) => group.items.length > 0);
 }
 
 /**

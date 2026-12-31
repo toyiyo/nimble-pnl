@@ -4,6 +4,7 @@ import { EntriesTab } from '@/components/journal-entries/EntriesTab';
 import { HistoryTab } from '@/components/journal-entries/HistoryTab';
 import { OpeningBalancesTab } from '@/components/journal-entries/OpeningBalancesTab';
 import { RecurringTab } from '@/components/journal-entries/RecurringTab';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { PageHeader } from '@/components/PageHeader';
 
 import { BookOpen } from 'lucide-react';
@@ -31,6 +32,7 @@ export default function JournalEntries() {
   return (
     <div className="p-4 md:p-8 space-y-6">
       <PageHeader icon={BookOpen} iconVariant="emerald" title="Journal Entries" subtitle="Record what the bank does not show, and see who changed what" />
+      <PagePurpose page="/journal-entries" />
       <div className="flex overflow-x-auto border-b border-border/40" role="tablist" aria-label="Journal entries">
         {TABS.map((tab) => (
           <button

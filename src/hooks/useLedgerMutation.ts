@@ -9,6 +9,7 @@ const LEDGER_QUERY_KEYS = [
   'loans', 'loan-payment-candidates', 'loan-activity', 'monthly-entry-summary', 'monthly-entries', 'assets-due-count',
   'amortization-schedules', 'monthly-entry-settings', 'assets', 'asset-ledger-status',
   'accumulated-depreciation-purchases', 'asset-depreciation-history', 'bank-line-search', 'bank-transactions', 'bank-feed-changes',
+  'accounting-setup', 'accounting-attention',
   'disposal-warnings', 'disposal-entries', 'chart-of-accounts', 'journal-entries', 'balance-sheet', 'income-statement', 'trial-balance',
 ] as const;
 

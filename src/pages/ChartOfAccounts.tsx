@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { PageHeader } from '@/components/PageHeader';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import { usePermissions } from '@/hooks/usePermissions';
 import { useChartOfAccounts } from '@/hooks/useChartOfAccounts';
 import { Plus, Wallet, TrendingDown, TrendingUp, DollarSign, ShoppingCart, Users, FolderPlus, Info } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -30,6 +32,8 @@ const accountTypeColors = {
 
 export default function ChartOfAccounts() {
   const { selectedRestaurant } = useRestaurantContext();
+  const { hasCapability } = usePermissions();
+  const canEditAccounts = hasCapability('edit:chart_of_accounts');
   const { accounts, loading, createDefaultAccounts, fetchAccounts } = useChartOfAccounts(selectedRestaurant?.restaurant_id || null);
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [selectedParentAccount, setSelectedParentAccount] = useState<{ id: string; name: string; type: string; code: string } | undefined>();
@@ -77,18 +81,24 @@ export default function ChartOfAccounts() {
           title="Chart of Accounts" 
           subtitle="Manage your accounting categories"
         />
-        <Card className="mt-8">
+        <PagePurpose page="/chart-of-accounts" className="mt-6" />
+        <Card className="mt-6">
           <CardHeader>
             <CardTitle>Set Up Your Chart of Accounts</CardTitle>
             <CardDescription>
-              Create a standard chart of accounts with categories specifically designed for restaurants
+              Start here. One click makes a list of categories for a restaurant, such as Food Cost and Rent. You can
+              change the list later.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button onClick={createDefaultAccounts} size="lg">
-              <Plus className="mr-2 h-5 w-5" />
-              Create Default Accounts
-            </Button>
+            {canEditAccounts ? (
+              <Button onClick={createDefaultAccounts} size="lg">
+                <Plus className="mr-2 h-5 w-5" />
+                Create Default Accounts
+              </Button>
+            ) : (
+              <p className="text-[14px] text-foreground">The owner or the accountant creates the list.</p>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -115,6 +125,8 @@ export default function ChartOfAccounts() {
           Add Account
         </Button>
       </div>
+
+      <PagePurpose page="/chart-of-accounts" className="mb-6" />
 
       {/* Labor Cost Categorization Info */}
       <Alert className="mb-6 bg-gradient-to-r from-blue-500/10 to-indigo-500/10 border-blue-500/20">

@@ -195,7 +195,7 @@ describe('RoleEditor', () => {
     // A heading query, not getByText: 'Inventory' is both a group heading and
     // a page row label (the Inventory page itself), so a plain text match is
     // ambiguous.
-    for (const label of ['Main', 'Operations', 'Inventory', 'Accounting', 'Admin']) {
+    for (const label of ['Main', 'Operations', 'Inventory', 'Money In & Out', 'Books', 'Reports & Taxes', 'Admin']) {
       expect(screen.getByRole('heading', { name: label })).toBeInTheDocument();
     }
   });
@@ -224,7 +224,7 @@ describe('RoleEditor', () => {
 
   it('locks Manage on a page with no edit capability', () => {
     render(<RoleEditor {...editorProps} restaurantId="rest-1" role={null} onBack={vi.fn()} />, { wrapper });
-    expect(within(rowFor('Statements')).getByRole('radio', { name: /manage/i })).toBeDisabled();
+    expect(within(rowFor('Profit & Loss')).getByRole('radio', { name: /manage/i })).toBeDisabled();
   });
 
   it('caps Payroll at View: Manage is disabled and described by a real lock reason', () => {

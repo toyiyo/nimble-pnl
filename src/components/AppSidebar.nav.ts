@@ -5,7 +5,6 @@
  * rendering the full sidebar (which depends on React context).
  */
 import {
-  BookOpen,
   ChefHat,
   Package,
   ClipboardCheck,
@@ -16,45 +15,53 @@ import {
   Wallet,
   Receipt,
   CalendarCheck,
-  TrendingUp,
   Clock,
-  DollarSign,
   ShoppingBag,
   CalendarDays,
   Utensils,
-  Building2,
-  Printer,
   LifeBuoy,
 } from 'lucide-react';
 import { allowedPathsForAreas } from '@/lib/permissions/routeAreas';
 import type { AreaKey, AreaLevel } from '@/lib/permissions/areas';
+import type { SUBSCRIPTION_FEATURES } from '@/lib/subscriptionPlans';
 import type { NavItem, NavGroup } from '@/components/AppSidebar.nav.data';
-import { navigationGroups, SUPPLEMENTAL_NAV_ITEMS } from '@/components/AppSidebar.nav.data';
+import {
+  ACCOUNTING_GROUP_LABELS,
+  ACCOUNTING_HOME_PATH,
+  navigationGroups,
+  STRIPE_ACCOUNT_PATH,
+  SUPPLEMENTAL_NAV_ITEMS,
+} from '@/components/AppSidebar.nav.data';
 
 // Re-exported so existing importers (AppSidebar.tsx, permissions/preview.ts,
 // tests) don't need to change when this data moved to AppSidebar.nav.data.ts.
 export type { NavItem, NavGroup } from '@/components/AppSidebar.nav.data';
 export { navigationGroups, SUPPLEMENTAL_NAV_ITEMS };
 
+const ACCOUNTING_GROUPS = new Set(ACCOUNTING_GROUP_LABELS);
+
+const isAccountingItem = (group: NavGroup, item: NavItem) =>
+  ACCOUNTING_GROUPS.has(group.label) || item.path === ACCOUNTING_HOME_PATH;
+
+/** The menu for a role that has no accounting right. */
+function withoutAccounting(groups: NavGroup[]): NavGroup[] {
+  return groups
+    .map((group) => ({ ...group, items: group.items.filter((item) => !isAccountingItem(group, item)) }))
+    .filter((group) => group.items.length > 0);
+}
+
+// No budget, no Stripe account and no register sales: the accountant cannot open these pages.
+const ACCOUNTANT_HIDDEN_PATHS: ReadonlySet<string> = new Set(['/budget', STRIPE_ACCOUNT_PATH, '/banking/deposit-match']);
+
 // Navigation groups for collaborator roles
 export const collaboratorAccountantNav: NavGroup[] = [
   {
-    label: 'Financial',
-    items: [
-      { path: '/transactions', label: 'Transactions', icon: Receipt },
-      { path: '/banking', label: 'Banks', icon: Wallet },
-      { path: '/expenses', label: 'Expenses', icon: DollarSign },
-      { path: '/print-checks', label: 'Print Checks', icon: Printer },
-      { path: '/assets', label: 'Assets', icon: Building2 },
-      { path: '/invoices', label: 'Invoices', icon: FileText },
-      { path: '/customers', label: 'Customers', icon: Users },
-      { path: '/journal-entries', label: 'Journal Entries', icon: BookOpen },
-      { path: '/chart-of-accounts', label: 'Chart of Accounts', icon: FileText },
-      { path: '/financial-statements', label: 'Statements', icon: FileText },
-      { path: '/tax-package', label: 'Tax Package', icon: FileArchive },
-      { path: '/financial-intelligence', label: 'Intelligence', icon: TrendingUp },
-    ],
+    label: 'Main',
+    items: navigationGroups.flatMap((group) => group.items).filter((item) => item.path === ACCOUNTING_HOME_PATH),
   },
+  ...navigationGroups
+    .filter((group) => ACCOUNTING_GROUPS.has(group.label))
+    .map((group) => ({ ...group, items: group.items.filter((item) => !ACCOUNTANT_HIDDEN_PATHS.has(item.path)) })),
   {
     label: 'Payroll',
     items: [
@@ -160,11 +167,10 @@ function withoutReturningGuests(groups: NavGroup[]): NavGroup[] {
   }));
 }
 
-// Operations Manager: full internal nav minus Accounting group, Integrations
+// Operations Manager: full internal nav minus the accounting groups, Integrations
 // and Returning Guests.
 export const operationsManagerNav: NavGroup[] = withoutReturningGuests(
-  navigationGroups
-    .filter((group) => group.label !== 'Accounting')
+  withoutAccounting(navigationGroups)
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => item.path !== '/integrations'),
@@ -177,7 +183,7 @@ export const operationsManagerNav: NavGroup[] = withoutReturningGuests(
 // source of truth for paths/labels/icons. Do NOT reuse operationsManagerNav:
 // that still includes the Admin group's /team, which this role must never see
 // (fail-open risk flagged in Phase 2.5 design review).
-//   - Accounting group: dropped entirely.
+//   - Accounting groups: dropped entirely.
 //   - Main: trimmed to POS Sales only (no Dashboard, Integrations).
 //   - Admin: relabelled "Settings", trimmed to Settings + Help — /team and
 //     /employees are intentionally excluded (/employees stays in the route
@@ -186,8 +192,7 @@ export const operationsManagerNav: NavGroup[] = withoutReturningGuests(
 //   - Inventory: kept, minus /reports — the Reports page is P&L (defaults to
 //     P&L Trends), which this accounting-excluded role must not reach
 //     (Codex P1, PR #596).
-export const collaboratorOperationsManagerNav: NavGroup[] = withoutReturningGuests(navigationGroups)
-  .filter((group) => group.label !== 'Accounting')
+export const collaboratorOperationsManagerNav: NavGroup[] = withoutReturningGuests(withoutAccounting(navigationGroups))
   .map((group) => {
     if (group.label === 'Main') {
       return { ...group, items: group.items.filter((item) => item.path === '/pos-sales') };
@@ -215,7 +220,23 @@ const DERIVED_GROUP_LABELS: Record<string, string> = {
 // collaboratorAccountantNav differ on it precisely because the allow-list and
 // the sidebar are two separate artifacts, which an areas -> nav filter alone
 // cannot express.
-const NAV_HIDDEN_PATHS: readonly string[] = ['/employees'];
+// The Stripe account page accepts only the owner.
+const NAV_HIDDEN_PATHS: readonly string[] = ['/employees', STRIPE_ACCOUNT_PATH];
+
+// The chef holds no accounting right. Each member can read the operating costs
+// (20260126013845), so the budget page stays.
+const chefNav: NavGroup[] = withoutReturningGuests(navigationGroups)
+  .map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.path === '/budget' || !isAccountingItem(group, item)),
+  }))
+  .filter((group) => group.items.length > 0);
+
+/** The manager, and each internal role with no menu of its own. */
+const managerNav: NavGroup[] = navigationGroups.map((group) => ({
+  ...group,
+  items: group.items.filter((item) => item.path !== STRIPE_ACCOUNT_PATH),
+}));
 
 /**
  * Derives a sidebar from a role's area grants, for roles that have no
@@ -238,6 +259,41 @@ export function getNavigationForAreas(
       return { label: DERIVED_GROUP_LABELS[group.label] ?? group.label, items };
     })
     .filter((group) => group.items.length > 0);
+}
+
+/**
+ * The plan feature of a page, for the plan badge.
+ * Growth = AI-powered features, Pro = Stripe-powered features
+ */
+export const FEATURE_GATED_PATHS: Record<string, keyof typeof SUBSCRIPTION_FEATURES> = {
+  // Growth tier (AI features)
+  '/financial-intelligence': 'financial_intelligence',
+  '/scheduling': 'scheduling',
+  '/receipt-import': 'inventory_automation',
+  // Pro tier (Stripe features)
+  '/banking': 'banking',
+  '/banking/reconcile': 'banking',
+  '/banking/month-close': 'banking',
+  '/invoices': 'invoicing',
+  '/expenses': 'expenses',
+  '/print-checks': 'expenses',
+  '/loans': 'assets',
+  '/assets': 'assets',
+  '/payroll': 'payroll',
+  '/payroll/books': 'payroll',
+};
+
+/**
+ * The menu path that shows the open page. `/banking/sales-posting` starts with
+ * `/banking`, and both are in the menu, so the longest path wins.
+ */
+export function activeNavPath(groups: readonly NavGroup[], pathname: string): string | null {
+  let active: string | null = null;
+  for (const { path } of groups.flatMap((group) => group.items)) {
+    const matches = pathname === path || (path !== '/' && pathname.startsWith(`${path}/`));
+    if (matches && path.length > (active?.length ?? 0)) active = path;
+  }
+  return active;
 }
 
 // Get navigation groups based on role. Optional `viewMode`: when 'work',
@@ -277,11 +333,7 @@ export function getNavigationForRole(
     case 'operations_manager':
       return operationsManagerNav;
     case 'chef':
-      // The chef has no view:tax_package.
-      return withoutReturningGuests(navigationGroups).map((group) => ({
-        ...group,
-        items: group.items.filter((item) => item.path !== '/tax-package'),
-      }));
+      return chefNav;
     default:
       // A `collaborator_*` string that matched no case above is a custom
       // role ('collaborator_custom'): derive its sidebar from its areas, and
@@ -290,7 +342,6 @@ export function getNavigationForRole(
       if (role.startsWith('collaborator_')) {
         return grants ? getNavigationForAreas(grants) : [];
       }
-      // owner, manager, chef get full navigation
-      return navigationGroups;
+      return role === 'owner' ? navigationGroups : managerNav;
   }
 }

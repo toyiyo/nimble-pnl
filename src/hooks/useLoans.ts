@@ -61,6 +61,31 @@ export interface UndoActivityInput {
   reversalDate?: string;
 }
 
+/** The start values for a new loan, from one bank line. */
+export function useLoanBankLine(restaurantId: string, lineId: string | null) {
+  return useQuery({
+    queryKey: ['loan-bank-line', restaurantId, lineId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('bank_transactions')
+        .select('amount, description, merchant_name')
+        .eq('restaurant_id', restaurantId)
+        .eq('id', lineId!)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      return {
+        lender: data.merchant_name ?? '',
+        payment: Math.abs(data.amount),
+        // An empty text finds the lines with the name of the lender.
+        bankText: data.merchant_name ? '' : data.description,
+      };
+    },
+    enabled: lineId !== null,
+    staleTime: 30000,
+  });
+}
+
 export function useLoans(restaurantId: string | undefined) {
   const loans = useQuery({
     queryKey: ['loans', restaurantId],

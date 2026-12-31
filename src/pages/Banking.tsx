@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
+import { useCallback, useState, useEffect, useMemo } from "react";
+import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { PageHeader } from "@/components/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,10 +18,11 @@ import { ReconciliationReport } from "@/components/banking/ReconciliationReport"
 import { BankConnectionCard } from "@/components/BankConnectionCard";
 import { BankReauthBanner, toReauthBannerBanks } from "@/components/banking/BankReauthBanner";
 import { MetricIcon } from "@/components/MetricIcon";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { FeatureGate } from "@/components/subscription";
 import { useCategorizeTransactions } from "@/hooks/useCategorizeTransactions";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
+import { useAccountingPages } from "@/hooks/useAccountingGuide";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useChartOfAccounts } from "@/hooks/useChartOfAccounts";
 import { useStripeFinancialConnections } from "@/hooks/useStripeFinancialConnections";
@@ -44,11 +46,32 @@ import { isMultiSelectKey } from "@/utils/bulkEditUtils";
 import { DeletedTransactionsList } from "@/components/banking/DeletedTransactionsList";
 import { useDeletedBankTransactions } from "@/hooks/useDeletedBankTransactions";
 
+const BANKING_TABS = ['for_review', 'categorized', 'excluded', 'reconciliation', 'upload_statement', 'deleted'] as const;
+type BankingTab = (typeof BANKING_TABS)[number];
+
 export default function Banking() {
   const location = useLocation();
-  const [activeTab, setActiveTab] = useState<'for_review' | 'categorized' | 'excluded' | 'reconciliation' | 'upload_statement' | 'deleted'>('for_review');
+  const [params, setParams] = useSearchParams();
+  // The tab is in the URL, so a link can open it. An unknown value shows the first tab.
+  const activeTab: BankingTab = BANKING_TABS.find((tab) => tab === params.get('tab')) ?? 'for_review';
+  const setActiveTab = useCallback((tab: BankingTab) => {
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      if (tab === 'for_review') updated.delete('tab');
+      else updated.set('tab', tab);
+      return updated;
+    }, { replace: true });
+  }, [setParams]);
   const [activeStatementId, setActiveStatementId] = useState<string | null>(null);
-  const [showRulesDialog, setShowRulesDialog] = useState(false);
+  const showRulesDialog = params.get('open') === 'rules';
+  const setShowRulesDialog = (isOpen: boolean) => {
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      if (isOpen) updated.set('open', 'rules');
+      else updated.delete('open');
+      return updated;
+    }, { replace: true });
+  };
   const [showReconciliationDialog, setShowReconciliationDialog] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filters, setFilters] = useState<TransactionFilters>({});
@@ -59,6 +82,7 @@ export default function Banking() {
   const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
   const { selectedRestaurant } = useRestaurantContext();
   const { hasCapability } = usePermissions();
+  const { canOpen } = useAccountingPages();
   const hasActiveFilters = searchTerm.length > 0 || Object.values(filters).some(v => v !== undefined && v !== '');
   
   // Handle navigation state from Dashboard category clicks
@@ -83,7 +107,7 @@ export default function Banking() {
       setActiveTab('for_review');
       window.history.replaceState({}, document.title);
     }
-  }, [location.state]);
+  }, [location.state, setActiveTab]);
   
   // Bulk selection hooks
   const bulkSelection = useBulkSelection();
@@ -332,10 +356,15 @@ export default function Banking() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
+  // A store with no bank did not finish its work. It did not start.
+  const hasNoBankLine = !banksLoading && connectedBanks.length === 0 && categorizedCount === 0 && excludedCount === 0;
   const activeFilterCount = Object.values(filters).filter(v => v !== undefined && v !== '').length;
+  const doneState = hasNoBankLine
+    ? { title: 'No bank line yet', subtitle: 'First, connect a bank above, or upload a statement file.' }
+    : { title: 'No transactions to review', subtitle: 'Each bank line has a category.' };
   const reviewEmptyState = hasActiveFilters
     ? { title: 'No transactions match your filters', subtitle: 'Try adjusting your search or filter criteria' }
-    : { title: 'No transactions to review', subtitle: 'All caught up! 🎉' };
+    : doneState;
   const categorizedEmptyState = hasActiveFilters
     ? { title: 'No transactions match your filters', subtitle: 'Try adjusting your search or filter criteria' }
     : { title: 'No categorized transactions', subtitle: 'Start categorizing transactions from the "For Review" tab' };
@@ -367,18 +396,18 @@ export default function Banking() {
                 <span className="sm:hidden">Categorize</span>
               </Button>
             )}
-            <Button asChild variant="outline" className="w-full sm:w-auto">
+            {canOpen('/banking/deposit-match') && <Button asChild variant="outline" className="w-full sm:w-auto">
               <Link to="/banking/deposit-match">
                 <ArrowLeftRight className="h-4 w-4 mr-2" />
                 Deposit Match
               </Link>
-            </Button>
-            <Button asChild variant="outline" className="w-full sm:w-auto">
+            </Button>}
+            {canOpen('/banking/sales-posting') && <Button asChild variant="outline" className="w-full sm:w-auto">
               <Link to="/banking/sales-posting">
                 <BookOpenCheck className="h-4 w-4 mr-2" />
                 Sales Posting
               </Link>
-            </Button>
+            </Button>}
             <Button
               onClick={() => setShowReconciliationDialog(true)}
               variant="outline"
@@ -401,6 +430,7 @@ export default function Banking() {
 
       <div className="w-full px-4 py-8">
         <div className="space-y-6">
+          <PagePurpose page="/banking" />
           {/* Stats Overview */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Card className="hover:shadow-lg transition-all duration-200">
@@ -485,8 +515,8 @@ export default function Banking() {
                   <MetricIcon icon={Building2} variant="blue" className="mb-4" />
                   <h3 className="text-lg font-semibold mb-2">No Banks Connected</h3>
                   <p className="text-sm text-muted-foreground mb-6 max-w-md">
-                    Connect your bank accounts to automatically track transactions, reconcile expenses, and gain
-                    real-time financial insights.
+                    Connect your bank first. Each payment and each deposit then comes in automatically. If your bank is
+                    not in the list, upload a statement file below.
                   </p>
                   <Button onClick={() => handleConnectBank()} disabled={isCreatingSession}>
                     <Plus className="h-4 w-4 mr-2" />
@@ -611,7 +641,7 @@ export default function Banking() {
             </CardContent>
           </Card>
 
-          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as typeof activeTab)}>
+          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as BankingTab)}>
             <TabsList className="grid w-full grid-cols-3 sm:grid-cols-6 mb-6 h-auto">
             <TabsTrigger value="for_review" className="relative py-2.5">
               <span className="hidden sm:inline">For Review</span>
@@ -639,7 +669,7 @@ export default function Banking() {
                 </span>
               )}
             </TabsTrigger>
-            <TabsTrigger value="reconciliation" className="py-2.5">
+            <TabsTrigger value="reconciliation" className="py-2.5" aria-label="Reconciliation">
               <FileText className="h-4 w-4 sm:mr-2" />
               <span className="hidden sm:inline">Reconciliation</span>
             </TabsTrigger>

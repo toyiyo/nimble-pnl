@@ -21,9 +21,9 @@ SELECT pg_temp.id(r || code), pg_temp.id(r), code, 'Test ' || code, t::account_t
 FROM (VALUES ('a1'), ('b1')) x(r) CROSS JOIN (VALUES ('1000', 'asset', 'cash', 'debit'), ('1021', 'asset', 'cash', 'debit'),
   ('1022', 'asset', 'cash', 'debit'), ('6000', 'expense', 'operating_expenses', 'debit')) y(code, t, s, n)
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
-INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id, status, transactions_synced_at)
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id, status, transactions_synced_at, transactions_stored_at)
 SELECT pg_temp.id(r || 'c' || n), pg_temp.id(r), 'fa_9420_' || r || n, 'Test Bank', '000' || n,
-       (SELECT id FROM chart_of_accounts WHERE restaurant_id = pg_temp.id(r) AND account_code = '102' || n), 'connected', now()
+       (SELECT id FROM chart_of_accounts WHERE restaurant_id = pg_temp.id(r) AND account_code = '102' || n), 'connected', now(), now()
 FROM (VALUES ('a1'), ('b1')) x(r) CROSS JOIN (VALUES (1), (2)) y(n);
 CREATE FUNCTION pg_temp.line(p_id text, p_bank int, p_amount numeric, p_text text DEFAULT 'Online transfer 01', p_day date DEFAULT '2026-03-05', r text DEFAULT 'a1')
 RETURNS void LANGUAGE sql AS $$
@@ -74,7 +74,7 @@ SELECT throws_ok(q, '42501', NULL, 'an owner cannot run: ' || left(q, 60)) FROM 
   $$SELECT record_clear_bank_transfers(pg_temp.id('a1'))$$, $$CALL run_auto_bank_transfers()$$,
   $$SELECT * FROM clear_bank_transfers(pg_temp.id('a1'), 'on')$$, $$SELECT add_auto_transfer_proposal(pg_temp.id('1'), pg_temp.id('2'))$$,
   $$SELECT * FROM auto_bank_transfer_restaurants()$$, $$SELECT auto_bank_transfers_health(now())$$,
-  $$SELECT auto_bank_transfers_gate_report(now(), now(), NULL, 'on')$$, $$SELECT banks_synced_after(pg_temp.id('a1'), now(), '{}')$$,
+  $$SELECT auto_bank_transfers_gate_report(now(), now(), NULL, 'on')$$, $$SELECT banks_synced_after(NULL, NULL)$$,
   $$SELECT * FROM auto_bank_transfers$$, $$SELECT * FROM auto_bank_transfer_runs$$, $$SELECT * FROM bank_automation_settings$$,
   $$INSERT INTO bank_automation_settings (restaurant_id) VALUES (pg_temp.id('a1'))$$]) q;
 SET LOCAL role TO postgres;

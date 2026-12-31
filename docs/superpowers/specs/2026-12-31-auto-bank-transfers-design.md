@@ -39,8 +39,8 @@ A pair is clear when all of these are true:
 | 7 | No line has a category, a split, an entry, a match (expense, payroll, loan, asset, deposit), a reconciliation mark or an exclude. No line waits for a card deposit. |
 | 8 | The outflow has no open expense that fits exactly. Such an expense is a second possible match. |
 | 9 | The day is not in a closed month. |
-| 10 | No line has `automation_hold` or a transfer entry, also a reversed one. The job has no earlier record of this pair in this mode. |
-| 11 | Each other bank that is not disconnected finished a refresh after the two lines came. After 12 hours the pair does not wait more. |
+| 10 | No line has `automation_hold` or `transfer_undone`, or a transfer entry, also a reversed one. The job has no earlier record of this pair in this mode. |
+| 11 | Each bank of the pair ended a full sync after its line came. Each other bank that is not disconnected finished a refresh after the two lines came. After 12 hours the pair does not wait more. |
 | 12 | No second line of the same account, amount and day exists. Some banks send two copies of one payment, and a copy can come after the record. |
 | 13 | No recorded transfer waits for one of the two lines (`find_waiting_transfer`). |
 
@@ -76,10 +76,14 @@ restaurant, so the locks are short. It stops after 60 seconds. The restaurant wi
 
 In the mode `record`, step 7 writes the row only.
 
-**Why cron and not the sync.** The sync and the file import both bring bank lines. One cron job reads the result of both. It also finds a pair whose second bank synced later. The sync function writes one
-new column, `connected_banks.transactions_synced_at`. `last_sync_at` is not sufficient, because `stripe-refresh-balance` also writes it.
-The new column holds the time of the oldest finished refresh of the accounts, not the time of the sync. The sync writes it only when
-each account gave its list and each new line was stored.
+**Why cron and not the sync.** The sync and the file import both bring bank lines. One cron job reads the result of both. It also finds a pair whose second bank synced later. The sync function writes two
+new columns of `connected_banks`. `last_sync_at` is not sufficient, because `stripe-refresh-balance` also writes it.
+
+- `transactions_stored_at` is the end of the last full sync. The sync stores lines one by one. A pair waits for this time of its own
+  two banks, so a second match of the same sync cannot come after the record.
+- `transactions_synced_at` is the time of the oldest finished refresh of the accounts, not the time of the sync.
+
+The sync writes them only when each account gave its list, each new line was stored, and no re-key waits for the next run.
 
 **Why the source `rule`.** No person accepted the entry, and it is not AI. `assert_accept_source` now also accepts `rule`, but
 only when the request has no user. A client can thus not use this label.
@@ -108,6 +112,8 @@ Thus after its commit no run records one more pair.
 The screens use `undo_bank_transfer`. It opens both lines, closes both proposals and refreshes each ledger query.
 `undo_bank_automation` also works, because the job writes `prior` and the entry on each proposal.
 A person sets `automation_hold` on both lines. For an undo by a caller with no user, the reversed entry stops the pair. TLC found this case.
+The entry names the outflow only. A trigger thus sets `bank_transactions.transfer_undone` on both lines. The inflow of an undone transfer
+stays for a person, also when a new outflow comes.
 
 ## 7. Screens
 

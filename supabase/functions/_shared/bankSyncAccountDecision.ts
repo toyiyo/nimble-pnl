@@ -109,22 +109,32 @@ export function shouldStampLastSyncAt(results: AccountSyncResult[]): boolean {
 type TransactionRefresh = { status: string; last_attempted_at: number } | null | undefined;
 
 /**
- * The time up to which the app has the transactions of the bank, or null when
- * it is not known (`connected_banks.transactions_synced_at`).
+ * The two times that the job for clear transfers waits for. A bank that is not
+ * complete can hold the true other side of a transfer.
  *
- * Read each refresh from the account before this run starts a new one: the list
- * can miss the transactions of a refresh that is pending. The oldest refresh
- * decides, and not the time of this run. The job for clear transfers waits for
- * this time, because the bank can hold the true other side of a transfer.
+ * `transactions_stored_at`: the end of a run that stored each transaction of each
+ * account.
+ * `transactions_synced_at`: the app has the transactions up to this time. It is
+ * the oldest finished refresh, and not the time of this run. Read each refresh
+ * from the account before this run starts a new one: the list can miss the
+ * transactions of a refresh that is pending.
  */
-export function transactionsCompleteAt(results: AccountSyncResult[], refreshes: TransactionRefresh[]): string | null {
-  const isComplete =
-    results.length > 0 &&
-    results.length === refreshes.length &&
-    results.every((r) => r.status === 'ok') &&
-    refreshes.every((refresh) => refresh?.status === 'succeeded');
-  if (!isComplete) return null;
-  return new Date(Math.min(...refreshes.map((refresh) => refresh!.last_attempted_at)) * 1000).toISOString();
+export function transactionStamps(run: {
+  results: AccountSyncResult[];
+  refreshes: TransactionRefresh[];
+  insertFailed: boolean;
+  /** Re-keys that wait for the next run. */
+  deferredCount: number;
+  now: string;
+}): { transactions_stored_at?: string; transactions_synced_at?: string } {
+  const isStored =
+    run.results.length > 0 && run.results.every((r) => r.status === 'ok') && !run.insertFailed && run.deferredCount === 0;
+  if (!isStored) return {};
+  const isFresh =
+    run.refreshes.length === run.results.length && run.refreshes.every((refresh) => refresh?.status === 'succeeded');
+  if (!isFresh) return { transactions_stored_at: run.now };
+  const oldest = Math.min(...run.refreshes.map((refresh) => refresh!.last_attempted_at));
+  return { transactions_stored_at: run.now, transactions_synced_at: new Date(oldest * 1000).toISOString() };
 }
 
 /**

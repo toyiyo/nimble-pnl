@@ -7,7 +7,7 @@ import {
   resultForNeedsReauth,
   resultForSubscribing,
   resultForRefresh,
-  transactionsCompleteAt,
+  transactionStamps,
   shouldStampLastSyncAt,
   computeDataCurrentThrough,
   type AccountSyncResult,
@@ -123,8 +123,8 @@ serve(async (req) => {
     // False when a Stripe list call fails. The store step then does nothing,
     // because a partial list makes a good row look like an orphan.
     let fetchComplete = true;
-    // These two decide transactions_synced_at only.
-    const finishedRefreshes: Parameters<typeof transactionsCompleteAt>[1] = [];
+    // These two decide transactions_stored_at and transactions_synced_at only.
+    const finishedRefreshes: Parameters<typeof transactionStamps>[0]['refreshes'] = [];
     let insertFailed = false;
 
     // Process each account
@@ -449,10 +449,12 @@ serve(async (req) => {
     }
 
     if (shouldStampLastSyncAt(accountResults)) {
-      bankUpdate.last_sync_at = new Date().toISOString();
-      // stripe-refresh-balance also writes last_sync_at. Only this function writes this column.
-      const completeAt = insertFailed ? null : transactionsCompleteAt(accountResults, finishedRefreshes);
-      if (completeAt) bankUpdate.transactions_synced_at = completeAt;
+      const now = new Date().toISOString();
+      bankUpdate.last_sync_at = now;
+      // stripe-refresh-balance also writes last_sync_at. Only this function writes these two times.
+      Object.assign(bankUpdate, transactionStamps({
+        results: accountResults, refreshes: finishedRefreshes, insertFailed, deferredCount, now,
+      }));
 
       // Recompute data_current_through = MAX(transaction_date) over the rows
       // we actually hold for this bank (backward index scan on

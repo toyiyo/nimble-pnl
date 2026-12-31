@@ -165,6 +165,8 @@ reminders that went out on one channel or more. A demo needs `records` 3, `sent`
 
 For `auto_bank_transfers`, `records` counts the pairs that the job recorded, and `sent` counts the posted transfers.
 `no_channel` is always 0. `secrets_ok` tests `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` only.
+Take `health_percent` from
+[ops/grafana/auto-bank-transfers/README.md](../../../ops/grafana/auto-bank-transfers/README.md#read-health_percent-for-the-factory-gate).
 
 For `punch_reminders`, `secrets_ok` is `true` when each of these variables is present and not empty in
 the function environment: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
@@ -174,7 +176,8 @@ The owner does not confirm `secrets_ok` by hand.
 
 `dev-tools/factory-gate-result.mjs --counts` reads this response. Before that,
 the session must add one field, `health_percent`. Take it from the health
-metric in Grafana. See `ops/grafana/punch-reminders/README.md`.
+metric of the same feature in Grafana. See the README of the feature in
+`ops/grafana/`.
 
 ### Set the secret (owner)
 

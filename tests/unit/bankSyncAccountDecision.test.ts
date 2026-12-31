@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
-  transactionsCompleteAt,
+  transactionStamps,
   decideAccountAction,
   resultForNeedsReauth,
   resultForSubscribing,
@@ -105,32 +105,42 @@ describe('mixed-subscription account set (design §5b)', () => {
   });
 });
 
-describe('transactionsCompleteAt', () => {
+describe('transactionStamps', () => {
   const ok = { accountId: 'a', synced: 0, status: 'ok' as const };
   const refresh = (time: string, status = 'succeeded') => ({ status, last_attempted_at: Date.parse(time) / 1000 });
   const EARLY = '2026-03-05T10:00:00.000Z';
   const LATE = '2026-03-05T10:50:00.000Z';
+  const NOW = '2026-03-05T11:00:00.000Z';
+  const stamps = (o: Partial<Parameters<typeof transactionStamps>[0]> = {}) =>
+    transactionStamps({ results: [ok], refreshes: [refresh(EARLY)], insertFailed: false, deferredCount: 0, now: NOW, ...o });
 
-  it('gives the time of the oldest refresh, not the time of the run', () => {
-    expect(transactionsCompleteAt([ok], [refresh(EARLY)])).toBe(EARLY);
-    expect(transactionsCompleteAt([ok, ok], [refresh(LATE), refresh(EARLY)])).toBe(EARLY);
+  it('gives the end of the run, and the time of the oldest refresh', () => {
+    expect(stamps()).toEqual({ transactions_stored_at: NOW, transactions_synced_at: EARLY });
+    expect(stamps({ results: [ok, ok], refreshes: [refresh(LATE), refresh(EARLY)] }).transactions_synced_at).toBe(EARLY);
   });
 
   it.each([
-    ['a pending refresh', [ok], [refresh(LATE, 'pending')]],
-    ['a failed refresh', [ok], [refresh(LATE, 'failed')]],
-    ['no refresh', [ok], [null]],
-    ['one account that failed', [ok, { ...ok, status: 'refresh_failed' as const }], [refresh(LATE), refresh(LATE)]],
-    ['one account that needs a new sign-in', [ok, { ...ok, status: 'needs_reauth' as const }], [refresh(LATE)]],
-    ['no account', [], []],
-  ])('gives null for %s', (_name, results, refreshes) => {
-    expect(transactionsCompleteAt(results, refreshes)).toBeNull();
+    ['pending', refresh(LATE, 'pending')],
+    ['failed', refresh(LATE, 'failed')],
+    ['missing', null],
+  ])('gives only the end of the run when the refresh is %s', (_name, value) => {
+    expect(stamps({ refreshes: [value] })).toEqual({ transactions_stored_at: NOW });
   });
 
-  it('decides transactions_synced_at, and the balance refresh does not write it', () => {
+  it.each([
+    ['one account failed', { results: [ok, { ...ok, status: 'refresh_failed' as const }] }],
+    ['one account needs a new sign-in', { results: [ok, { ...ok, status: 'needs_reauth' as const }] }],
+    ['the bank has no account', { results: [], refreshes: [] }],
+    ['an insert failed', { insertFailed: true }],
+    ['one re-key waits for the next run', { deferredCount: 1 }],
+  ])('gives no time when %s', (_name, o) => {
+    expect(stamps(o)).toEqual({});
+  });
+
+  it('is the only source of the two times', () => {
     const read = (name: string) => readFileSync(resolve(__dirname, `../../supabase/functions/${name}/index.ts`), 'utf8');
-    expect(read('stripe-sync-transactions')).toContain('insertFailed ? null : transactionsCompleteAt(accountResults, finishedRefreshes)');
-    expect(read('stripe-refresh-balance')).not.toContain('transactions_synced_at');
+    expect(read('stripe-sync-transactions')).toContain('Object.assign(bankUpdate, transactionStamps({');
+    expect(read('stripe-refresh-balance')).not.toMatch(/transactions_(synced|stored)_at/);
   });
 });
 

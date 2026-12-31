@@ -1,7 +1,7 @@
 -- The rules of a clear bank transfer, one line pair for each rule. Invented data only.
 -- Design: docs/superpowers/specs/2026-12-31-auto-bank-transfers-design.md, sections 2 and 3.
 BEGIN;
-SELECT plan(72);
+SELECT plan(79);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('94000000-0000-0000-0000-000000000001', 'auto-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES
@@ -21,12 +21,12 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   (pg_temp.id('ac07'), pg_temp.id('a1'), '6100', 'Repairs', 'expense', 'operating_expenses', 'debit'),
   (pg_temp.id('bc01'), pg_temp.id('b1'), '1021', 'Other Checking', 'asset', 'cash', 'debit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
-INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id, status, transactions_synced_at) VALUES
-  (pg_temp.id('c1'), pg_temp.id('a1'), 'fa_94_1', 'Test Bank', '0001', pg_temp.id('ac01'), 'connected', now()),
-  (pg_temp.id('c2'), pg_temp.id('a1'), 'fa_94_2', 'Test Bank', '0002', pg_temp.id('ac02'), 'connected', now()),
-  (pg_temp.id('c3'), pg_temp.id('a1'), 'fa_94_3', 'Test Bank', '0003', pg_temp.id('ac03'), 'connected', now()),
-  (pg_temp.id('c4'), pg_temp.id('a1'), 'fa_94_4', 'Test Bank', '0004', NULL, 'connected', now()),
-  (pg_temp.id('c9'), pg_temp.id('b1'), 'fa_94_9', 'Test Bank', '0009', pg_temp.id('bc01'), 'connected', now());
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id, status, transactions_synced_at, transactions_stored_at) VALUES
+  (pg_temp.id('c1'), pg_temp.id('a1'), 'fa_94_1', 'Test Bank', '0001', pg_temp.id('ac01'), 'connected', now(), now()),
+  (pg_temp.id('c2'), pg_temp.id('a1'), 'fa_94_2', 'Test Bank', '0002', pg_temp.id('ac02'), 'connected', now(), now()),
+  (pg_temp.id('c3'), pg_temp.id('a1'), 'fa_94_3', 'Test Bank', '0003', pg_temp.id('ac03'), 'connected', now(), now()),
+  (pg_temp.id('c4'), pg_temp.id('a1'), 'fa_94_4', 'Test Bank', '0004', NULL, 'connected', now(), now()),
+  (pg_temp.id('c9'), pg_temp.id('b1'), 'fa_94_9', 'Test Bank', '0009', pg_temp.id('bc01'), 'connected', now(), now());
 INSERT INTO fiscal_periods (restaurant_id, period_start, period_end, is_closed, closed_at) VALUES
   (pg_temp.id('a1'), '2026-01-01', '2026-01-31', true, now());
 
@@ -188,6 +188,16 @@ SELECT pg_temp.pair(170); SELECT accept_bank_transfer(pg_temp.id('1701'), pg_tem
 SELECT undo_bank_transfer(pg_temp.id('1701'), 'test');
 SELECT is((SELECT bool_or(automation_hold) FROM bank_transactions WHERE id IN (pg_temp.id('1701'), pg_temp.id('1702'))), false, 'an undo with no user sets no hold');
 SELECT ok(NOT pg_temp.clear(170), 'an undone transfer stays, also with no hold');
+SELECT pg_temp.pair(172); SELECT accept_bank_transfer(pg_temp.id('1721'), pg_temp.id('1722'));
+SELECT undo_bank_transfer(pg_temp.id('1721'), 'test');
+UPDATE bank_transactions SET transfer_undone = false WHERE id IN (pg_temp.id('1721'), pg_temp.id('1722'));
+SELECT ok(NOT pg_temp.clear(172), 'a transfer that was undone before this release stays, with no mark');
+-- one line of the undone transfer gets a new partner
+SELECT is((SELECT count(*)::int FROM bank_transactions WHERE transfer_undone AND id IN (pg_temp.id('1701'), pg_temp.id('1702'))), 2, 'an undo marks both lines');
+SELECT is((SELECT count(*)::int FROM bank_transactions WHERE transfer_undone AND amount IN (100, -100, 155, -155)), 0, 'no other line has the mark');
+UPDATE bank_transactions SET excluded_reason = 'duplicate' WHERE id = pg_temp.id('1701');
+SELECT pg_temp.line('1703', 'c1', -170);
+SELECT ok(NOT pg_temp.clear(170), 'the inflow of an undone transfer stays, also with a new outflow');
 SELECT pg_temp.pair(171);
 SELECT set_config('request.jwt.claims', '{"sub":"94000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 SELECT accept_bank_transfer(pg_temp.id('1711'), pg_temp.id('1712'));
@@ -201,6 +211,14 @@ UPDATE bank_transactions SET created_at = now() - interval '1 hour' WHERE id = p
 SELECT ok(pg_temp.clear(180), 'each bank had a sync after the line');
 UPDATE connected_banks SET transactions_synced_at = now() - interval '2 hours' WHERE id IN (pg_temp.id('c1'), pg_temp.id('c2'));
 SELECT ok(pg_temp.clear(180), 'the refresh of the two banks of the pair ends before their lines come');
+UPDATE connected_banks SET transactions_stored_at = now() - interval '2 hours' WHERE id = pg_temp.id('c1');
+SELECT ok(pg_temp.clear(180), 'a bank of the pair needs a full sync after its own line only');
+UPDATE connected_banks SET transactions_stored_at = now() - interval '2 hours' WHERE id = pg_temp.id('c2');
+SELECT ok(NOT pg_temp.clear(180), 'the pair waits while the sync still stores lines of the bank of the inflow');
+UPDATE connected_banks SET transactions_stored_at = now() WHERE id = pg_temp.id('c2');
+UPDATE connected_banks SET transactions_stored_at = NULL WHERE id = pg_temp.id('c1');
+SELECT ok(NOT pg_temp.clear(180), 'the pair waits for a full sync of the bank of the outflow');
+UPDATE connected_banks SET transactions_stored_at = now() WHERE id = pg_temp.id('c1');
 UPDATE connected_banks SET transactions_synced_at = now() - interval '2 hours' WHERE id = pg_temp.id('c3');
 SELECT ok(NOT pg_temp.clear(180), 'the pair waits for a bank that did not sync yet');
 UPDATE connected_banks SET last_sync_at = now() WHERE id = pg_temp.id('c3');

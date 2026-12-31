@@ -1672,6 +1672,7 @@ export type Database = {
           transfer_check_pending: boolean
           transfer_counter_bank_id: string | null
           transfer_pair_id: string | null
+          transfer_undone: boolean
           updated_at: string
         }
         Insert: {
@@ -1718,6 +1719,7 @@ export type Database = {
           transfer_check_pending?: boolean
           transfer_counter_bank_id?: string | null
           transfer_pair_id?: string | null
+          transfer_undone?: boolean
           updated_at?: string
         }
         Update: {
@@ -1764,6 +1766,7 @@ export type Database = {
           transfer_check_pending?: boolean
           transfer_counter_bank_id?: string | null
           transfer_pair_id?: string | null
+          transfer_undone?: boolean
           updated_at?: string
         }
         Relationships: [
@@ -2738,6 +2741,7 @@ export type Database = {
           status: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
           sync_error: string | null
+          transactions_stored_at: string | null
           transactions_synced_at: string | null
           updated_at: string
         }
@@ -2757,6 +2761,7 @@ export type Database = {
           status?: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
           sync_error?: string | null
+          transactions_stored_at?: string | null
           transactions_synced_at?: string | null
           updated_at?: string
         }
@@ -2776,6 +2781,7 @@ export type Database = {
           status?: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id?: string
           sync_error?: string | null
+          transactions_stored_at?: string | null
           transactions_synced_at?: string | null
           updated_at?: string
         }
@@ -15244,9 +15250,8 @@ export type Database = {
       }
       banks_synced_after: {
         Args: {
-          p_own_bank_ids: string[]
-          p_restaurant_id: string
-          p_since: string
+          p_in: Database["public"]["Tables"]["bank_transactions"]["Row"]
+          p_out: Database["public"]["Tables"]["bank_transactions"]["Row"]
         }
         Returns: boolean
       }

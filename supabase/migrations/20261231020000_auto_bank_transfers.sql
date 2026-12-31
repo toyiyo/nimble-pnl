@@ -49,9 +49,30 @@ CREATE TABLE public.bank_automation_settings (
 COMMENT ON TABLE public.bank_automation_settings IS 'No row means that each setting is on.';
 
 -- last_sync_at is not sufficient: a refresh of the balance also writes it.
-ALTER TABLE public.connected_banks ADD COLUMN transactions_synced_at timestamptz;
+-- Only stripe-sync-transactions writes these two columns.
+ALTER TABLE public.connected_banks
+  ADD COLUMN transactions_synced_at timestamptz,
+  ADD COLUMN transactions_stored_at timestamptz;
 COMMENT ON COLUMN public.connected_banks.transactions_synced_at IS
-  'The app has the transactions of each account of this bank up to this time: the oldest finished refresh of Stripe. Only stripe-sync-transactions writes it.';
+  'The app has the transactions of each account of this bank up to this time: the oldest finished refresh of Stripe.';
+COMMENT ON COLUMN public.connected_banks.transactions_stored_at IS
+  'The end of the last sync that stored each transaction of each account of this bank.';
+
+-- An entry of a transfer names one line only, and an undo clears the pair. This
+-- mark stays on both lines, also after an undo by a caller with no user.
+ALTER TABLE public.bank_transactions ADD COLUMN transfer_undone boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN public.bank_transactions.transfer_undone IS
+  'A recorded transfer of this line was undone. The job for clear transfers leaves the line to a person.';
+CREATE FUNCTION public.bank_transactions_mark_undone_transfer()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  NEW.transfer_undone := true;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER bank_transactions_mark_undone_transfer
+  BEFORE UPDATE OF is_transfer ON public.bank_transactions
+  FOR EACH ROW WHEN (OLD.is_transfer AND OLD.is_categorized AND NOT NEW.is_transfer)
+  EXECUTE FUNCTION public.bank_transactions_mark_undone_transfer();
 
 -- No policy: the app reads and writes through the functions below.
 ALTER TABLE public.auto_bank_transfers ENABLE ROW LEVEL SECURITY;
@@ -82,7 +103,7 @@ CREATE FUNCTION public.bank_line_can_auto_transfer(p_line public.bank_transactio
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT bank_text_names_transfer(p_line.description)
      AND p_line.status = 'posted' AND COALESCE(p_line.raw_data->>'status', 'posted') = 'posted'
-     AND p_line.category_id IS NULL AND NOT p_line.automation_hold
+     AND p_line.category_id IS NULL AND NOT p_line.automation_hold AND NOT p_line.transfer_undone
      -- A cancel or a new amount of the bank can wait for a person.
      AND NOT EXISTS (SELECT 1 FROM bank_feed_changes c WHERE c.bank_transaction_id = p_line.id)
      AND NOT EXISTS (SELECT 1 FROM pending_outflows o WHERE o.linked_bank_transaction_id = p_line.id)
@@ -93,7 +114,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
      AND NOT EXISTS (SELECT 1 FROM deposit_match_links m WHERE m.bank_transaction_id = p_line.id AND m.state = 'confirmed')
      AND NOT EXISTS (SELECT 1 FROM card_deposit_paid_days m WHERE m.bank_transaction_id = p_line.id)
      AND NOT EXISTS (SELECT 1 FROM bank_reconciliation_lines m WHERE m.bank_transaction_id = p_line.id AND m.state = 'cleared')
-     -- An undo by a caller with no user sets no hold.
+     -- The outflow of a transfer that was undone before this release has no mark.
      AND NOT EXISTS (
        SELECT 1 FROM journal_entries e
        WHERE e.restaurant_id = p_line.restaurant_id AND e.reference_type = 'bank_transfer' AND e.reference_id = p_line.id)
@@ -102,17 +123,21 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
      AND find_waiting_transfer(p_line) IS NULL;
 $$;
 
--- True when each other bank finished a refresh after the line came. Before that,
--- the true other side can be in a bank that did not sync yet. The two banks of the
--- pair do not count: a refresh always ends before its lines come. After 12 hours the
--- answer is true: a bank that does not sync must not stop the job.
-CREATE FUNCTION public.banks_synced_after(p_restaurant_id uuid, p_since timestamptz, p_own_bank_ids uuid[])
+-- True when no other line for this pair can still be on its way:
+--   each bank of the pair stored all lines of the sync that brought its line.
+--   each other bank finished a refresh after the two lines came.
+-- After 12 hours the answer is true: a bank that does not sync must not stop the
+-- job. A file import has no sync.
+CREATE FUNCTION public.banks_synced_after(p_out public.bank_transactions, p_in public.bank_transactions)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT p_since < now() - interval '12 hours' OR NOT EXISTS (
+  SELECT greatest(p_out.created_at, p_in.created_at) < now() - interval '12 hours' OR NOT EXISTS (
     SELECT 1 FROM connected_banks b
-    WHERE b.restaurant_id = p_restaurant_id AND b.status <> 'disconnected' AND b.id <> ALL (p_own_bank_ids)
+    WHERE b.restaurant_id = p_out.restaurant_id AND b.status <> 'disconnected'
       AND b.stripe_financial_account_id NOT LIKE 'manual%'
-      AND (b.transactions_synced_at IS NULL OR b.transactions_synced_at < p_since));
+      AND NOT COALESCE(CASE b.id
+        WHEN p_out.connected_bank_id THEN b.transactions_stored_at >= p_out.created_at
+        WHEN p_in.connected_bank_id THEN b.transactions_stored_at >= p_in.created_at
+        ELSE b.transactions_synced_at >= greatest(p_out.created_at, p_in.created_at) END, false));
 $$;
 
 -- The one definition of a clear pair. suggest_bank_transfers gives the pairs of
@@ -144,7 +169,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   JOIN chart_of_accounts ia ON ia.id = ib.ledger_account_id AND ia.is_active
   WHERE NOT EXISTS (SELECT 1 FROM fiscal_periods f WHERE f.restaurant_id = p_restaurant_id AND f.is_closed
                       AND p.day BETWEEN f.period_start AND f.period_end)
-    AND banks_synced_after(p_restaurant_id, greatest(o.created_at, i.created_at), ARRAY[ob.id, ib.id])
+    AND banks_synced_after(o, i)
     AND bank_line_can_auto_transfer(o) AND bank_line_can_auto_transfer(i)
     AND NOT EXISTS (
       SELECT 1 FROM bank_transactions t JOIN connected_banks tb ON tb.id = t.connected_bank_id
@@ -449,7 +474,7 @@ DECLARE f regprocedure;
 BEGIN
   FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
-             'bank_text_names_transfer', 'bank_line_can_auto_transfer', 'banks_synced_after', 'clear_bank_transfers',
+             'bank_transactions_mark_undone_transfer', 'bank_text_names_transfer', 'bank_line_can_auto_transfer', 'banks_synced_after', 'clear_bank_transfers',
              'add_auto_transfer_proposal', 'record_clear_bank_transfers', 'auto_bank_transfer_restaurants',
              'run_auto_bank_transfers', 'auto_bank_transfers_health', 'auto_bank_transfers_gate_report')
   LOOP

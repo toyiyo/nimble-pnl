@@ -4117,12 +4117,12 @@
 
 ### [2026-12-31] TLA+ found an undo that no hold protects
 - **Mistake:** The design used `automation_hold` and the row of the job to stop a second record after an undo. A caller with no user can undo a transfer that a person recorded by hand. Then neither one exists.
-- **Correction:** The job also refuses a line with a reversed `bank_transfer` entry (`CheckReversed` in `LedgerAutoTransfers.tla`).
+- **Correction:** The job also refuses a line with a reversed `bank_transfer` entry (`CheckReversed` in `LedgerAutoTransfers.tla`). The entry names the outflow only, so a trigger marks both lines (`transfer_undone`).
 - **Rule:** For "do not do this again after an undo", list each writer that can undo, and each writer that can make the first record. Model all pairs.
 
 ### [2026-12-31] A sync time can say more than it knows
 - **Mistake:** The first rule waited for `last_sync_at`. `stripe-refresh-balance` also writes this column. The sync also writes it when a refresh is pending or when an insert fails.
-- **Correction:** `transactions_synced_at` has one writer. It holds the time of the oldest finished refresh, not the time of the run. A failed insert stops it.
+- **Correction:** `transactions_synced_at` has one writer. It holds the time of the oldest finished refresh, not the time of the run. A failed insert or a deferred re-key stops it. `transactions_stored_at` tells when the sync stored all lines, because the sync stores them one by one.
 - **Rule:** Before a money rule reads a time stamp, find each writer of the column and each path that writes it after a partial failure.
 
 ### [2026-12-31] A test that counts all restaurants fails after a race script or an E2E run

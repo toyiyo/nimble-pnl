@@ -90,6 +90,11 @@ describe('the command', () => {
     expect(result).toMatchObject({ step: 'record', restaurant_id: null, records: 12, health_percent: 100 });
   });
 
+  it('writes the restaurant of a record of one restaurant', () => {
+    expect(runCommand('record', { ...good, restaurant_id: FIRST })).toMatchObject({ status: 0 });
+    expect(JSON.parse(readFileSync(output('record'), 'utf8'))).toMatchObject({ step: 'record', restaurant_id: FIRST });
+  });
+
   it('exits 1 for wrong: 1', () => {
     const { status, text } = runCommand('record', { ...good, wrong: 1 });
     expect(status).toBe(1);
@@ -97,11 +102,11 @@ describe('the command', () => {
   });
 
   it.each([
-    ['record', { ...good, restaurant_id: FIRST }, 'restaurant_id must be null for step record'],
+    ['record', { ...good, restaurant_id: '' }, 'restaurant_id must be null or an id for step record'],
     ['demo', { ...good, mode: 'on' }, 'restaurant_id must be an id for step demo'],
     ['first', { ...good, mode: 'on' }, 'restaurant_id must be an id for step first'],
     ['record', { ...good, mode: undefined }, 'mode must be "record" for step record, not undefined'],
-    ['record', { ...good, restaurant_id: undefined }, 'restaurant_id must be null for step record'],
+    ['record', { ...good, restaurant_id: undefined }, 'restaurant_id must be null or an id for step record'],
     ['replay', { ...good, mode: 'replay', restaurant_id: undefined }, 'restaurant_id must be null for step replay'],
     ['replay', { ...good, mode: 'replay', restaurant_id: FIRST }, 'restaurant_id must be null for step replay'],
     ['record', { ...good, health_percent: undefined }, 'health_percent is missing or has the wrong type'],

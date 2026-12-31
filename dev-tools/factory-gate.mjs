@@ -164,15 +164,17 @@ const OBJECT_NAME = (() => {
   );
 })();
 
-const MODE_CHANGE_START =
-  "insert into public . feature_releases ( feature_key , restaurant_id , mode ) values ( '([a-z0-9_]+)' , ";
+const MODE_CHANGE_START = 'insert into public . feature_releases ( feature_key , restaurant_id , mode ) ';
 const MODE_CHANGE_END = ' do update set mode = excluded . mode , updated_at = now ( )';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const ALL_RESTAURANTS_CHANGE = modeChangeRegex(
-  "null , '(off|record|on)' ) on conflict ( feature_key ) where restaurant_id is null",
+  "values ( '([a-z0-9_]+)' , null , '(off|record|on)' ) on conflict ( feature_key ) where restaurant_id is null",
 );
+// A new database has no restaurants, and the row has a foreign key. VALUES fails
+// there, and each later migration with it. This form writes no row.
 const ONE_RESTAURANT_CHANGE = modeChangeRegex(
-  `'(${UUID})' , '(off|record|on)' ) on conflict ( feature_key , restaurant_id )`,
+  `select '([a-z0-9_]+)' , id , '(off|record|on)' from public . restaurants where id = '(${UUID})' ` +
+    'on conflict ( feature_key , restaurant_id )',
 );
 
 /** In the template, a parenthesis with a space at each side is SQL text. */
@@ -441,7 +443,7 @@ function readModeChange(tokens) {
   const all = ALL_RESTAURANTS_CHANGE.exec(text);
   if (all) return { feature: all[1], restaurantId: null, mode: all[2] };
   const one = ONE_RESTAURANT_CHANGE.exec(text);
-  if (one) return { feature: one[1], restaurantId: one[2], mode: one[3] };
+  if (one) return { feature: one[1], restaurantId: one[3], mode: one[2] };
   return null;
 }
 
@@ -752,6 +754,56 @@ function checkRollback(releasePath, mode, { readBase, readHead, now }) {
   return [rollbackProblem(releasePath, base, now)];
 }
 
+/**
+ * The scope of the record: the id of the first restaurant, or null for all
+ * restaurants. Without it, the proof of one restaurant could hide the wrong
+ * records of the others.
+ */
+const recordScope = (release) => release?.record_restaurant ?? null;
+
+/**
+ * A record of one restaurant runs in the first restaurant, and the release file
+ * of the PR must show it. The PR that starts the record can add this file.
+ * `checkReleaseFile` keeps the ids of the base.
+ */
+function checkRecordStart(releasePath, restaurantId, { readHead }) {
+  const text = readHead(releasePath);
+  const head = parseObject(text);
+  if (restaurantId === null) {
+    if (recordScope(head) === null) return [];
+    return [`${releasePath}: a record of all restaurants must have no "record_restaurant"`];
+  }
+  if (readRestaurants(text)?.first !== restaurantId) {
+    return [`${releasePath}: the restaurant ${restaurantId} is not the first restaurant of the release file`];
+  }
+  if (head.step === 'record' && head.started_at === null && recordScope(head) === restaurantId) return [];
+  return [
+    `${releasePath}: a PR that starts the record of one restaurant must write "step": "record", "started_at": null and its id in "record_restaurant"`,
+  ];
+}
+
+/**
+ * A record with another scope is a new record. Thus the step starts again, and the
+ * history keeps the start of the old record: `checkNewStarts` then refuses this
+ * start for the new one. A PR that sets the mode `off` can keep a bad scope of the
+ * base, or correct it to null.
+ */
+function checkRecordScope(path, base, head, isOff = false) {
+  const scope = recordScope(head);
+  if (isOff && (scope === null || isSameValue(scope, recordScope(base)))) return [];
+  if (scope !== null && scope !== head.restaurants?.first) {
+    return [`${path}: record_restaurant must be null or the id of the first restaurant`];
+  }
+  if (base === null || scope === recordScope(base)) return [];
+  if (head?.step !== 'record' || head.started_at !== null) {
+    return [`${path}: a PR that changes record_restaurant must write "step": "record" and "started_at": null`];
+  }
+  if (base.step !== 'record' || !isTime(base.started_at)) return [];
+  const old = historyOf(head).at(-1);
+  const isKept = historyOf(head).length > historyOf(base).length && old?.step === 'record' && isSameTime(old.started_at, base.started_at);
+  return isKept ? [] : [`${path}: a PR that changes record_restaurant must add the old record at the end of the history`];
+}
+
 function checkModeChange(change, context) {
   const { readBase, readHead, now } = context;
   const releasePath = `${RELEASES}${change.feature}.json`;
@@ -760,7 +812,12 @@ function checkModeChange(change, context) {
     const problems = checkDemoRestaurant(releasePath, restaurants.demo);
     if (problems.length > 0) return problems;
   }
-  if (change.mode !== 'on') return change.restaurantId === null ? checkRollback(releasePath, change.mode, context) : [];
+  if (change.mode !== 'on') {
+    return [
+      ...(change.restaurantId === null ? checkRollback(releasePath, change.mode, context) : []),
+      ...(change.mode === 'record' ? checkRecordStart(releasePath, change.restaurantId, context) : []),
+    ];
+  }
   if (!restaurants) return [`${releasePath}: the base has no release file with a demo and a first restaurant`];
   const steps = stepsBefore(change, restaurants);
   if (!steps) return [`${releasePath}: the base does not name the restaurant ${change.restaurantId}`];
@@ -777,7 +834,7 @@ function checkModeChange(change, context) {
     ];
   }
 
-  const restaurantOfStep = { record: null, ...restaurants };
+  const restaurantOfStep = { ...restaurants, record: recordScope(base) };
   return steps.flatMap((step) => {
     const gatePath = `${GATES}${change.feature}/${step}.json`;
     const text = readHead(gatePath);
@@ -883,7 +940,12 @@ function checkNewReleaseFile(path, { readHead, now }) {
   const release = parseObject(readHead(path));
   const demo = release?.restaurants?.demo;
   if (!isString(demo)) return [`${path}: the gate cannot read the demo restaurant`];
-  return [...checkDemoRestaurant(path, demo), ...checkEndOfAll(path, release, now), ...checkValues(path, null, release, now, false)];
+  return [
+    ...checkDemoRestaurant(path, demo),
+    ...checkRecordScope(path, null, release),
+    ...checkEndOfAll(path, release, now),
+    ...checkValues(path, null, release, now, false),
+  ];
 }
 
 /** The end of `all` shows which proof is old. Thus it must be correct. */
@@ -1062,7 +1124,12 @@ function checkReleaseFile(file, context) {
       const base = readRestaurants(baseText);
       const head = readRestaurants(headText);
       if (base && head && base.demo === head.demo && base.first === head.first) {
-        return checkReleaseStep(path, parseObject(baseText), parseObject(headText), now, setsModeOff(path, context));
+        const [baseRelease, headRelease] = [parseObject(baseText), parseObject(headText)];
+        const isOff = setsModeOff(path, context);
+        return [
+          ...checkRecordScope(path, baseRelease, headRelease, isOff),
+          ...checkReleaseStep(path, baseRelease, headRelease, now, isOff),
+        ];
       }
       return [`${path}: a PR cannot change the demo or the first restaurant`];
     });

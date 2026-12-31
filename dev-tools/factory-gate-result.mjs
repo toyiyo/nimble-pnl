@@ -10,7 +10,8 @@
  *       The columns mode and restaurant_id show which rows the query read. The
  *       tool compares them with the step:
  *         replay  mode "replay"  restaurant_id null
- *         record  mode "record"  restaurant_id null
+ *         record  mode "record"  restaurant_id null, or the id when the record
+ *                                runs in one restaurant
  *         demo    mode "on"      restaurant_id is an id
  *         first   mode "on"      restaurant_id is an id
  *     - health_percent: the value of the health metric in Grafana, 0 to 100.
@@ -36,10 +37,10 @@ import { checkGateResult } from './factory-gate.mjs';
 import { chdirToRepoRoot, runCli } from './lint-git.mjs';
 
 const USAGE = 'Usage: node dev-tools/factory-gate-result.mjs --step <replay|record|demo|first> --counts <file> [--feature <key>]';
-/** The mode of the counts of each step, and if they are of one restaurant. */
+/** The mode of the counts of each step, and if they are of one restaurant. A record permits both. */
 const SOURCES = {
   replay: { mode: 'replay', hasRestaurant: false },
-  record: { mode: 'record', hasRestaurant: false },
+  record: { mode: 'record', hasRestaurant: null },
   demo: { mode: 'on', hasRestaurant: true },
   first: { mode: 'on', hasRestaurant: true },
 };
@@ -97,10 +98,12 @@ function findSourceProblems(step, counts) {
     problems.push(`mode must be "${mode}" for step ${step}, not ${JSON.stringify(counts.mode)}`);
   }
   const { restaurant_id: id } = counts;
-  if (hasRestaurant && (typeof id !== 'string' || id === '')) {
-    problems.push(`restaurant_id must be an id for step ${step}`);
+  const isId = typeof id === 'string' && id !== '';
+  if (hasRestaurant === true && !isId) problems.push(`restaurant_id must be an id for step ${step}`);
+  if (hasRestaurant === false && id !== null) problems.push(`restaurant_id must be null for step ${step}`);
+  if (hasRestaurant === null && id !== null && !isId) {
+    problems.push(`restaurant_id must be null or an id for step ${step}`);
   }
-  if (!hasRestaurant && id !== null) problems.push(`restaurant_id must be null for step ${step}`);
   return problems;
 }
 

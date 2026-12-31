@@ -9,6 +9,7 @@ A release file shows the present step of one feature. The name is
 | `step` | `replay`, `record`, `demo`, `first`, `all` or `done`. |
 | `started_at` | The time when the present step started. ISO 8601, or `null`. |
 | `restaurants` | The ids of the demo restaurant and of the first restaurant. |
+| `record_restaurant` | Where the record runs: the id of the first restaurant, or `null` for all restaurants. Not necessary for all restaurants. |
 | `history` | The earlier steps: `step`, `started_at`, `ended_at`, `result`. |
 
 Write ids only. The repository is public. Do not write a name or an email.
@@ -52,6 +53,36 @@ A PR that changes `step` must add the old step at the end of `history`, with the
 PR cannot make it earlier. A PR can correct a value that is not a time or is
 later than now.
 
+## The statement for one restaurant
+
+Use this form for each mode of one restaurant. The gate check refuses each other
+form.
+
+```sql
+INSERT INTO public.feature_releases (feature_key, restaurant_id, mode)
+SELECT 'punch_reminders', id, 'record' FROM public.restaurants WHERE id = '<restaurant id>'
+ON CONFLICT (feature_key, restaurant_id)
+DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();
+```
+
+Do not use `VALUES` with an id. The row has a foreign key, and a new database (CI,
+a preview, a local one) has no restaurants. The migration then fails there, and
+each later migration with it. The form above writes no row there. It also writes no
+row for a wrong id, so always read `mode_since` after the deploy.
+
+For `on`, the id must be `demo` or `first` of the release file in the base.
+
+For `record`, the id must be `first`. The same PR writes `step: "record"`,
+`started_at: null` and the id in `record_restaurant`. It can add the release file.
+A PR that changes `record_restaurant` later must start the step `record` again, and
+add the old record at the end of `history`. For a change from all restaurants to one,
+set the null row to `off` in the same PR. The gate cannot read the database, so the
+reviewer must check this.
+
+A change to `on` accepts a `record.json` only when its `restaurant_id` is the
+`record_restaurant` of the base. Thus a good result of one restaurant cannot hide a
+wrong record of another one.
+
 ## The rule for `started_at`
 
 1. The PR that changes the mode writes the new step with `started_at: null`.
@@ -94,7 +125,7 @@ DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();
 ```
 
 A restaurant with its own row keeps its mode. For that restaurant, use the
-statement with its id and `ON CONFLICT (feature_key, restaurant_id)`.
+statement for one restaurant.
 
 The rollback PR also sets `started_at` to `null` in the release file. A gate
 then cannot count evidence from before the rollback.
@@ -146,7 +177,12 @@ Authorization: Bearer <FACTORY_REPORT_SECRET>
 | `feature` | `punch_reminders` or `auto_bank_transfers`. With no value, it is `punch_reminders`. |
 | `step` | `record`, `demo`, `first` or `all`. |
 | `window_start`, `window_end` | ISO 8601 with `Z` or an offset. |
-| `restaurant_id` | Necessary for `demo` and `first`. Not permitted for `record` and `all`. |
+| `restaurant_id` | Necessary for `demo` and `first`. Not permitted for `all`. For `record`, give it when the record runs in one restaurant. |
+
+For `record` with no `restaurant_id`, `mode_since` is the time of the row for all
+restaurants. The counts are of all restaurants with a record. If `mode_since` is
+`null`, do not use the counts. With an id, the counts and `mode_since` are of that
+restaurant only. `mode_since` is `null` when the restaurant has no row of its own.
 
 The step `all` counts the reminders of all restaurants in the mode `on`. Its
 `mode_since` is the time of the row for all restaurants. The daily check uses this

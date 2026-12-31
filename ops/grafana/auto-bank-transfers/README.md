@@ -13,7 +13,9 @@ Run the `gcx` commands from the root of the repository.
 
 ## 1. Check (by hand in the Grafana UI)
 
-The check API refused our tools. Thus the owner makes the check.
+The owner makes the check. The Grafana connector can read it:
+`gcx synthetic-monitoring checks list` and `get` work, but `create` needs a file.
+The connector cannot give one.
 
 **Warning:** get HTTP 200 from the target before you start. A check of an
 endpoint that is not deployed fails immediately.
@@ -112,9 +114,9 @@ gcx resources delete alertrules/auto-bank-transfers-health-proof
 
 ## Read `health_percent` for the factory gate
 
-The gate (`dev-tools/factory-gate-result.mjs`) takes `health_percent`, 0 to 100.
+The gate (`feature_gate`) takes `health_percent`, 0 to 100.
 Run this instant query on `grafanacloud-prom` at the time `window_end` of the
-report. Replace `24h` with `window_end` minus `window_start`.
+report endpoint. Replace `24h` with `window_end` minus `window_start`.
 
 ```promql
 100 * sum(increase(probe_all_success_sum{job="auto-bank-transfers-health"}[24h]))

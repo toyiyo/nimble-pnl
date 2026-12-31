@@ -22,7 +22,7 @@ import type { TimePunch } from '@/types/timeTracking';
  *   - Truncated to oldest 1000 → all Jul 22 punches dropped → Jul 22 = $0.
  */
 
-const RESTAURANT = '7c0c76e3-e770-401b-a2a9-c1edd407efed';
+const RESTAURANT = '11111111-1111-4111-8111-111111111111';
 const PG_DEFAULT_MAX_ROWS = 1000;
 
 const EMP_IDS = [

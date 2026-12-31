@@ -1,7 +1,4 @@
--- Factory release, step `record`: the first restaurant writes its records of clear
--- bank transfers, and makes no transfer. No other restaurant changes.
--- Rollback: a new migration with the same statement and the mode 'off'.
-INSERT INTO public.feature_releases (feature_key, restaurant_id, mode)
-SELECT 'auto_bank_transfers', id, 'record' FROM public.restaurants WHERE id = '7c0c76e3-e770-401b-a2a9-c1edd407efed'
-ON CONFLICT (feature_key, restaurant_id)
-DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();
+-- This migration has no effect. It once set the mode of one restaurant of one install.
+-- The file stays, because the installs that ran it keep its number in their history.
+-- Now each install keeps its modes in its own database: docs/FEATURE_RELEASES.md.
+SELECT 1;

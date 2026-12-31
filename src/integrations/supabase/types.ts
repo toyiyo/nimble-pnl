@@ -4227,28 +4227,114 @@ export type Database = {
           },
         ]
       }
+      feature_mode_log: {
+        Row: {
+          changed_at: string
+          feature_key: string
+          gate: Json | null
+          id: number
+          new_mode: string | null
+          old_mode: string | null
+          reason: string
+          restaurant_id: string | null
+          role: string | null
+        }
+        Insert: {
+          changed_at?: string
+          feature_key: string
+          gate?: Json | null
+          id?: never
+          new_mode?: string | null
+          old_mode?: string | null
+          reason: string
+          restaurant_id?: string | null
+          role?: string | null
+        }
+        Update: {
+          changed_at?: string
+          feature_key?: string
+          gate?: Json | null
+          id?: never
+          new_mode?: string | null
+          old_mode?: string | null
+          reason?: string
+          restaurant_id?: string | null
+          role?: string | null
+        }
+        Relationships: []
+      }
       feature_releases: {
         Row: {
           feature_key: string
           mode: string
           restaurant_id: string | null
+          stopped_by_product: boolean
           updated_at: string
         }
         Insert: {
           feature_key: string
           mode?: string
           restaurant_id?: string | null
+          stopped_by_product?: boolean
           updated_at?: string
         }
         Update: {
           feature_key?: string
           mode?: string
           restaurant_id?: string | null
+          stopped_by_product?: boolean
           updated_at?: string
         }
         Relationships: [
           {
             foreignKeyName: "feature_releases_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      feature_status: {
+        Row: {
+          feature_key: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          feature_key: string
+          status: string
+          updated_at?: string
+        }
+        Update: {
+          feature_key?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      feature_trials: {
+        Row: {
+          feature_key: string
+          restaurant_id: string
+          role: string
+          updated_at: string
+        }
+        Insert: {
+          feature_key: string
+          restaurant_id: string
+          role: string
+          updated_at?: string
+        }
+        Update: {
+          feature_key?: string
+          restaurant_id?: string
+          role?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feature_trials_restaurant_id_fkey"
             columns: ["restaurant_id"]
             isOneToOne: false
             referencedRelation: "restaurants"
@@ -16203,6 +16289,10 @@ export type Database = {
       fail:
         | { Args: never; Returns: string }
         | { Args: { "": string }; Returns: string }
+      feature_gate: {
+        Args: { p_evidence?: Json; p_key: string; p_step: string }
+        Returns: Json
+      }
       feature_release_mode: {
         Args: { p_key: string; p_restaurant_id: string }
         Returns: string
@@ -16288,6 +16378,7 @@ export type Database = {
         Returns: undefined
       }
       focus_slug: { Args: { p_text: string }; Returns: string }
+      follow_feature_for_all: { Args: { p_key: string }; Returns: undefined }
       fulltext_product_search: {
         Args: {
           p_limit?: number
@@ -18346,6 +18437,7 @@ export type Database = {
         Args: { p_from: string; p_method: string; p_to: string }
         Returns: number
       }
+      lock_feature_modes: { Args: { p_key: string }; Returns: undefined }
       lock_proposal_partner: {
         Args: {
           p_proposal: Database["public"]["Tables"]["bank_transaction_proposals"]["Row"]
@@ -19340,6 +19432,7 @@ export type Database = {
         }
         Returns: Json
       }
+      release_feature_to_all: { Args: { p_key: string }; Returns: undefined }
       reopen_fiscal_month: {
         Args: { p_month: string; p_reason: string; p_restaurant_id: string }
         Returns: Json
@@ -19864,6 +19957,20 @@ export type Database = {
         Args: { p_account: string; p_id: string; p_routing: string }
         Returns: undefined
       }
+      set_feature_mode: {
+        Args: {
+          p_evidence?: Json
+          p_key: string
+          p_mode: string
+          p_reason: string
+          p_restaurant_id: string
+        }
+        Returns: Json
+      }
+      set_feature_trial: {
+        Args: { p_key: string; p_restaurant_id: string; p_role: string }
+        Returns: undefined
+      }
       set_monthly_entries_auto: {
         Args: { p_from_month: string; p_restaurant_id: string }
         Returns: undefined
@@ -20031,6 +20138,7 @@ export type Database = {
         Args: { p_last_month: string; p_schedule_id: string }
         Returns: undefined
       }
+      stop_feature_for_all: { Args: { p_key: string }; Returns: undefined }
       stop_transfer_clearing: {
         Args: { p_confirm?: boolean; p_restaurant_id: string }
         Returns: Json

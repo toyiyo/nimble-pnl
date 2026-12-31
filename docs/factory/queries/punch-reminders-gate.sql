@@ -19,7 +19,6 @@
 -- example '2027-01-01T15:00:00Z', '2027-01-02T15:00:00Z', NULL and 'record'.
 --
 -- MODE: the output has the values of $4 and $3 as mode and restaurant_id.
--- dev-tools/factory-gate-result.mjs compares them with the step.
 --
 -- WRONG and NOT KNOWN: see the top of punch-reminders-replay.sql. The time "at"
 -- is claimed_at here. The CTE "verdict" is the same text in the two files.

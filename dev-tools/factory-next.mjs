@@ -1,6 +1,6 @@
 /**
- * Tell a stopped factory run its next step. The plan, the SDD ledger, git and
- * the release file give the answer, so no memory of a chat is necessary.
+ * Tell a stopped factory run its next step. The plan, the SDD ledger and git
+ * give the answer, so no memory of a chat is necessary.
  *
  * Usage: node dev-tools/factory-next.mjs --plan <file> [--ledger <file>]
  *
@@ -11,10 +11,7 @@
  * `Factory-Plan: <plan path from the root>` and complete lines of the ledger.
  * The complete tasks are those of the ledger and those of the records.
  *
- * The release file of a plan is the `docs/factory/releases/<feature>.json`
- * path that the plan names.
- *
- * Exit: 0 the next step is printed, 1 git or the release file gives no answer
+ * Exit: 0 the next step is printed, 1 git gives no answer
  *       (for example, the run has no start commit and git has no origin/main),
  *       2 usage error, or a ledger of another plan.
  */
@@ -27,7 +24,6 @@ const USAGE = 'usage: factory-next.mjs --plan <file> [--ledger <file>]';
 
 const HEADER = /^# SDD ledger — plan: (.+)$/;
 const COMPLETE = /^Task (\d+): complete \(commits [0-9a-f]{7,40}\.\.([0-9a-f]{7,40}), (?:review clean|\d+ parked)\)/;
-const RELEASE_PATH = /docs\/factory\/releases\/[\w-]+\.json/;
 
 /** Task numbers of the plan. A heading inside a code fence is not a task. */
 function planTasks(plan) {
@@ -61,23 +57,9 @@ function openTask(plan, ledger, records) {
   return planTasks(plan).find((task) => !complete.has(task));
 }
 
-function releaseStep(releasePath, release) {
-  if (release?.step === 'done') {
-    return { kind: 'done', id: 'done', text: `All tasks are complete and ${releasePath} has the step done.` };
-  }
-  let id = 'missing';
-  let text = 'The plan names no release file. Add one before the release starts.';
-  if (release) {
-    id = release.step;
-    const start = release.started_at
-      ? `The step started at ${release.started_at}.`
-      : 'The step has no start time yet (started_at is null).';
-    text = `Continue the release step "${id}" of ${releasePath}. ${start}`;
-  } else if (releasePath) {
-    text = `The release file ${releasePath} is missing. Add it before the release starts.`;
-  }
-  return { kind: 'release', id, text: `All tasks are complete. ${text}` };
-}
+/** The database of the install has the state of the release, not git. */
+const RELEASE_TEXT =
+  'All tasks are complete. Read the release step of the feature with the report endpoint or feature_gate. See docs/FEATURE_RELEASES.md.';
 
 /**
  * The next step of a run.
@@ -86,12 +68,11 @@ function releaseStep(releasePath, release) {
  * @param {string} input.ledger text of the SDD ledger, empty if there is none
  * @param {{task: number}[]} [input.records] complete tasks from the records in git
  * @param {string[]} input.commits commits after the newest complete task
- * @param {{step: string, started_at: string | null} | null} input.release the release file
- * @returns {{kind: 'task' | 'check' | 'release' | 'done', id: string, text: string}}
+ * @returns {{kind: 'task' | 'check' | 'release', id: string, text: string}}
  */
-export function nextStep({ plan, ledger, records = [], commits, release }) {
+export function nextStep({ plan, ledger, records = [], commits }) {
   const task = openTask(plan, ledger, records);
-  if (task === undefined) return releaseStep(plan.match(RELEASE_PATH)?.[0], release);
+  if (task === undefined) return { kind: 'release', id: 'database', text: RELEASE_TEXT };
   const id = String(task);
   if (commits.length === 0) {
     return { kind: 'task', id, text: `Look at git status first. Then do Task ${id} of the plan.` };
@@ -171,14 +152,6 @@ function commitsAfter(starts) {
   return log.split('\n').filter(Boolean);
 }
 
-function readRelease(plan) {
-  const file = plan.match(RELEASE_PATH)?.[0];
-  if (!file || !existsSync(file)) return null;
-  const release = JSON.parse(readFileSync(file, 'utf8'));
-  if (typeof release?.step !== 'string') throw new Error(`${file} has no step`);
-  return release;
-}
-
 function readOptions(argv) {
   const options = { plan: { type: 'string' }, ledger: { type: 'string' } };
   try {
@@ -231,14 +204,12 @@ export function main(argv) {
       ledger: text,
       records,
       commits: open === undefined ? [] : commitsAfter(startCommits(plan, text, records)),
-      release: readRelease(plan),
     });
   } catch (error) {
     console.error(`factory-next: ${error.message.split('\n')[0]}`);
     return 1;
   }
-  const subject = step.kind === 'done' ? '' : ` ${step.id}`;
-  console.log(`next: ${step.kind}${subject}\n${step.text}`);
+  console.log(`next: ${step.kind} ${step.id}\n${step.text}`);
   return 0;
 }
 

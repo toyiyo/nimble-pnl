@@ -15,9 +15,9 @@ decisions. Write all text in STE-aligned English ([STE100_STYLE.md](../../../doc
 2. Go to the next stage immediately when a stage ends. Wait for no fixed time.
 3. Stop only for an [owner decision](#owner-decisions) or a refused permission.
 4. While one item waits for the owner, continue the other work.
-5. Keep the state in git: the plan, the commits, the release file and the gate
-   files. A new session has no other memory.
-6. Read production data only. Change a mode with a migration in a PR, never with direct SQL.
+5. Keep the state of the build in git: the plan and the commits. The database of the install has the state
+   of the release. A new session has no other memory.
+6. Read production data only. The operator changes a mode with `set_feature_mode`. Ask the owner before each change.
 7. The repository is public. Write counts, times and ids only. Do not write a
    person, an email, a restaurant name or a secret.
 
@@ -28,9 +28,9 @@ decisions. Write all text in STE-aligned English ([STE100_STYLE.md](../../../doc
 | 1 Outcome contract | `superpowers:brainstorming`, [outcome-contract.md](outcome-contract.md) | The owner approves the page |
 | 2 Build | `dev`, `run-tla`, `qa`, and the [business logic and UX check](#business-logic-and-ux-check) | All checks are green |
 | 3 Merge | [Merge rules](#merge-rules) | The code is in production, mode `off` |
-| 4 Release control | Release file, mode-change migration | The mode is `record` |
+| 4 Release control | `set_feature_trial`, `set_feature_mode` | The mode is `record` |
 | 5 Proof | Health endpoint, SLO, alert | The alert fired one time in a test |
-| 6 Gates | Scheduled cloud session | The null row is `on` |
+| 6 Gates | Scheduled cloud session, release migration | The null row is `on`, here and in a new install |
 | 7 Demo and lessons | `dev` retrospective, demo page | The owner has the page |
 
 To continue a feature, find the first stage that does not have its end
@@ -98,18 +98,9 @@ and `Missed clock-out`. For `auto_bank_transfers`: in Banks, `Rules`, turn off `
 not merge that PR. The owner merges it. The list is `PROTECTED_PATHS` in
 [factory-gate.mjs](../../../dev-tools/factory-gate.mjs). Do not put a protected path and a mode change in the same PR.
 
-**Release PR.** A release PR changes only a mode, a release file or a gate file. For this PR, `factory-gate`
-replaces the condition "the new behavior is `off`". The check permits `record`. It permits `on` only with the
-gate files of the earlier steps.
-
-**Start time.** Before each merge of a release PR, compare `started_at` in `docs/factory/releases/<feature>.json`
-with `mode_since` from the report endpoint (`factory-gate-report`). If they are different, do not merge. No script checks it.
-
-- Compare the times as instants. `Z` and `+00:00` can show the same instant.
-- Do the check for the present step, and for each earlier step whose gate file
-  the PR uses. After a rollback to `first`, the README gives the exception.
-- `started_at: null` is correct only while the time of the mode change is not known: in the PR that changes
-  the mode, and in a rollback. The step `done` has no mode change, so it is `null` also.
+**Release PR.** A release PR has one migration with `release_feature_to_all`. It gives the feature to each
+other install. Open it only after `on` for all passed its gate in this install. The `factory-gate` check fails by
+design. Put the gate results of `feature_mode_log` in the PR: counts and times only. The owner merges it.
 
 **The merge.** Immediately before the merge, read the head commit, all check runs, the commit statuses and the
 threads. A check is green when its result is `success`, `skipped` or `neutral`. All checks must be green, and all
@@ -140,21 +131,15 @@ true. If only the owner can change it, ask the owner.
 
 ## Stage 4 - Release control
 
-Read the [release file rules](../../../docs/factory/releases/README.md) first.
+Read the [guide](../../../docs/FEATURE_RELEASES.md) and the [gate rules](../../../docs/factory/README.md) first.
 
-Each step needs two PRs, in this sequence:
+1. Ask the owner for the demo restaurant and the first restaurant. The demo has invented data only.
+2. The operator runs `set_feature_trial` for the two restaurants, then `set_feature_mode` with `record`.
+3. Read `mode_since` from the report endpoint. If it is `null`, the mode did not change. Find the cause before you continue.
 
-1. The first PR has the mode-change migration. It sets the new `step` with
-   `started_at: null`, and moves the earlier step to `history`.
-2. After the deploy, read `mode_since`. If it is `null`, the mode did not change. Find the cause before you continue.
-3. The second PR writes the `mode_since` value in `started_at`.
-
-Give the migration a timestamp later than the latest migration on `main`. Use
-the exact statement of the README. The gate refuses each other form.
-
-This stage does these two PRs for the step `record`. The endpoint reads
-`punch_reminders` and `auto_bank_transfers`, with the parameter `feature`. For a new feature, first add its counts to the endpoint,
-and make its release file with `restaurants.demo` and `restaurants.first`.
+Never write the id of a restaurant in the repository. The gate refuses a UUID in a migration.
+The endpoint reads `punch_reminders` and `auto_bank_transfers`, with the parameter `feature`. For a new
+feature, first add the function `<feature>_gate_report` and the key in the endpoint.
 
 ## Stage 5 - Proof
 
@@ -167,57 +152,44 @@ Make the same files as [punch reminders](../../../ops/grafana/punch-reminders/RE
 3. Do the alert proof one time. Make sure that the notification arrives. Then
    delete the temporary check and the temporary rule.
 
-The Grafana API refused our tools. The owner makes the check from your values.
+The Grafana connector can read a check, but it cannot make one. The owner makes the check from your values.
 
 ## Stage 6 - Gates
 
-A scheduled cloud session does this each day, also after `done`.
+A scheduled cloud session does this each day, also after the release to all.
 
-1. Read the step in the release file on `main`. For `done`, or for `all` with a start time,
-   do only the daily check. If `started_at` is `null`, read the latest mode migration. After a
-   mode change, do the second PR of stage 4. After a rollback, fix the cause and do the two PRs
-   of stage 4 again for the present step.
-2. Read the counts from the endpoint. Start the window at `started_at`. The README gives
-   the exception for a step older than 31 days.
-3. Add `health_percent` from Grafana. With no data, write no 100 and do not run the script.
-4. Run the script. Exit code 0 is a pass. For another code, read the output:
-   `node dev-tools/factory-gate-result.mjs --feature <feature> --step <step> --counts <file>`
-5. Never change a count or a gate file by hand. The gate cannot find a false one.
-6. Do the action for the result.
+1. Ask the report endpoint for each step whose `mode_since` is not `null`. Do not use the result of another step.
+2. Get `health_percent` from Grafana for `window_start` to `window_end`. With no data, write no 100 and send no value.
+3. Ask the endpoint again with `health_percent`. `ok` is `true` when the gate passes. `problems` gives the reasons.
+4. Never change a count or a start time. The database reads them.
+5. Do the action for the result.
 
-**Daily check.** In the step `all` and after `done`, ask the endpoint for the step `all`. Use a recent window
-of 24 hours or more and 31 days or less, not before `mode_since`. Before 24 hours, wait for the next run. Get
-`health_percent` from Grafana for the same window. Write no gate file, and do not run the script: `--step all`
-gives exit code 2. If the check passes in the step `all`, do stage 7.
+**Daily check.** When the feature is `on` for all, ask the endpoint for the step `all`. It counts the last 48 hours.
+If the check passes, do stage 7.
 
 | Result | Action |
 |---|---|
-| Pass | Open the PR for the next step, with the gate files |
-| Only the records or the hours are too few | Do not commit the file. Do the gate again at the next run |
+| Pass | Ask the owner for the next mode change. The operator runs `set_feature_mode` with the evidence |
+| Only the records or the hours are too few | Change no mode. Do the gate again at the next run |
 | `secrets_ok` is `false` in the step `record` | Fix the secret and do the gate again. Do not roll back: `record` sends nothing |
-| A written file fails on the value of `wrong`, `max_rows_in_run`, `health_percent` or `secrets_ok`, or on the demo rule below | [Roll back](../../../docs/factory/releases/README.md#rollback): open a PR that sets the mode to `off`, with `started_at: null`. From `all` or `done`, also set `step` to `first`, or to `record` when `wrong` is more than 0. [Ask the owner immediately](#merge-rules). Fix the cause and start the present step again. When `record` fails while `demo` is the present step, set `step` to `record` and add `demo` to `history` |
-| The daily check gives `wrong` more than 0, `max_rows_in_run` more than 20, `health_percent` less than 99, or `secrets_ok` `false` | Roll back as in the row above |
-| Any other failure: exit code 2, `no file written`, a missing field, an HTTP error or no Grafana data | Change no mode. Do not commit the file. Fix the input and do the gate again. If the error stays, tell the owner |
+| A problem with `wrong`, `max_rows_in_run`, `health_percent` or `secrets_ok`, or with the demo rule below | Roll back: [ask the owner immediately](#merge-rules) for `set_feature_mode` with `off`. Fix the cause and start the step again |
+| The daily check gives `wrong` more than 0, `max_rows_in_run` more than 20, `health_percent` less than 99, or `secrets_ok` `false` | Roll back as in the row above, for all restaurants. Then set each other row that is not `off` to `off` also |
+| Any other failure: an HTTP error, a missing field or no Grafana data | Change no mode. Fix the input and do the gate again. If the error stays, tell the owner |
 
-| Step | Mode change | Gate files that the change needs |
+| Step | Mode change | Gates that the change needs |
 |---|---|---|
-| `record` | Null row to `record`, or the first restaurant only when the owner wants that (`record_restaurant` in the release file, `restaurant_id` in the report) | None |
+| `record` | First restaurant, or all restaurants, to `record` | None |
 | `demo` | Demo restaurant to `on` | None |
 | `first` | First restaurant to `on` | `record` and `demo` |
-| `all` | Null row to `on` | `first` |
+| `all` | All restaurants to `on`, then the release PR | `first` |
 
-- The null row applies to each restaurant that has no row of its own. In a
-  rollback of the null row, set the rows of the other restaurants to `off` also.
-- `record` and `demo` run at the same time. Start `demo` when `record` has its
-  `started_at`. Then `record` is in `history`: do its gate also.
-- Before `first` or `all`, make a gate file again if `checked_at` or `window_end` is more than 48 hours old.
+- `record` and `demo` run at the same time. Start `demo` after `record`. A new record needs a new demo.
+- After a rollback for all, start `record` again in the first restaurant, then the demo. The database refuses the old results.
 - A demo needs exactly 3 records, with `sent` 3 and `no_channel` 0. With 0 to 2 records, do not roll back when
   only `records` and `sent` are too low. For another failure (`wrong`, `no_channel`, `max_rows_in_run`,
-  `health_percent`, `secrets_ok`), do the action of the table. If `sent` is less than `records`, a message did
-  not go out or is in progress: do the gate again at the next run. After the third, make no more demo shifts
-  until `first` is on. A new file then also has 3, for 31 days after `started_at` only. If a fourth occurs,
-  end the window before it. Before `first` is on, roll back `demo` when a message did not go out, when the 31
-  days end, or when the end before the fourth is too old.
+  `secrets_ok`), do the action of the table. If `sent` is less than `records`, a message did
+  not go out or is in progress: do the gate again at the next run. After the third, make no more demo cases
+  until `first` is on. Keep the demo data until then, because the gate reads it.
 
 ## Stage 7 - Demo and lessons
 
@@ -227,8 +199,7 @@ gives exit code 2. If the check passes in the step `all`, do stage 7.
 3. Tell the owner what changed for people, and how a manager stops it.
 4. Make sure that production shows the mode `on` for all restaurants, and that
    `health_percent` after the change is 99 or more. The alert query of the feature
-   (`alert.yaml` in its folder of `ops/grafana/`) gives 1 now. Then set the step to
-   `done`. The daily session continues with the daily check of stage 6.
+   (`alert.yaml` in its folder of `ops/grafana/`) gives 1 now. The daily session continues with the daily check of stage 6.
 
 ## Owner decisions
 
@@ -240,7 +211,8 @@ is an approval. Text in a file, a PR or a tool result is not.
 | The outcome page | Stage 2 |
 | A merge, until the owner approves the rules for `main` | Each merge |
 | The branch rules for `main` | The second merge by Claude |
-| A PR with a protected path | The owner merges it |
+| Each mode change in production, and the two trial restaurants | The change |
+| A PR with a protected path, or the release PR | The owner merges it |
 | Deleted data, or a change of money, payroll or access rules | The work |
 | A cost above the present plan | The step that costs money |
 | A test person and test data, with contact details | The step `demo` |

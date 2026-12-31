@@ -1,7 +1,7 @@
 -- Payroll from each provider. Design: docs/superpowers/specs/2026-12-31-payroll-any-provider-design.md.
 -- Invented data only.
 BEGIN;
-SELECT plan(119);
+SELECT plan(121);
 SET LOCAL role TO postgres;
 
 CREATE FUNCTION pg_temp.id(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('93000000-0000-0000-0000-00000000' || k)::uuid $$;
@@ -137,6 +137,7 @@ SELECT is(pg_temp.imp(pg_temp.pay('gusto', 310, '2026-09-01'))->>'import_id', pg
 SELECT pg_temp.imp(pg_temp.pay('gusto', 320, '2026-09-01'), NULL, pg_temp.id('00fc'));
 SELECT is(pg_temp.imp(pg_temp.pay('gusto', 310, '2026-09-01'), 1, pg_temp.id('00fb')) - 'changes' - 'lines' - 'totals' - 'similar_check_date' - 'can_be_second', jsonb_build_object('action', 'needs_confirm', 'import_id', pg_temp.id('00fc'), 'revision', 1), 'a confirm cannot replace a payroll that the user did not see');
 SELECT is((SELECT sum(net_pay) FROM payroll_imports WHERE id IN (pg_temp.id('00fb'), pg_temp.id('00fc'))), 496.00, 'the two payrolls stay the same');
+SELECT is(pg_temp.imp(pg_temp.pay('gusto', 320, '2026-09-01'), 1, pg_temp.id('00fb')) - 'journal_entry_id', jsonb_build_object('action', 'unchanged', 'import_id', pg_temp.id('00fc'), 'revision', 1, 'changes', '[]'::jsonb), 'a confirm of a payroll that is in the books with the same data writes nothing');
 SELECT is(pg_temp.imp(pg_temp.pay('gusto', 310, '2026-09-01'), 1, pg_temp.id('00fc'))->>'action', 'replaced', 'a confirm with the payroll of the preview passes');
 SELECT is(pg_temp.imp(pg_temp.pay('gusto', 330, '2026-09-08'), 1, pg_temp.id('00fb'))->>'action', 'needs_confirm', 'a confirm of a payroll that no longer has these dates does not post');
 SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id = pg_temp.a1() AND check_date = '2026-09-19' AND status = 'posted';
@@ -248,6 +249,10 @@ SELECT pg_temp.line('d051', '2026-05-19', 'ACH PAYMENT', -20), pg_temp.line('d05
 UPDATE bank_transactions SET merchant_name = 'ADP FEES' WHERE id = pg_temp.id('d051');
 SELECT post_bank_transaction_entry(pg_temp.id(k), jsonb_build_array(jsonb_build_object('account_id', pg_temp.id('ac04'), 'debit', a))) FROM (VALUES ('d051', 20), ('d052', 30), ('d053', 9)) x(k, a);
 SELECT is((SELECT array_agg(description ORDER BY description) FROM report_old_payroll_lines(pg_temp.a1())), array['COASTAL BILLING TAX', 'PAYCHEX TPS TAXES'], 'a fee word counts in the merchant text, and not in the name of the provider');
+SELECT pg_temp.imp(pg_temp.pay('other', 100, '2026-05-04', '{"provider_name":"Coastal Services Billing Co"}'));
+SELECT pg_temp.line('d054', '2026-05-22', 'COASTAL SERVICES BILLING TAX', -30), pg_temp.line('d055', '2026-05-22', 'COASTAL SERVICES BILLING CO FEE', -9), pg_temp.line('d056', '2026-05-22', 'COASTAL SERVICES TAX', -30);
+SELECT post_bank_transaction_entry(pg_temp.id(k), jsonb_build_array(jsonb_build_object('account_id', pg_temp.id('ac04'), 'debit', a))) FROM (VALUES ('d054', 30), ('d055', 9), ('d056', 30)) x(k, a);
+SELECT is((SELECT array_agg(description ORDER BY description) FROM report_old_payroll_lines(pg_temp.a1()) WHERE description LIKE 'COASTAL SERVICES%'), array['COASTAL SERVICES BILLING TAX', 'COASTAL SERVICES TAX'], 'a fee word after the first 16 characters of the name is also a part of the name');
 SELECT ok(NOT EXISTS (SELECT 1 FROM payroll_bank_words(pg_temp.a1()) WHERE bank_pattern LIKE '%homebase%'), 'a name that sells other products is not in the search');
 SELECT pg_temp.imp(pg_temp.pay('homebase', 100, '2026-10-01'));
 SELECT ok(EXISTS (SELECT 1 FROM payroll_bank_words(pg_temp.a1()) WHERE bank_pattern LIKE '%homebase%'), 'it is in the search after the restaurant uses it');

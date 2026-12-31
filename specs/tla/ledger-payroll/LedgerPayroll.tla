@@ -49,7 +49,7 @@ Release == owner' = IF UseRowLock THEN "none" ELSE owner
 Cur(S) == CHOOSE r \in S : TRUE
 Paid == 2 * Cardinality(matches)
 
-\* 20270101090000_payroll_any_provider.sql:449 the import lock, :196 the lookup of the row, :487 the row lock.
+\* 20270101090000_payroll_any_provider.sql:455 the import lock, :196 the lookup of the row, :493 the row lock.
 ILock(i) ==
   /\ ipc[i] = "idle" /\ itries[i] < MaxTries
   /\ UseImportLock => ilock = "none"
@@ -60,7 +60,7 @@ ILock(i) ==
   /\ ipc' = [ipc EXCEPT ![i] = "commit"]
   /\ UNCHANGED <<rows, confirmed, mpc, mtries, mseen, matches, nextId, blind, over, posted>>
 
-\* 20270101090000_payroll_any_provider.sql:556 the check of the revision and of the payroll in the preview, :643 the write.
+\* 20270101090000_payroll_any_provider.sql:562 the check of the revision and of the payroll in the preview, :649 the write.
 ICommit(i) ==
   /\ ipc[i] = "commit"
   /\ owner' = IF owner = i THEN "none" ELSE owner
@@ -90,7 +90,7 @@ ICommit(i) ==
               /\ UNCHANGED <<confirmed, nextId>>
   /\ UNCHANGED <<itries, iseen, mpc, mtries, mseen, matches, over, posted>>
 
-\* 20270101090000_payroll_any_provider.sql:806 the lock of the payroll rows.
+\* 20270101090000_payroll_any_provider.sql:812 the lock of the payroll rows.
 MLock(m) ==
   /\ mpc[m] = "idle" /\ mtries[m] < MaxTries /\ rows # {} /\ Free /\ Take(m)
   /\ mtries' = [mtries EXCEPT ![m] = @ + 1] /\ UNCHANGED ilock
@@ -99,7 +99,7 @@ MLock(m) ==
   /\ mpc' = [mpc EXCEPT ![m] = "commit"]
   /\ UNCHANGED <<rows, ipc, itries, iseen, confirmed, matches, nextId, blind, over, posted>>
 
-\* 20270101090000_payroll_any_provider.sql:863 the new match rows replace the old ones.
+\* 20270101090000_payroll_any_provider.sql:869 the new match rows replace the old ones.
 MCommit(m) ==
   /\ mpc[m] = "commit" /\ Release /\ UNCHANGED ilock
   /\ mpc' = [mpc EXCEPT ![m] = "idle"]

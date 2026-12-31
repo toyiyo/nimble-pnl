@@ -243,14 +243,20 @@ END $$;
 -- The bank words that the close check and the report look for: the known payroll
 -- companies, and each provider that the restaurant used. is_certain: false when the same
 -- name can also stand on a line that is not payroll, for example a card deposit.
+-- name_pattern finds the full name. A bank can show more than the 16 characters.
 CREATE FUNCTION public.payroll_bank_words(p_restaurant_id uuid)
-RETURNS TABLE (bank_pattern text, fee_pattern text, is_certain boolean)
+RETURNS TABLE (bank_pattern text, fee_pattern text, is_certain boolean, name_pattern text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT k.bank_pattern, COALESCE(k.fee_pattern, '\m(fees?|subscription|invoices?|billing)\M'), k.is_payroll_only FROM payroll_known_providers() k
+  SELECT k.bank_pattern, COALESCE(k.fee_pattern, '\m(fees?|subscription|invoices?|billing)\M'), k.is_payroll_only, k.bank_pattern
+  FROM payroll_known_providers() k
   WHERE k.is_payroll_only
      OR EXISTS (SELECT 1 FROM payroll_imports p WHERE p.restaurant_id = p_restaurant_id AND p.provider = k.provider)
   UNION
-  SELECT payroll_bank_pattern(p.provider, p.provider_name), '\m(fees?|subscription|invoices?|billing)\M', false
+  SELECT payroll_bank_pattern(p.provider, p.provider_name), '\m(fees?|subscription|invoices?|billing)\M', false,
+         payroll_bank_pattern(p.provider, p.provider_name) || array_to_string(ARRAY(
+           SELECT '([^[:alnum:]]*' || w.word || ')?'
+           FROM regexp_split_to_table(lower(substr(btrim(p.provider_name), 17)), '[^[:alnum:]]+') WITH ORDINALITY AS w(word, n)
+           WHERE w.word <> '' ORDER BY w.n), '')
   FROM payroll_imports p
   WHERE p.restaurant_id = p_restaurant_id AND p.provider = 'other'
     AND payroll_bank_pattern(p.provider, p.provider_name) IS NOT NULL;
@@ -983,7 +989,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
            -- The name of the provider is not a fee word, for example in "Coastal Billing".
            EXISTS (SELECT 1 FROM payroll_bank_words(p_restaurant_id) w
                    WHERE concat_ws(' ', t.description, t.merchant_name) ~* w.bank_pattern
-                     AND regexp_replace(concat_ws(' ', t.description, t.merchant_name), w.bank_pattern, '', 'gi') ~* w.fee_pattern) AS is_fee
+                     AND regexp_replace(concat_ws(' ', t.description, t.merchant_name), w.name_pattern, '', 'gi') ~* w.fee_pattern) AS is_fee
     FROM bank_transactions t
     CROSS JOIN (SELECT string_agg(bank_pattern, '|') AS pattern FROM payroll_bank_words(p_restaurant_id)) named
     CROSS JOIN LATERAL ledger_bank_line_entries(t.restaurant_id, t.id, t.transfer_pair_id) e

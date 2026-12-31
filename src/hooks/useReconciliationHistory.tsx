@@ -95,9 +95,9 @@ export function useReconciliationHistory(restaurantId: string | null) {
       }));
 
       setReconciliations((enrichedReconciliations || []) as ReconciliationHistoryItem[]);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching reconciliations:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
     } finally {
       setLoading(false);
     }
@@ -128,9 +128,9 @@ export function useReconciliationHistory(restaurantId: string | null) {
         reconciliation: reconciliation as ReconciliationHistoryItem,
         items: items || [],
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching reconciliation detail:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
       return null;
     }
   };
@@ -167,9 +167,9 @@ export function useReconciliationHistory(restaurantId: string | null) {
       window.URL.revokeObjectURL(url);
 
       toast({ title: 'Success', description: 'CSV exported successfully' });
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error exporting CSV:', error);
-      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      toast({ title: 'Error', description: (error as Error).message, variant: 'destructive' });
     }
   };
 

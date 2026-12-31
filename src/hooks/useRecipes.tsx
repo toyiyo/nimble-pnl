@@ -5,6 +5,7 @@ import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useToast } from '@/hooks/use-toast';
+import type { TablesInsert } from '@/integrations/supabase/types';
 import { MEASUREMENT_UNITS, type IngredientUnit } from '@/lib/recipeUnits';
 import { computeLineCost } from '@/lib/recipeYield';
 import { fetchAllRows, type PagedResult } from '@/utils/fetchAllRows';
@@ -687,11 +688,11 @@ export const useRecipes = (restaurantId: string | null) => {
 
       if (error) throw error;
       return data || [];
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching recipe ingredients:', error);
       toast({
         title: "Error fetching recipe ingredients",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return [];
@@ -744,9 +745,9 @@ export const useRecipes = (restaurantId: string | null) => {
             recipe_id: recipe.id,
           }));
 
-          const { error: ingredientsError } = await (supabase
+          const { error: ingredientsError } = await supabase
             .from('recipe_ingredients')
-            .insert(ingredients as any) as any);
+            .insert(ingredients as TablesInsert<'recipe_ingredients'>[]);
 
           if (ingredientsError) throw ingredientsError;
         }
@@ -762,11 +763,11 @@ export const useRecipes = (restaurantId: string | null) => {
       });
 
       return recipe as Recipe;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error creating recipe:', error);
       toast({
         title: "Error creating recipe",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return null;
@@ -798,11 +799,11 @@ export const useRecipes = (restaurantId: string | null) => {
       });
 
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error updating recipe:', error);
       toast({
         title: "Error updating recipe",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return false;
@@ -845,19 +846,19 @@ export const useRecipes = (restaurantId: string | null) => {
           recipe_id: recipeId,
         }));
 
-        const { error: insertError } = await (supabase
+        const { error: insertError } = await supabase
           .from('recipe_ingredients')
-          .insert(ingredientsWithRecipeId as any) as any);
+          .insert(ingredientsWithRecipeId as TablesInsert<'recipe_ingredients'>[]);
 
         if (insertError) throw insertError;
       }
 
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error updating recipe ingredients:', error);
       toast({
         title: "Error updating recipe ingredients",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return false;
@@ -919,11 +920,11 @@ export const useRecipes = (restaurantId: string | null) => {
       });
 
       return true;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error deleting recipe:', error);
       toast({
         title: "Error deleting recipe",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return false;

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useRestaurantContext } from '@/contexts/RestaurantContext';
+import type { Json, TablesInsert } from '@/integrations/supabase/types';
 import type { LinkedExpense } from '@/lib/receiptExpense';
 import { WEIGHT_UNITS, VOLUME_UNITS } from '@/lib/enhancedUnitConversion';
 import { calculateImportedTotal, calculateUnitPrice, resolveLineItemBarcode, resolveBarcodeWriteBack } from '@/utils/receiptImportUtils';
@@ -41,7 +42,7 @@ export interface ReceiptImport {
   status: string;
   total_amount: number | null;
   imported_total: number | null;
-  raw_ocr_data: any;
+  raw_ocr_data: Json | null;
   created_at: string;
   updated_at: string;
   processed_by: string | null;
@@ -119,6 +120,9 @@ const normalizeUnit = (unit: string | null | undefined): string => {
   return unit;
 };
 
+// The `+` makes the type of RECEIPT_IMPORT_COLUMNS `string`, not a literal.
+// The typed client cannot infer a row from a `string` select, so each read
+// casts `data` to ReceiptImport.
 const RECEIPT_IMPORT_COLUMNS =
   'id, restaurant_id, vendor_name, supplier_id, raw_file_url, file_name, file_size, processed_at, status, total_amount, imported_total, raw_ocr_data, created_at, updated_at, processed_by, purchase_date, file_hash, pending_outflow_id, ' +
   'pending_outflow:pending_outflows!pending_outflow_id(id, amount, status)';
@@ -132,16 +136,12 @@ export const useReceiptImport = () => {
 
   const clearUploadError = () => setUploadErrorMessage(null);
 
-  // Note on `as any`: RECEIPT_IMPORT_COLUMNS includes `file_hash`, a column
-  // added by this feature's migration. Until the generated Supabase types
-  // are regenerated, the cast is required to suppress a column-not-in-schema
-  // type error. Remove once types are regenerated.
   const findDuplicateByHash = async (
     restaurantId: string,
     hash: string,
   ): Promise<ReceiptImport | null> => {
     const { data, error } = await supabase
-      .from('receipt_imports' as any)
+      .from('receipt_imports')
       .select(RECEIPT_IMPORT_COLUMNS)
       .eq('restaurant_id', restaurantId)
       .eq('file_hash', hash)
@@ -167,7 +167,7 @@ export const useReceiptImport = () => {
     const upper = (total + 0.01).toFixed(2);
 
     const { data, error } = await supabase
-      .from('receipt_imports' as any)
+      .from('receipt_imports')
       .select(RECEIPT_IMPORT_COLUMNS)
       .eq('restaurant_id', restaurantId)
       .ilike('vendor_name', vendor.trim())
@@ -326,14 +326,14 @@ export const useReceiptImport = () => {
         });
 
         return data;
-      } catch (error: any) {
+      } catch (error: unknown) {
         // Clear timeout in case of error
         if (timeoutId !== undefined) {
           clearTimeout(timeoutId);
         }
 
         // Handle abort specifically
-        if (error.name === 'AbortError' || controller.signal.aborted) {
+        if ((error as Error).name === 'AbortError' || controller.signal.aborted) {
           throw new Error('Receipt processing timed out after 60 seconds');
         }
 
@@ -357,7 +357,7 @@ export const useReceiptImport = () => {
 
     try {
       const { data, error } = await supabase
-        .from('receipt_imports' as any)
+        .from('receipt_imports')
         .select(RECEIPT_IMPORT_COLUMNS)
         .eq('restaurant_id', selectedRestaurant.restaurant_id)
         .order('created_at', { ascending: false });
@@ -381,7 +381,7 @@ export const useReceiptImport = () => {
 
     try {
       const { data, error } = await supabase
-        .from('receipt_imports' as any)
+        .from('receipt_imports')
         .select(RECEIPT_IMPORT_COLUMNS)
         .eq('id', receiptId)
         .eq('restaurant_id', selectedRestaurant.restaurant_id)
@@ -799,7 +799,7 @@ export const useReceiptImport = () => {
           const sizeUnit = item.size_unit || null;
           
           // Build product data with size/packaging info
-          const productData: Record<string, any> = {
+          const productData: TablesInsert<'products'> = {
             restaurant_id: selectedRestaurant.restaurant_id,
             name: item.parsed_name || item.raw_text,
             sku: item.parsed_sku || `RCP_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
@@ -820,7 +820,7 @@ export const useReceiptImport = () => {
 
           const { data: newProduct, error: productError } = await supabase
             .from('products')
-            .insert(productData as any)
+            .insert(productData)
             .select()
             .single();
 

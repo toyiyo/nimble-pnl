@@ -78,7 +78,7 @@ export const useSuppliers = () => {
         description: "Supplier created successfully",
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error & { code?: string }) => {
       console.error('Error creating supplier:', error);
       
       // Check for duplicate supplier name
@@ -121,7 +121,7 @@ export const useSuppliers = () => {
         description: "Supplier updated successfully",
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error & { code?: string }) => {
       console.error('Error updating supplier:', error);
       
       // Check for duplicate supplier name

@@ -242,10 +242,10 @@ export function useRestaurants() {
       });
 
       return data;
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error creating restaurant",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
       return null;
@@ -267,10 +267,10 @@ export function useRestaurants() {
       });
 
       await invalidate();
-    } catch (error: any) {
+    } catch (error: unknown) {
       toast({
         title: "Error updating restaurant",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     }

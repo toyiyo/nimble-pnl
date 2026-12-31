@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import type { TablesUpdate } from '@/integrations/supabase/types';
 import { withCollisionSuffix } from '@/lib/reviews/reviewSlug';
 import { uploadBlobBytes } from '@/lib/storageUpload';
 
@@ -34,11 +35,6 @@ interface ReviewPageStatsRow {
   comment_count: number;
 }
 
-// review_pages / review_page_stats aren't in the generated Supabase types yet
-// (added by migrations after the last `npm run sync-types`) — every
-// `.from('review_pages' as any)` / `.rpc('review_page_stats' as any)` cast in
-// this file is for that gap, not because the shape is genuinely unknown; the
-// real shape is the `ReviewPage`/`ReviewPageStatsRow` interfaces above.
 type ToastFn = ReturnType<typeof useToast>['toast'];
 
 /** `slug` is globally unique across every tenant — see review_pages_slug_key. */
@@ -60,9 +56,9 @@ const NO_ROW_MESSAGE =
   'That page is no longer available — it may have been deleted, or you may no longer have access.';
 
 /** Shared `UPDATE ... WHERE id = ... AND restaurant_id = ...` chain for review_pages. */
-function updateReviewPageRow(id: string, restaurantId: string, patch: Record<string, unknown>) {
+function updateReviewPageRow(id: string, restaurantId: string, patch: TablesUpdate<'review_pages'>) {
   return supabase
-    .from('review_pages' as any)
+    .from('review_pages')
     .update(patch)
     .eq('id', id)
     .eq('restaurant_id', restaurantId)
@@ -115,27 +111,24 @@ export function useReviewPages(restaurantId?: string) {
       // trips, not a payload that grows with response history.
       const [pagesResult, statsResult] = await Promise.all([
         supabase
-          .from('review_pages' as any)
+          .from('review_pages')
           .select(
             'id, restaurant_id, slug, name, is_active, logo_path, headline, subheadline, promoter_threshold, destination_url, created_at, updated_at'
           )
           .eq('restaurant_id', restaurantId!)
           .order('created_at', { ascending: false }),
-        // review_page_stats/review_response_metrics aren't in the generated
-        // Supabase types yet (added by 20260804110000_review_response_aggregates.sql,
-        // after the last `npm run sync-types`); the `as any` casts below are for that.
-        supabase.rpc('review_page_stats' as any, { p_restaurant_id: restaurantId! }),
+        supabase.rpc('review_page_stats', { p_restaurant_id: restaurantId! }),
       ]);
 
       if (pagesResult.error) throw pagesResult.error;
       if (statsResult.error) throw statsResult.error;
 
       const totals = new Map<string, ReviewPageStatsRow>();
-      for (const row of (statsResult.data ?? []) as unknown as ReviewPageStatsRow[]) {
+      for (const row of statsResult.data ?? []) {
         totals.set(row.review_page_id, row);
       }
 
-      return ((pagesResult.data ?? []) as unknown as ReviewPage[]).map((page) => {
+      return (pagesResult.data ?? []).map((page) => {
         const entry = totals.get(page.id);
         return {
           ...page,
@@ -161,7 +154,7 @@ export function useReviewPages(restaurantId?: string) {
 
       return withSlugCollisionRetry(input.slug, async (slug) => {
         const { data, error } = await supabase
-          .from('review_pages' as any)
+          .from('review_pages')
           .insert({
             ...input,
             slug,
@@ -170,7 +163,7 @@ export function useReviewPages(restaurantId?: string) {
           })
           .select('id')
           .single();
-        return { data: data as unknown as { id: string } | null, error };
+        return { data: data, error };
       });
     },
     onSuccess: () => {
@@ -196,7 +189,7 @@ export function useReviewPages(restaurantId?: string) {
       // error, so the updated row travels straight through as the receipt.
       await withSlugCollisionRetry(rest.slug, async (slug) => {
         const { data, error } = await updateReviewPageRow(id, restaurantId, { ...rest, slug });
-        return { data: data as unknown as { id: string } | null, error };
+        return { data: data, error };
       });
     },
     onSuccess: () => {

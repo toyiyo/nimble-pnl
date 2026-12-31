@@ -26,7 +26,7 @@ export function useSlingEmployeeMapping(restaurantId: string) {
   const fetchSlingUsersAndEmployees = useCallback(async () => {
     const [usersResult, employeesResult] = await Promise.all([
       supabase
-        .from('sling_users' as any)
+        .from('sling_users')
         .select('sling_user_id, name, lastname, email, position, is_active')
         .eq('restaurant_id', restaurantId)
         .eq('is_active', true),
@@ -43,7 +43,7 @@ export function useSlingEmployeeMapping(restaurantId: string) {
       throw new Error(`Failed to fetch employees: ${employeesResult.error.message}`);
     }
 
-    const fetchedUsers = (usersResult.data || []) as unknown as SlingUser[];
+    const fetchedUsers = usersResult.data || [];
     const fetchedEmployees = (employeesResult.data || []) as Employee[];
 
     setSlingUsers(fetchedUsers);
@@ -106,7 +106,7 @@ export function useSlingEmployeeMapping(restaurantId: string) {
 
       if (slingUser) {
         const { error: mappingError } = await supabase
-          .from('employee_integration_mappings' as any)
+          .from('employee_integration_mappings')
           .upsert(
             {
               restaurant_id: restaurantId,
@@ -192,7 +192,7 @@ export function useSlingEmployeeMapping(restaurantId: string) {
 
     if (mappingsToWrite.length > 0) {
       const { error } = await supabase
-        .from('employee_integration_mappings' as any)
+        .from('employee_integration_mappings')
         .upsert(mappingsToWrite, { onConflict: 'restaurant_id,integration_type,external_user_id' });
 
       if (error) {

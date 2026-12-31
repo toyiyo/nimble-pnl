@@ -41,14 +41,14 @@ export function useShift4Integration(restaurantId: string | null) {
 
     try {
       const result = await supabase
-        .from('shift4_connections' as any)
+        .from('shift4_connections')
         .select('*')
         .eq('restaurant_id', restaurantId)
         .maybeSingle();
 
       if (result.error) throw result.error;
 
-      const data = result.data as any;
+      const data = result.data as Shift4Connection | null;
       if (data) {
         setIsConnected(true);
         setConnection(data);
@@ -56,7 +56,7 @@ export function useShift4Integration(restaurantId: string | null) {
         setIsConnected(false);
         setConnection(null);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error checking Shift4 connection:', error);
       setIsConnected(false);
       setConnection(null);
@@ -138,11 +138,11 @@ export function useShift4Integration(restaurantId: string | null) {
       }
 
       return data;
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Shift4 connection error:', error);
       toast({
         title: "Connection Failed",
-        description: error.message || "Failed to connect to Shift4",
+        description: (error as Error).message || "Failed to connect to Shift4",
         variant: "destructive",
       });
       throw error;

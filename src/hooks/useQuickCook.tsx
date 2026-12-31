@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useToast } from './use-toast';
 import { PrepRecipe } from './usePrepRecipes';
+import type { Enums } from '@/integrations/supabase/types';
 import { IngredientUnit } from '@/lib/recipeUnits';
 import { calculateIngredientsCost, calculateIngredientCost } from '@/lib/prepCostCalculation';
 
@@ -206,19 +207,19 @@ export const useQuickCook = (restaurantId: string | null) => {
         }
 
         // Step 2: Create production run at 1X yield
-        const { data: run, error: runError } = await (supabase
+        const { data: run, error: runError } = await supabase
           .from('production_runs')
           .insert({
             restaurant_id: restaurantId,
             prep_recipe_id: recipe.id,
             status: 'in_progress',
             target_yield: recipe.default_yield,
-            target_yield_unit: recipe.default_yield_unit,
+            target_yield_unit: recipe.default_yield_unit as Enums<'measurement_unit'>,
             notes: 'Quick cook (1X)',
             created_by: user.id,
-          } as any)
+          })
           .select()
-          .single() as any);
+          .single();
 
         if (runError) throw runError;
 
@@ -255,13 +256,13 @@ export const useQuickCook = (restaurantId: string | null) => {
             product_id: ing.product_id,
             expected_quantity: ing.quantity,
             actual_quantity: ing.quantity,
-            unit: ing.unit,
+            unit: ing.unit as Enums<'measurement_unit'>,
             variance_percent: 0,
           }));
 
-          const { error: ingredientError } = await (supabase
+          const { error: ingredientError } = await supabase
             .from('production_run_ingredients')
-            .insert(ingredientRows as any) as any);
+            .insert(ingredientRows);
 
           if (ingredientError) {
             await cleanupOrphanedRun(run.id);
@@ -277,10 +278,10 @@ export const useQuickCook = (restaurantId: string | null) => {
           unit: ing.unit,
         }));
 
-        const { error: completeError } = await (supabase.rpc as any)('complete_production_run', {
+        const { error: completeError } = await supabase.rpc('complete_production_run', {
           p_run_id: run.id,
           p_actual_yield: recipe.default_yield,
-          p_actual_yield_unit: recipe.default_yield_unit,
+          p_actual_yield_unit: recipe.default_yield_unit as Enums<'measurement_unit'>,
           p_ingredients: ingredientPayload,
         });
 

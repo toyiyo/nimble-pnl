@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useToast } from './use-toast';
+import type { Enums } from '@/integrations/supabase/types';
 import { IngredientUnit, toIngredientUnit } from '@/lib/recipeUnits';
 import { calculateIngredientsCost } from '@/lib/prepCostCalculation';
 import { PrepRecipe, PrepRecipeIngredient } from './usePrepRecipes';
@@ -182,20 +183,20 @@ export const useProductionRuns = (restaurantId: string | null) => {
       const targetUnit = input.target_yield_unit ?? input.prep_recipe.default_yield_unit;
       const scale = input.prep_recipe.default_yield > 0 ? targetYield / input.prep_recipe.default_yield : 1;
 
-      const { data: run, error } = await (supabase
+      const { data: run, error } = await supabase
         .from('production_runs')
         .insert({
           restaurant_id: input.restaurant_id,
           prep_recipe_id: input.prep_recipe.id,
           status: input.status || 'planned',
           target_yield: targetYield,
-          target_yield_unit: targetUnit,
+          target_yield_unit: targetUnit as Enums<'measurement_unit'>,
           scheduled_for: input.scheduled_for,
           notes: input.notes,
           created_by: user.id,
-        } as any)
+        })
         .select()
-        .single() as any);
+        .single();
 
       if (error) throw error;
 
@@ -206,13 +207,13 @@ export const useProductionRuns = (restaurantId: string | null) => {
           product_id: ing.product_id,
           expected_quantity: (ing.quantity || 0) * scale,
           actual_quantity: (ing.quantity || 0) * scale,
-          unit: ing.unit,
+          unit: ing.unit as Enums<'measurement_unit'>,
           variance_percent: 0,
         }));
 
-        const { error: ingredientError } = await (supabase
+        const { error: ingredientError } = await supabase
           .from('production_run_ingredients')
-          .insert(ingredientRows as any) as any);
+          .insert(ingredientRows);
 
         if (ingredientError) throw ingredientError;
       }
@@ -503,10 +504,10 @@ export const useProductionRuns = (restaurantId: string | null) => {
     actualYield: number,
     ingredientJson: ReturnType<typeof buildIngredientJson>
   ) => {
-    const { error } = await (supabase.rpc as any)('complete_production_run', {
+    const { error } = await supabase.rpc('complete_production_run', {
       p_run_id: payload.runId,
       p_actual_yield: actualYield,
-      p_actual_yield_unit: payload.actual_yield_unit || run?.actual_yield_unit || run?.target_yield_unit || 'unit',
+      p_actual_yield_unit: (payload.actual_yield_unit || run?.actual_yield_unit || run?.target_yield_unit || 'unit') as Enums<'measurement_unit'>,
       p_ingredients: ingredientJson
     });
 
@@ -521,16 +522,16 @@ export const useProductionRuns = (restaurantId: string | null) => {
     statusToSet: ProductionRunStatus,
     ingredientJson: ReturnType<typeof buildIngredientJson>
   ) => {
-    const { error } = await (supabase
+    const { error } = await supabase
       .from('production_runs')
       .update({
         actual_yield: actualYield,
-        actual_yield_unit: payload.actual_yield_unit || run?.actual_yield_unit || run?.target_yield_unit || 'unit',
+        actual_yield_unit: (payload.actual_yield_unit || run?.actual_yield_unit || run?.target_yield_unit || 'unit') as Enums<'measurement_unit'>,
         variance_percent: variance,
         status: statusToSet,
         completed_at: statusToSet === 'completed' ? new Date().toISOString() : run?.completed_at,
-      } as any)
-      .eq('id', payload.runId) as any);
+      })
+      .eq('id', payload.runId);
 
     if (error) throw error;
 
@@ -541,15 +542,15 @@ export const useProductionRuns = (restaurantId: string | null) => {
         product_id: ing.product_id,
         expected_quantity: ing.expected_quantity,
         actual_quantity: ing.actual_quantity,
-        unit: ing.unit,
+        unit: ing.unit as Enums<'measurement_unit'>,
         variance_percent: ing.expected_quantity
           ? (((ing.actual_quantity || 0) - ing.expected_quantity) / ing.expected_quantity) * 100
           : null,
       }));
 
-      const { error: ingredientError } = await (supabase
+      const { error: ingredientError } = await supabase
         .from('production_run_ingredients')
-        .upsert(ingredientRows as any) as any);
+        .upsert(ingredientRows);
 
       if (ingredientError) throw ingredientError;
     }

@@ -123,7 +123,7 @@ async function fetchVarianceData(
     }
 
       // Calculate trends
-      const trends: VarianceTrend[] = reconciliations.map((rec: any) => ({
+      const trends: VarianceTrend[] = reconciliations.map((rec) => ({
         date: rec.reconciliation_date,
         total_items: rec.total_items_counted,
         items_with_variance: rec.items_with_variance,
@@ -140,8 +140,8 @@ async function fetchVarianceData(
         items: { product_name: string; variance: number; variance_value: number }[];
       }>();
 
-      reconciliations.forEach((rec: any) => {
-        rec.reconciliation_items.forEach((item: any) => {
+      reconciliations.forEach((rec) => {
+        rec.reconciliation_items.forEach((item) => {
           if (!item.variance || item.variance === 0) return;
           
           const category = item.product?.category || 'Uncategorized';
@@ -176,11 +176,11 @@ async function fetchVarianceData(
       const productMap = new Map<string, {
         product_name: string;
         category: string;
-        reconciliations: any[];
+        reconciliations: ProductVarianceHistory['reconciliations'];
       }>();
 
-      reconciliations.forEach((rec: any) => {
-        rec.reconciliation_items.forEach((item: any) => {
+      reconciliations.forEach((rec) => {
+        rec.reconciliation_items.forEach((item) => {
           if (!item.variance || item.variance === 0) return;
           
           const key = item.product_id;
@@ -300,7 +300,7 @@ async function fetchVarianceData(
       },
     };
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     if (import.meta.env.DEV) {
       console.error('Error fetching variance data:', error);
     }

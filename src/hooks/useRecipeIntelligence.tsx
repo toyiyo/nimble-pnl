@@ -425,11 +425,11 @@ export const useRecipeIntelligence = (
         predictions
       });
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error fetching recipe intelligence:', error);
       toast({
         title: "Error loading recipe intelligence",
-        description: error.message,
+        description: (error as Error).message,
         variant: "destructive",
       });
     } finally {

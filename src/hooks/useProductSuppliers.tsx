@@ -75,7 +75,7 @@ export const useProductSuppliers = (productId: string | null, restaurantId: stri
       );
 
       // Merge product suppliers with supplier details
-      const mappedSuppliers = psData.map((ps: any) => {
+      const mappedSuppliers = psData.map((ps) => {
         const supplier = suppliersMap.get(ps.supplier_id);
         return {
           ...ps,

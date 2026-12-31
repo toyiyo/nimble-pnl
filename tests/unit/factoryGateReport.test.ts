@@ -210,8 +210,8 @@ describe('factory gate report: output', () => {
   });
 });
 
-// A record can run in one restaurant. The request then names it. The report does
-// not guess a restaurant, so it never mixes the counts or the start of two.
+// A record can run in one restaurant. The request then names it. The query filters
+// the counts by this id. A request with the wrong scope gives no start.
 describe('factory gate report: a record of one restaurant', () => {
   const row = (restaurant_id: string, hour: number, mode = 'record'): Row =>
     ({ restaurant_id, mode, updated_at: `2026-12-30T${hour}:00:00Z` });
@@ -242,7 +242,8 @@ describe('factory gate report: a record of one restaurant', () => {
     ['two rows, the second one', [demo, other], OTHER, '2026-12-30T11:00:00Z'],
     ['two rows, all restaurants', [demo, other], null, null],
     ['a null row and a row, its restaurant', [all, demo], DEMO, '2026-12-30T10:00:00Z'],
-    ['a null row and a row, another restaurant', [all, demo], OTHER, ALL_SINCE],
+    ['a null row and a row, another restaurant', [all, demo], OTHER, null],
+    ['a null row, one restaurant', [all], DEMO, null],
     ['a null row and a row, all restaurants', [all, demo], null, ALL_SINCE],
     ['a null row and a row that is off, its restaurant', [all, row(DEMO, 10, 'off')], DEMO, null],
     ['a null row that is off and a row, its restaurant', [globalRow('off'), demo], DEMO, '2026-12-30T10:00:00Z'],

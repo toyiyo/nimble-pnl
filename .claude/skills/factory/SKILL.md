@@ -201,7 +201,7 @@ gives exit code 2. If the check passes in the step `all`, do stage 7.
 
 | Step | Mode change | Gate files that the change needs |
 |---|---|---|
-| `record` | Null row to `record`, or the first restaurant only when the owner wants that | None |
+| `record` | Null row to `record`, or the first restaurant only when the owner wants that (`record_restaurant` in the release file, `restaurant_id` in the report) | None |
 | `demo` | Demo restaurant to `on` | None |
 | `first` | First restaurant to `on` | `record` and `demo` |
 | `all` | Null row to `on` | `first` |

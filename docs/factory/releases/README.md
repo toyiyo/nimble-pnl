@@ -9,6 +9,7 @@ A release file shows the present step of one feature. The name is
 | `step` | `replay`, `record`, `demo`, `first`, `all` or `done`. |
 | `started_at` | The time when the present step started. ISO 8601, or `null`. |
 | `restaurants` | The ids of the demo restaurant and of the first restaurant. |
+| `record_restaurant` | Where the record runs: the id of the first restaurant, or `null` for all restaurants. Not necessary for all restaurants. |
 | `history` | The earlier steps: `step`, `started_at`, `ended_at`, `result`. |
 
 Write ids only. The repository is public. Do not write a name or an email.
@@ -69,11 +70,18 @@ a preview, a local one) has no restaurants. The migration then fails there, and
 each later migration with it. The form above writes no row there. It also writes no
 row for a wrong id, so always read `mode_since` after the deploy.
 
-For `record` and `on`, the id must be `demo` or `first` of the release file. The PR
-that starts `record` can add this file. For `off`, each id is permitted.
+For `on`, the id must be `demo` or `first` of the release file in the base.
 
-A record can run in the first restaurant only. The gate then accepts a `record.json`
-with that id, or with `null` for a record of all restaurants.
+For `record`, the id must be `first`. The same PR writes `step: "record"`,
+`started_at: null` and the id in `record_restaurant`. It can add the release file.
+A PR that changes `record_restaurant` later must start the step `record` again, and
+add the old record at the end of `history`. For a change from all restaurants to one,
+set the null row to `off` in the same PR. The gate cannot read the database, so the
+reviewer must check this.
+
+A change to `on` accepts a `record.json` only when its `restaurant_id` is the
+`record_restaurant` of the base. Thus a good result of one restaurant cannot hide a
+wrong record of another one.
 
 ## The rule for `started_at`
 
@@ -172,9 +180,9 @@ Authorization: Bearer <FACTORY_REPORT_SECRET>
 | `restaurant_id` | Necessary for `demo` and `first`. Not permitted for `all`. For `record`, give it when the record runs in one restaurant. |
 
 For `record` with no `restaurant_id`, `mode_since` is the time of the row for all
-restaurants. A row of one restaurant does not change it. If the record runs in one
-restaurant only, `mode_since` is then `null`. Give the id, and the counts and
-`mode_since` are of that restaurant only.
+restaurants. The counts are of all restaurants with a record. If `mode_since` is
+`null`, do not use the counts. With an id, the counts and `mode_since` are of that
+restaurant only. `mode_since` is `null` when the restaurant has no row of its own.
 
 The step `all` counts the reminders of all restaurants in the mode `on`. Its
 `mode_since` is the time of the row for all restaurants. The daily check uses this

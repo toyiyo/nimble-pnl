@@ -754,12 +754,54 @@ function checkRollback(releasePath, mode, { readBase, readHead, now }) {
   return [rollbackProblem(releasePath, base, now)];
 }
 
-/** The PR that starts the first step can add the release file. A PR cannot change the ids of the base. */
-function checkRecordRestaurant(releasePath, restaurantId, { readBase, readHead }) {
-  const restaurants = readRestaurants(readBase(releasePath) ?? readHead(releasePath));
-  if (restaurants && restaurantId === restaurants.demo) return checkDemoRestaurant(releasePath, restaurantId);
-  if (restaurants && restaurantId === restaurants.first) return [];
-  return [`${releasePath}: the release file does not name the restaurant ${restaurantId}`];
+/**
+ * The scope of the record: the id of the first restaurant, or null for all
+ * restaurants. Without it, the proof of one restaurant could hide the wrong
+ * records of the others.
+ */
+const recordScope = (release) => release?.record_restaurant ?? null;
+
+/**
+ * A record of one restaurant runs in the first restaurant, and the release file
+ * of the PR must show it. The PR that starts the record can add this file.
+ * `checkReleaseFile` keeps the ids of the base.
+ */
+function checkRecordStart(releasePath, restaurantId, { readHead }) {
+  const text = readHead(releasePath);
+  const head = parseObject(text);
+  if (restaurantId === null) {
+    if (recordScope(head) === null) return [];
+    return [`${releasePath}: a record of all restaurants must have no "record_restaurant"`];
+  }
+  if (readRestaurants(text)?.first !== restaurantId) {
+    return [`${releasePath}: the restaurant ${restaurantId} is not the first restaurant of the release file`];
+  }
+  if (head.step === 'record' && head.started_at === null && recordScope(head) === restaurantId) return [];
+  return [
+    `${releasePath}: a PR that starts the record of one restaurant must write "step": "record", "started_at": null and its id in "record_restaurant"`,
+  ];
+}
+
+/**
+ * A record with another scope is a new record. Thus the step starts again, and the
+ * history keeps the start of the old record: `checkNewStarts` then refuses this
+ * start for the new one. A PR that sets the mode `off` can keep a bad scope of the
+ * base, or correct it to null.
+ */
+function checkRecordScope(path, base, head, isOff = false) {
+  const scope = recordScope(head);
+  if (isOff && (scope === null || isSameValue(scope, recordScope(base)))) return [];
+  if (scope !== null && scope !== head.restaurants?.first) {
+    return [`${path}: record_restaurant must be null or the id of the first restaurant`];
+  }
+  if (base === null || scope === recordScope(base)) return [];
+  if (head?.step !== 'record' || head.started_at !== null) {
+    return [`${path}: a PR that changes record_restaurant must write "step": "record" and "started_at": null`];
+  }
+  if (base.step !== 'record' || !isTime(base.started_at)) return [];
+  const old = historyOf(head).at(-1);
+  const isKept = historyOf(head).length > historyOf(base).length && old?.step === 'record' && isSameTime(old.started_at, base.started_at);
+  return isKept ? [] : [`${path}: a PR that changes record_restaurant must add the old record at the end of the history`];
 }
 
 function checkModeChange(change, context) {
@@ -770,10 +812,12 @@ function checkModeChange(change, context) {
     const problems = checkDemoRestaurant(releasePath, restaurants.demo);
     if (problems.length > 0) return problems;
   }
-  if (change.mode !== 'on' && change.restaurantId === null) return checkRollback(releasePath, change.mode, context);
-  // A rollback is always possible.
-  if (change.mode === 'off') return [];
-  if (change.mode === 'record') return checkRecordRestaurant(releasePath, change.restaurantId, context);
+  if (change.mode !== 'on') {
+    return [
+      ...(change.restaurantId === null ? checkRollback(releasePath, change.mode, context) : []),
+      ...(change.mode === 'record' ? checkRecordStart(releasePath, change.restaurantId, context) : []),
+    ];
+  }
   if (!restaurants) return [`${releasePath}: the base has no release file with a demo and a first restaurant`];
   const steps = stepsBefore(change, restaurants);
   if (!steps) return [`${releasePath}: the base does not name the restaurant ${change.restaurantId}`];
@@ -790,8 +834,7 @@ function checkModeChange(change, context) {
     ];
   }
 
-  // A record can run in all restaurants (null) or in the first restaurant only.
-  const restaurantsOfStep = { record: [null, restaurants.first], demo: [restaurants.demo], first: [restaurants.first] };
+  const restaurantOfStep = { ...restaurants, record: recordScope(base) };
   return steps.flatMap((step) => {
     const gatePath = `${GATES}${change.feature}/${step}.json`;
     const text = readHead(gatePath);
@@ -799,8 +842,8 @@ function checkModeChange(change, context) {
     const result = parseObject(text);
     const problems = checkGateResult(result, change, now);
     if (problems.length === 0 && result.step !== step) problems.push(`step is ${result.step}, not ${step}`);
-    if (problems.length === 0 && !restaurantsOfStep[step].includes(result.restaurant_id)) {
-      problems.push(`restaurant_id is ${result.restaurant_id}, not ${restaurantsOfStep[step].map(String).join(' or ')}`);
+    if (problems.length === 0 && result.restaurant_id !== restaurantOfStep[step]) {
+      problems.push(`restaurant_id is ${result.restaurant_id}, not ${restaurantOfStep[step]}`);
     }
     if (problems.length === 0) problems.push(...checkWindowStart(result, readBase(releasePath)));
     return problems.map((problem) => `${gatePath}: ${problem}`);
@@ -897,7 +940,12 @@ function checkNewReleaseFile(path, { readHead, now }) {
   const release = parseObject(readHead(path));
   const demo = release?.restaurants?.demo;
   if (!isString(demo)) return [`${path}: the gate cannot read the demo restaurant`];
-  return [...checkDemoRestaurant(path, demo), ...checkEndOfAll(path, release, now), ...checkValues(path, null, release, now, false)];
+  return [
+    ...checkDemoRestaurant(path, demo),
+    ...checkRecordScope(path, null, release),
+    ...checkEndOfAll(path, release, now),
+    ...checkValues(path, null, release, now, false),
+  ];
 }
 
 /** The end of `all` shows which proof is old. Thus it must be correct. */
@@ -1076,7 +1124,12 @@ function checkReleaseFile(file, context) {
       const base = readRestaurants(baseText);
       const head = readRestaurants(headText);
       if (base && head && base.demo === head.demo && base.first === head.first) {
-        return checkReleaseStep(path, parseObject(baseText), parseObject(headText), now, setsModeOff(path, context));
+        const [baseRelease, headRelease] = [parseObject(baseText), parseObject(headText)];
+        const isOff = setsModeOff(path, context);
+        return [
+          ...checkRecordScope(path, baseRelease, headRelease, isOff),
+          ...checkReleaseStep(path, baseRelease, headRelease, now, isOff),
+        ];
       }
       return [`${path}: a PR cannot change the demo or the first restaurant`];
     });

@@ -105,22 +105,75 @@ const gateFiles = (...steps: string[]): Files =>
 // statement for one restaurant writes no row when the restaurant does not exist.
 describe('evaluate: the statement for one restaurant', () => {
   const base = { [RELEASE]: release() };
+  /** The release file of the PR that starts a record. */
+  const starts = (change: Record<string, unknown> = {}) => JSON.stringify({
+    ...JSON.parse(release(DEMO, FIRST, 'record', null)), record_restaurant: FIRST, ...change,
+  });
+  const newRelease = (id: string, text: string) => run(
+    [{ status: 'A', path: MIGRATION }, { status: 'A', path: RELEASE }],
+    { head: { [MIGRATION]: modeChange(id, 'record'), [RELEASE]: text } },
+  );
 
-  it.each(['record', 'off'] as const)('accepts the mode %s for the demo and the first restaurant', (mode) => {
-    for (const id of [DEMO, FIRST]) expect(runMigration(modeChange(id, mode), { base })).toEqual({ ok: true, problems: [] });
+  it('accepts a record of the first restaurant with a new release file', () => {
+    expect(newRelease(FIRST, starts())).toEqual({ ok: true, problems: [] });
   });
 
-  it('accepts a restaurant of the release file that the PR adds', () => {
-    expect(runMigration(modeChange(FIRST, 'record'), { head: { [RELEASE]: release() } }).ok).toBe(true);
+  it.each([
+    ['the demo restaurant', DEMO, 'is not the first restaurant'],
+    ['another restaurant', OTHER, 'is not the first restaurant'],
+  ])('refuses a record of %s', (_name, id, problem) => {
+    expect(newRelease(id, starts()).problems.join()).toContain(problem);
   });
 
-  it.each<[string, Files, Files]>([
-    ['the release file does not name it', base, {}],
-    ['only the PR names it, and the base has a release file', base, { [RELEASE]: release(DEMO, OTHER) }],
-    ['there is no release file', {}, {}],
-  ])('refuses the mode record for another restaurant when %s', (_name, files, head) => {
-    const { problems } = runMigration(modeChange(OTHER, 'record'), { base: files, head });
-    expect(problems.join()).toContain(`the release file does not name the restaurant ${OTHER}`);
+  it.each([
+    ['names no scope', { record_restaurant: undefined }],
+    ['has another step', { step: 'demo' }],
+    ['has a start', { started_at: STARTED_AT }],
+  ])('refuses a record when the release file %s', (_name, change) => {
+    expect(newRelease(FIRST, starts(change)).problems.join()).toContain('must write "step": "record", "started_at": null and its id');
+  });
+
+  it('refuses a record with no release file', () => {
+    expect(runMigration(modeChange(FIRST, 'record')).problems.join()).toContain('is not the first restaurant');
+  });
+
+  it('refuses a record of all restaurants when the release file names one', () => {
+    const { problems } = runMigration(modeChange(null, 'record'), { head: { [RELEASE]: starts() } });
+    expect(problems.join()).toContain('must have no "record_restaurant"');
+  });
+
+  it('refuses a scope that is not the first restaurant', () => {
+    const { problems } = run([{ status: 'A', path: RELEASE }], { head: { [RELEASE]: starts({ record_restaurant: DEMO }) } });
+    expect(problems.join()).toContain('record_restaurant must be null or the id of the first restaurant');
+  });
+
+  describe('a new scope', () => {
+    const old = release(DEMO, FIRST, 'record');
+    const oldRecord = { step: 'record', started_at: STARTED_AT, ended_at: '2027-01-02T15:00:00Z', result: 'running' };
+    const change = (from: string, to: string) =>
+      run([{ status: 'M', path: RELEASE }], { base: { [RELEASE]: from }, head: { [RELEASE]: to } }).problems;
+
+    it('starts the record again, and keeps the old one in the history', () => {
+      expect(change(old, starts({ history: [oldRecord] }))).toEqual([]);
+      expect(change(old, starts()).join()).toContain('must add the old record at the end of the history');
+      expect(change(old, starts({ started_at: STARTED_AT })).join()).toContain('a PR that changes record_restaurant must write');
+    });
+
+    it('cannot take the start of the old record in the next PR', () => {
+      const next = starts({ history: [oldRecord] });
+      expect(change(next, starts({ history: [oldRecord], started_at: STARTED_AT })).join()).toContain('is not later than an earlier entry');
+      expect(change(next, starts({ history: [oldRecord], started_at: '2027-01-02T15:30:00Z' }))).toEqual([]);
+    });
+  });
+
+  // The base can have a bad scope only after the owner merged a PR that failed.
+  it.each([[OTHER, OTHER], [5, 5], ['', ''], [OTHER, null]])('permits a rollback with the scope %s in the base and %s in the PR', (from, to) => {
+    const file = (scope: unknown) => JSON.stringify({ ...JSON.parse(release()), record_restaurant: scope });
+    const roll = (mode: Mode) => run([{ status: 'A', path: MIGRATION }, { status: 'M', path: RELEASE }], {
+      base: { [RELEASE]: file(from) }, head: { [MIGRATION]: modeChange(null, mode), [RELEASE]: file(to) },
+    }).ok;
+    expect(roll('off')).toBe(true);
+    expect(roll('record')).toBe(false);
   });
 
   it('refuses the mode on for another restaurant', () => {
@@ -160,18 +213,23 @@ describe('evaluate: the statement for one restaurant', () => {
   });
 });
 
-describe('evaluate: a record of one restaurant', () => {
-  const turnOnFirst = (recordOf: string | null) => runMigration(modeChange(FIRST, 'on'), {
-    base: { [RELEASE]: release() },
+// The base says where the record ran. The proof must have the same scope, or the
+// good result of one restaurant hides the wrong records of the others.
+describe('evaluate: the scope of the record proof', () => {
+  const turnOnFirst = (scope: string | null | undefined, recordOf: string | null) => runMigration(modeChange(FIRST, 'on'), {
+    base: { [RELEASE]: JSON.stringify({ ...JSON.parse(release()), record_restaurant: scope }) },
     head: { ...gateFiles('demo'), [gatePath('record')]: JSON.stringify(gateResult('record', { restaurant_id: recordOf })) },
   });
 
-  it.each([['all restaurants', null], ['the first restaurant', FIRST]])('accepts the record of %s for the first restaurant', (_name, id) => {
-    expect(turnOnFirst(id)).toEqual({ ok: true, problems: [] });
-  });
+  it.each<[string | null | undefined, string | null]>([[undefined, null], [null, null], [FIRST, FIRST]])(
+    'accepts the scope %s with a proof of %s', (scope, id) => {
+      expect(turnOnFirst(scope, id)).toEqual({ ok: true, problems: [] });
+    });
 
-  it.each([['the demo restaurant', DEMO], ['another restaurant', OTHER]])('refuses the record of %s', (_name, id) => {
-    expect(turnOnFirst(id).problems.join()).toContain(`restaurant_id is ${id}, not null or ${FIRST}`);
+  it.each<[string | null | undefined, string | null]>([
+    [undefined, FIRST], [null, FIRST], [FIRST, null], [null, DEMO], [FIRST, OTHER],
+  ])('refuses the scope %s with a proof of %s', (scope, id) => {
+    expect(turnOnFirst(scope, id).problems).toEqual([`${gatePath('record')}: restaurant_id is ${id}, not ${scope ?? null}`]);
   });
 });
 

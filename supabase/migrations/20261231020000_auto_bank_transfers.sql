@@ -56,7 +56,7 @@ ALTER TABLE public.connected_banks
 COMMENT ON COLUMN public.connected_banks.transactions_synced_at IS
   'The app has the transactions of each account of this bank up to this time: the oldest finished refresh of Stripe.';
 COMMENT ON COLUMN public.connected_banks.transactions_stored_at IS
-  'The end of the last sync that stored each transaction of each account of this bank.';
+  'The start of the last sync that stored each transaction of each account of this bank. A line from before this time has no missing neighbor.';
 
 -- An entry of a transfer names one line only, and an undo clears the pair. This
 -- mark stays on both lines, also after an undo by a caller with no user.
@@ -124,10 +124,10 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
 $$;
 
 -- True when no other line for this pair can still be on its way:
---   each bank of the pair stored all lines of the sync that brought its line.
+--   each bank of the pair had a full sync that started after its line came. The
+--   end of a sync is no proof, because two syncs of one bank can overlap.
 --   each other bank finished a refresh after the two lines came.
--- After 12 hours the answer is true: a bank that does not sync must not stop the
--- job. A file import has no sync.
+-- After 12 hours the pair does not wait more. A file import has no sync.
 CREATE FUNCTION public.banks_synced_after(p_out public.bank_transactions, p_in public.bank_transactions)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT greatest(p_out.created_at, p_in.created_at) < now() - interval '12 hours' OR NOT EXISTS (

@@ -1,7 +1,7 @@
 -- The rules of a clear bank transfer, one line pair for each rule. Invented data only.
 -- Design: docs/superpowers/specs/2026-12-31-auto-bank-transfers-design.md, sections 2 and 3.
 BEGIN;
-SELECT plan(79);
+SELECT plan(80);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('94000000-0000-0000-0000-000000000001', 'auto-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES
@@ -215,6 +215,8 @@ UPDATE connected_banks SET transactions_stored_at = now() - interval '2 hours' W
 SELECT ok(pg_temp.clear(180), 'a bank of the pair needs a full sync after its own line only');
 UPDATE connected_banks SET transactions_stored_at = now() - interval '2 hours' WHERE id = pg_temp.id('c2');
 SELECT ok(NOT pg_temp.clear(180), 'the pair waits while the sync still stores lines of the bank of the inflow');
+UPDATE connected_banks SET transactions_stored_at = now() - interval '61 minutes', last_sync_at = now() WHERE id = pg_temp.id('c2');
+SELECT ok(NOT pg_temp.clear(180), 'an older sync that ends after the line came is no proof');
 UPDATE connected_banks SET transactions_stored_at = now() WHERE id = pg_temp.id('c2');
 UPDATE connected_banks SET transactions_stored_at = NULL WHERE id = pg_temp.id('c1');
 SELECT ok(NOT pg_temp.clear(180), 'the pair waits for a full sync of the bank of the outflow');

@@ -40,6 +40,8 @@ serve(async (req) => {
 
   try {
     console.log("[SYNC-TRANSACTIONS] Starting transaction sync");
+    // Before the first list call. transactions_stored_at needs this order.
+    const startedAt = new Date().toISOString();
 
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
@@ -449,11 +451,10 @@ serve(async (req) => {
     }
 
     if (shouldStampLastSyncAt(accountResults)) {
-      const now = new Date().toISOString();
-      bankUpdate.last_sync_at = now;
+      bankUpdate.last_sync_at = new Date().toISOString();
       // stripe-refresh-balance also writes last_sync_at. Only this function writes these two times.
       Object.assign(bankUpdate, transactionStamps({
-        results: accountResults, refreshes: finishedRefreshes, insertFailed, deferredCount, now,
+        results: accountResults, refreshes: finishedRefreshes, insertFailed, deferredCount, startedAt,
       }));
 
       // Recompute data_current_through = MAX(transaction_date) over the rows

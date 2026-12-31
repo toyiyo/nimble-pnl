@@ -4122,7 +4122,7 @@
 
 ### [2026-12-31] A sync time can say more than it knows
 - **Mistake:** The first rule waited for `last_sync_at`. `stripe-refresh-balance` also writes this column. The sync also writes it when a refresh is pending or when an insert fails.
-- **Correction:** `transactions_synced_at` has one writer. It holds the time of the oldest finished refresh, not the time of the run. A failed insert or a deferred re-key stops it. `transactions_stored_at` tells when the sync stored all lines, because the sync stores them one by one.
+- **Correction:** `transactions_synced_at` has one writer. It holds the time of the oldest finished refresh, not the time of the run. A failed insert or a deferred re-key stops it. `transactions_stored_at` holds the start of a full sync, because the sync stores lines one by one and two syncs can overlap.
 - **Rule:** Before a money rule reads a time stamp, find each writer of the column and each path that writes it after a partial failure.
 
 ### [2026-12-31] A test that counts all restaurants fails after a race script or an E2E run

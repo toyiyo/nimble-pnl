@@ -30,7 +30,7 @@
 (*                   (these two take no transfer lock)                     *)
 (*     setOff     -> AUTO:381 set_auto_transfer_setting                    *)
 (* Other writers:                                                          *)
-(*   Arrive -> supabase/functions/stripe-sync-transactions/index.ts:368    *)
+(*   Arrive -> supabase/functions/stripe-sync-transactions/index.ts:370    *)
 (*   Leave  -> a category or an exclude of the third line                  *)
 (*   Cancel -> FEED:387 apply_bank_feed_updates, row lock at FEED:407      *)
 (*             (no transfer lock). It excludes the line at FEED:318, or    *)

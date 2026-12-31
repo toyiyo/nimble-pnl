@@ -27,14 +27,14 @@ line() { # id bank amount
         VALUES ('$1', '$R', '$2', 'race_$1', '2026-03-05 12:00+00', 'Online transfer', $3, now() - interval '1 day', '{\"id\":\"race_$1\",\"status\":\"posted\"}');"; }
 pair() { O=$(uuid); I=$(uuid); q -c "$(line "$O" "$A" "-$1")" -c "$(line "$I" "$B" "$1")"; }
 as_user="SET LOCAL request.jwt.claims = '{\"sub\":\"$U\",\"role\":\"authenticated\"}'"
-hold() { q -c "BEGIN" "${@/#/-c}" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null; }
+hold() { PGAPPNAME="race_$R" q -c "BEGIN" "${@/#/-c}" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null; }
 job="SELECT x->>'action' || '/' || (x->>'recorded') || '/' || (x->>'failed') FROM record_clear_bank_transfers('$R') x"
 # Waits 10 seconds at most until one other session matches the condition.
 until_one() { local i; for i in $(seq 1 100); do
     [ "$(q -c "SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND $1")" = 1 ] && return 0; sleep 0.1; done
   echo "FAIL no session with: $1"; exit 1; }
 # The holder did its work and has its locks.
-held() { until_one "wait_event = 'PgSleep' AND query = 'SELECT pg_sleep(1.5)'"; }
+held() { until_one "application_name = 'race_$R' AND wait_event = 'PgSleep' AND query = 'SELECT pg_sleep(1.5)'"; }
 active() { q -c "SELECT count(*) FROM bank_transactions t CROSS JOIN LATERAL ledger_bank_line_entries(t.restaurant_id, t.id, t.transfer_pair_id) e WHERE t.id = '$1'"; }
 
 # 1. Two runs at the same time.
@@ -90,7 +90,7 @@ check "the transfer stays until the person decides" "$(active "$O")" 1
 pair 111; pair 112
 hold "SELECT 1 FROM chart_of_accounts WHERE id = (SELECT max(id::text)::uuid FROM chart_of_accounts WHERE id IN ('$CA', '$CB')) FOR NO KEY UPDATE" & p=$!; held
 q -c "$job" > "${TMPDIR:-/tmp}/auto_race_job" & j=$!
-until_one "wait_event_type = 'Lock' AND query LIKE '%record_clear_bank_transfers%'"
+until_one "wait_event_type = 'Lock' AND query LIKE '%record_clear_bank_transfers(''$R'')%'"
 probe=$(q -c "SELECT 1 FROM chart_of_accounts WHERE id = (SELECT min(id::text)::uuid FROM chart_of_accounts WHERE id IN ('$CA', '$CB')) FOR NO KEY UPDATE NOWAIT" 2>&1 || true)
 check "the job has the first account while it waits for the second one" "$(grep -c 'could not obtain lock' <<<"$probe")" 1
 wait $p; wait $j; check "the batch posts after the wait" "$(cat "${TMPDIR:-/tmp}/auto_race_job")" on/2/0

@@ -9,6 +9,17 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, stripe-signature",
 };
 
+// Fields of the expanded institution that this function reads.
+// The Stripe SDK types (18.5.0, 20.1.0) have no `institution` field on
+// FinancialConnections.Account. The API can omit the field. Then
+// institutionLogoUrl is null.
+interface AccountInstitutionImages {
+  institution?: {
+    icon?: { default?: string | null } | null;
+    logo?: { default?: string | null } | null;
+  } | null;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -23,7 +34,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { 
-      apiVersion: "2025-08-27.basil" as any
+      apiVersion: "2025-08-27.basil" as Stripe.LatestApiVersion
     });
 
     // Verify webhook signature
@@ -93,8 +104,8 @@ serve(async (req) => {
           }
         }
 
-        const institutionLogoUrl = (accountDetails as any).institution?.icon?.default 
-          || (accountDetails as any).institution?.logo?.default 
+        const institutionLogoUrl = (accountDetails as AccountInstitutionImages).institution?.icon?.default 
+          || (accountDetails as AccountInstitutionImages).institution?.logo?.default 
           || null;
 
         // Get customer ID from account holder
@@ -107,7 +118,7 @@ serve(async (req) => {
 
         // Fetch customer to get restaurant ID from metadata
         const customer = await stripe.customers.retrieve(customerId);
-        const restaurantId = (customer as any).metadata?.restaurant_id;
+        const restaurantId = (customer as Partial<Stripe.Customer>).metadata?.restaurant_id;
         
         if (!restaurantId) {
           console.error("[FC-WEBHOOK] No restaurant ID in customer metadata");
@@ -138,8 +149,8 @@ serve(async (req) => {
         }
 
         // supabaseClient is untyped (createClient without a Database generic,
-        // matching this file's existing convention — see accountDetails/customer
-        // `as any` casts above), so .rpc().single() returns `unknown`.
+        // matching this file's existing convention), so .rpc().single()
+        // returns `unknown`.
         const bankData = reconnectData as { id: string };
 
         // last_sync_at is stamped by stripe-sync-transactions on a

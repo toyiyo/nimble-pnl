@@ -70,7 +70,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, {
-      apiVersion: "2024-12-18.acacia" as any
+      apiVersion: "2024-12-18.acacia" as Stripe.LatestApiVersion
     });
 
     const loginLink = await stripe.accounts.createLoginLink(connectedAccount.stripe_account_id);

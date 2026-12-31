@@ -1,12 +1,21 @@
 // Deno test for customer.subscription.updated cancellation scenario
 import { assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import type Stripe from "https://esm.sh/stripe@20.1.0";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { processSubscriptionEvent } from "./subscription-handler.ts";
 import { _setCaptureFnForTesting } from "../_shared/posthogServer.ts";
 
+// One update call that the supabase mock records.
+interface UpdateCall {
+  type: string;
+  data: Record<string, unknown>;
+  col: string;
+  val: string;
+}
+
 // Minimal supabase client mock
 function createSupabaseMock() {
-  const calls: any[] = [];
+  const calls: UpdateCall[] = [];
   return {
     calls,
     from(table: string) {
@@ -80,7 +89,7 @@ Deno.test("processSubscriptionEvent handles cancellation update payload", async 
     },
   } as unknown as Stripe.Event;
 
-  await processSubscriptionEvent(event, supabaseMock as any, createStripeMock());
+  await processSubscriptionEvent(event, supabaseMock as unknown as SupabaseClient, createStripeMock());
 
   assertEquals(supabaseMock.calls.length, 1);
   const call = supabaseMock.calls[0];
@@ -152,7 +161,7 @@ Deno.test("customer.subscription.created fires subscription_created PostHog even
   try {
     await processSubscriptionEvent(
       makeSubscriptionEvent("customer.subscription.created"),
-      supabaseMock as any,
+      supabaseMock as unknown as SupabaseClient,
       createStripeMock(),
     );
 
@@ -175,7 +184,7 @@ Deno.test("customer.subscription.updated does NOT fire subscription_created", as
   try {
     await processSubscriptionEvent(
       makeSubscriptionEvent("customer.subscription.updated"),
-      supabaseMock as any,
+      supabaseMock as unknown as SupabaseClient,
       createStripeMock(),
     );
 
@@ -186,7 +195,7 @@ Deno.test("customer.subscription.updated does NOT fire subscription_created", as
 });
 
 Deno.test("customer.subscription.deleted fires subscription_canceled PostHog event", async () => {
-  const calls: any[] = [];
+  const calls: UpdateCall[] = [];
   const supabaseMock = {
     calls,
     from(table: string) {
@@ -212,7 +221,7 @@ Deno.test("customer.subscription.deleted fires subscription_canceled PostHog eve
   try {
     await processSubscriptionEvent(
       makeSubscriptionEvent("customer.subscription.deleted"),
-      supabaseMock as any,
+      supabaseMock as unknown as SupabaseClient,
       createStripeMock(),
     );
 
@@ -245,7 +254,7 @@ Deno.test("subscription_created normalizes annual mrr_cents to monthly", async (
       },
     });
 
-    await processSubscriptionEvent(event, supabaseMock as any, createStripeMock());
+    await processSubscriptionEvent(event, supabaseMock as unknown as SupabaseClient, createStripeMock());
 
     assertEquals(capture.events.length, 1);
     assertEquals(capture.events[0].properties?.period, "annual");
@@ -257,7 +266,7 @@ Deno.test("subscription_created normalizes annual mrr_cents to monthly", async (
 });
 
 Deno.test("subscription_canceled derives tier and period from price (not stale metadata)", async () => {
-  const calls: any[] = [];
+  const calls: UpdateCall[] = [];
   const supabaseMock = {
     calls,
     from(table: string) {
@@ -302,7 +311,7 @@ Deno.test("subscription_canceled derives tier and period from price (not stale m
       },
     });
 
-    await processSubscriptionEvent(event, supabaseMock as any, createStripeMock());
+    await processSubscriptionEvent(event, supabaseMock as unknown as SupabaseClient, createStripeMock());
 
     assertEquals(capture.events.length, 1);
     assertEquals(capture.events[0].event, "subscription_canceled");

@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { checkCaller, POS_SYNC_CAPABILITIES } from '../_shared/callerAccess.ts';
 import { getEncryptionService, logSecurityEvent } from '../_shared/encryption.ts';
 
@@ -14,6 +15,78 @@ interface SquareSyncRequest {
     startDate: string;
     endDate: string;
   };
+}
+
+// Fields of the decrypted square_connections row that the sync helpers read.
+interface SquareConnection {
+  access_token: string;
+}
+
+// A Square money object. Square sends amount as an integer in cents.
+// The code gives amount to parseFloat, so this type declares a string.
+interface SquareMoney {
+  amount?: string;
+}
+
+// Fields of a Square catalog modifier list reference that syncCatalog reads.
+interface SquareModifierListInfo {
+  modifier_list_id: string;
+}
+
+// Fields of a Square order line item that syncOrders reads.
+interface SquareOrderLineItem {
+  uid?: string;
+  catalog_object_id?: string;
+  name?: string;
+  quantity?: string;
+  base_price_money?: SquareMoney;
+  total_money?: SquareMoney;
+  // This field mirrors what syncOrders reads. Square does not send
+  // category_id on an order line item. The read gives undefined.
+  category_id?: string;
+  modifiers?: unknown[];
+}
+
+// Fields of a Square order that syncOrders reads.
+interface SquareOrder {
+  id: string;
+  state?: string;
+  source?: { name?: string };
+  created_at?: string;
+  closed_at?: string;
+  updated_at?: string;
+  total_money?: SquareMoney;
+  net_amounts?: { total_money?: SquareMoney };
+  total_tax_money?: SquareMoney;
+  total_discount_money?: SquareMoney;
+  total_service_charge_money?: SquareMoney;
+  total_tip_money?: SquareMoney;
+  line_items?: SquareOrderLineItem[];
+}
+
+// Fields of the Square orders search response that syncOrders reads.
+interface SquareOrdersSearchResponse {
+  orders?: SquareOrder[];
+  cursor?: string;
+}
+
+// This type mirrors what syncShifts reads from a Square shift break.
+// Square does not send break_type or duration_seconds on a shift break.
+// Each read gives undefined.
+interface SquareShiftBreak {
+  break_type?: { overtime_seconds?: number };
+  duration_seconds?: number;
+}
+
+// Columns of square_orders that calculateSquareDailyPnL selects.
+interface SquareOrderTotalsRow {
+  gross_sales_money: number | null;
+  total_discount_money: number | null;
+}
+
+// Column of square_shifts that calculateSquareDailyPnL selects.
+interface SquareShiftWageRow {
+  total_wage_money: number | null;
 }
 
 Deno.serve(async (req) => {
@@ -104,9 +177,9 @@ Deno.serve(async (req) => {
       try {
         await syncCatalog(decryptedConnection, restaurantId, supabase);
         results.catalogSynced = true;
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error('Catalog sync error:', error);
-        results.errors.push(`Catalog sync failed: ${error.message}`);
+        results.errors.push(`Catalog sync failed: ${(error as Error).message}`);
       }
     }
 
@@ -115,9 +188,9 @@ Deno.serve(async (req) => {
       try {
         const teamCount = await syncTeamMembers(decryptedConnection, restaurantId, supabase);
         results.teamMembersSynced = teamCount;
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error('Team members sync error:', error);
-        results.errors.push(`Team members sync failed: ${error.message}`);
+        results.errors.push(`Team members sync failed: ${(error as Error).message}`);
       }
     }
 
@@ -168,9 +241,9 @@ Deno.serve(async (req) => {
         const shiftsCount = await syncShifts(decryptedConnection, restaurantId, location.location_id, startDate, endDate, supabase);
         results.shiftsSynced += shiftsCount;
 
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error(`Location ${location.location_id} sync error:`, error);
-        results.errors.push(`Location ${location.name} sync failed: ${error.message}`);
+        results.errors.push(`Location ${location.name} sync failed: ${(error as Error).message}`);
       }
     }
 
@@ -187,9 +260,9 @@ Deno.serve(async (req) => {
       } else {
         console.log('Successfully synced Square orders to unified_sales');
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Unified sales sync error:', error);
-      results.errors.push(`Unified sales sync failed: ${error.message}`);
+      results.errors.push(`Unified sales sync failed: ${(error as Error).message}`);
     }
 
     // Calculate P&L for synced dates
@@ -198,9 +271,9 @@ Deno.serve(async (req) => {
       for (const date of dateRangeArray) {
         await calculateSquareDailyPnL(supabase, restaurantId, date);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('P&L calculation error:', error);
-      results.errors.push(`P&L calculation failed: ${error.message}`);
+      results.errors.push(`P&L calculation failed: ${(error as Error).message}`);
     }
 
     console.log('Square sync completed:', results);
@@ -212,10 +285,10 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Square sync error:', error);
     return new Response(JSON.stringify({
-      error: error.message
+      error: (error as Error).message
     }), {
       status: 400,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -223,7 +296,7 @@ Deno.serve(async (req) => {
   }
 });
 
-async function syncCatalog(connection: any, restaurantId: string, supabase: any): Promise<void> {
+async function syncCatalog(connection: SquareConnection, restaurantId: string, supabase: SupabaseClient): Promise<void> {
   console.log('Syncing Square catalog...');
   
   const response = await fetch('https://connect.squareup.com/v2/catalog/list', {
@@ -253,7 +326,7 @@ async function syncCatalog(connection: any, restaurantId: string, supabase: any)
         name: obj.item_data?.name || obj.category_data?.name || obj.modifier_list_data?.name || null,
         category_id: obj.item_data?.category_id || null,
         sku: obj.item_data?.variations?.[0]?.item_variation_data?.sku || null,
-        modifier_list_ids: obj.item_data?.modifier_list_info?.map((m: any) => m.modifier_list_id) || [],
+        modifier_list_ids: obj.item_data?.modifier_list_info?.map((m: SquareModifierListInfo) => m.modifier_list_id) || [],
         version: obj.version,
         raw_json: obj,
       }, {
@@ -262,7 +335,7 @@ async function syncCatalog(connection: any, restaurantId: string, supabase: any)
   }
 }
 
-async function syncOrders(connection: any, restaurantId: string, locationId: string, startDate: string, endDate: string, supabase: any): Promise<number> {
+async function syncOrders(connection: SquareConnection, restaurantId: string, locationId: string, startDate: string, endDate: string, supabase: SupabaseClient): Promise<number> {
   console.log(`Syncing orders for location ${locationId} from ${startDate} to ${endDate}`);
   
   // Get restaurant timezone for proper service date calculation
@@ -279,7 +352,7 @@ async function syncOrders(connection: any, restaurantId: string, locationId: str
   let totalOrders = 0;
 
   do {
-    const searchQuery: any = {
+    const searchQuery = {
       location_ids: [locationId],
       query: {
         filter: {
@@ -295,7 +368,7 @@ async function syncOrders(connection: any, restaurantId: string, locationId: str
       ...(cursor && { cursor })
     };
 
-    const response: any = await fetch('https://connect.squareup.com/v2/orders/search', {
+    const response = await fetch('https://connect.squareup.com/v2/orders/search', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${connection.access_token}`,
@@ -309,7 +382,7 @@ async function syncOrders(connection: any, restaurantId: string, locationId: str
       throw new Error(`Orders API error: ${response.status}`);
     }
 
-    const data: any = await response.json();
+    const data: SquareOrdersSearchResponse = await response.json();
     const orders = data.orders || [];
     cursor = data.cursor;
 
@@ -385,7 +458,7 @@ async function syncOrders(connection: any, restaurantId: string, locationId: str
 }
 
 
-async function syncPayments(connection: any, restaurantId: string, locationId: string, startDate: string, endDate: string, supabase: any): Promise<number> {
+async function syncPayments(connection: SquareConnection, restaurantId: string, locationId: string, startDate: string, endDate: string, supabase: SupabaseClient): Promise<number> {
   console.log(`Syncing payments for location ${locationId}`);
   
   const response = await fetch(`https://connect.squareup.com/v2/payments?location_id=${locationId}&begin_time=${startDate}T00:00:00Z&end_time=${endDate}T23:59:59Z`, {
@@ -424,7 +497,7 @@ async function syncPayments(connection: any, restaurantId: string, locationId: s
   return payments.length;
 }
 
-async function syncRefunds(connection: any, restaurantId: string, locationId: string, startDate: string, endDate: string, supabase: any): Promise<number> {
+async function syncRefunds(connection: SquareConnection, restaurantId: string, locationId: string, startDate: string, endDate: string, supabase: SupabaseClient): Promise<number> {
   console.log(`Syncing refunds for location ${locationId}`);
   
   const response = await fetch(`https://connect.squareup.com/v2/refunds?location_id=${locationId}&begin_time=${startDate}T00:00:00Z&end_time=${endDate}T23:59:59Z`, {
@@ -461,7 +534,7 @@ async function syncRefunds(connection: any, restaurantId: string, locationId: st
   return refunds.length;
 }
 
-async function syncTeamMembers(connection: any, restaurantId: string, supabase: any): Promise<number> {
+async function syncTeamMembers(connection: SquareConnection, restaurantId: string, supabase: SupabaseClient): Promise<number> {
   console.log('Syncing team members...');
   
   const response = await fetch('https://connect.squareup.com/v2/team-members', {
@@ -496,7 +569,7 @@ async function syncTeamMembers(connection: any, restaurantId: string, supabase: 
   return teamMembers.length;
 }
 
-async function syncShifts(connection: any, restaurantId: string, locationId: string, startDate: string, endDate: string, supabase: any): Promise<number> {
+async function syncShifts(connection: SquareConnection, restaurantId: string, locationId: string, startDate: string, endDate: string, supabase: SupabaseClient): Promise<number> {
   console.log(`Syncing shifts for location ${locationId}`);
   
   // Get restaurant timezone for proper service date calculation
@@ -565,8 +638,8 @@ async function syncShifts(connection: any, restaurantId: string, locationId: str
         service_date: serviceDate,
         hourly_rate_money: parseFloat(shift.wage?.hourly_rate?.amount || '0') / 100,
         total_wage_money: parseFloat(shift.wage?.total?.amount || '0') / 100,
-        overtime_seconds: shift.breaks?.reduce((acc: number, b: any) => acc + (b.break_type?.overtime_seconds || 0), 0) || 0,
-        break_seconds: shift.breaks?.reduce((acc: number, b: any) => acc + (b.duration_seconds || 0), 0) || 0,
+        overtime_seconds: shift.breaks?.reduce((acc: number, b: SquareShiftBreak) => acc + (b.break_type?.overtime_seconds || 0), 0) || 0,
+        break_seconds: shift.breaks?.reduce((acc: number, b: SquareShiftBreak) => acc + (b.duration_seconds || 0), 0) || 0,
         raw_json: shift,
       }, {
         onConflict: 'restaurant_id,shift_id'
@@ -589,7 +662,7 @@ function getDateRange(startDate: string, endDate: string): string[] {
 }
 
 // Direct P&L calculation function to replace RPC call
-async function calculateSquareDailyPnL(supabase: any, restaurantId: string, serviceDate: string) {
+async function calculateSquareDailyPnL(supabase: SupabaseClient, restaurantId: string, serviceDate: string) {
   console.log(`Calculating P&L for ${restaurantId} on ${serviceDate}`);
   
   // Update daily_sales table with Square data
@@ -606,8 +679,8 @@ async function calculateSquareDailyPnL(supabase: any, restaurantId: string, serv
   }
 
   if (ordersData && ordersData.length > 0) {
-    const grossRevenue = ordersData.reduce((sum: any, order: any) => sum + (order.gross_sales_money || 0), 0);
-    const discounts = ordersData.reduce((sum: any, order: any) => sum + (order.total_discount_money || 0), 0);
+    const grossRevenue = ordersData.reduce((sum: number, order: SquareOrderTotalsRow) => sum + (order.gross_sales_money || 0), 0);
+    const discounts = ordersData.reduce((sum: number, order: SquareOrderTotalsRow) => sum + (order.total_discount_money || 0), 0);
 
     console.log(`Square sales for ${serviceDate}: $${grossRevenue}, discounts: $${discounts}`);
 
@@ -644,7 +717,7 @@ async function calculateSquareDailyPnL(supabase: any, restaurantId: string, serv
   }
 
   if (shiftsData && shiftsData.length > 0) {
-    const totalWages = shiftsData.reduce((sum: any, shift: any) => sum + (shift.total_wage_money || 0), 0);
+    const totalWages = shiftsData.reduce((sum: number, shift: SquareShiftWageRow) => sum + (shift.total_wage_money || 0), 0);
 
     console.log(`Square labor for ${serviceDate}: $${totalWages}`);
 

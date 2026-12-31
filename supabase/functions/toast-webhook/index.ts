@@ -189,9 +189,9 @@ serve(async (req) => {
             token_expires_at: expiresAt.toISOString(),
             token_fetched_at: new Date().toISOString()
           }).eq('id', connection.id);
-        } catch (error: any) {
+        } catch (error: unknown) {
           clearTimeout(authTimeoutId);
-          if (error.name === 'AbortError') {
+          if ((error as Error).name === 'AbortError') {
             throw new Error('Token refresh request timed out');
           }
           throw error;
@@ -229,9 +229,9 @@ serve(async (req) => {
         await supabase.rpc('sync_toast_to_unified_sales', {
           p_restaurant_id: connection.restaurant_id
         });
-      } catch (error: any) {
+      } catch (error: unknown) {
         clearTimeout(orderTimeoutId);
-        if (error.name === 'AbortError') {
+        if ((error as Error).name === 'AbortError') {
           throw new Error('Order fetch request timed out');
         }
         throw error;
@@ -240,8 +240,8 @@ serve(async (req) => {
 
     return new Response('OK', { headers: corsHeaders, status: 200 });
 
-  } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), {
+  } catch (error: unknown) {
+    return new Response(JSON.stringify({ error: (error as Error).message }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

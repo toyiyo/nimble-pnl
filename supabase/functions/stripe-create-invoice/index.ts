@@ -101,7 +101,7 @@ serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, {
-      apiVersion: "2024-12-18.acacia" as any
+      apiVersion: "2024-12-18.acacia" as Stripe.LatestApiVersion
     });
 
     // Get customer with Stripe ID

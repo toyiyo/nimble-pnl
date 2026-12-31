@@ -332,7 +332,7 @@ export async function processSubscriptionEvent(
       // Last resort: fall back to metadata
       if (!period) period = subscription.metadata?.period;
 
-      const updateData: Record<string, any> = {
+      const updateData: Record<string, string | null> = {
         subscription_status: subscriptionStatus,
         stripe_subscription_id: subscription.id,
       };

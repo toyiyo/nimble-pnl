@@ -12,6 +12,7 @@ import { getServiceRoleClient, readEnv } from '../helpers/e2e-service-role';
 
 const REVENUE = 7313;
 const DAY = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+const LONG_AGO = new Date(Date.now() - 12 * 86_400_000).toISOString().slice(0, 10);
 const PERIOD = { period: 'custom', start_date: DAY, end_date: DAY };
 
 type Answer = 'sales' | 'hidden' | 'refused';
@@ -73,7 +74,17 @@ async function seedRestaurant(revenue: number): Promise<string> {
     quantity: 1, unit_price: price, total_price: price, sale_date: DAY, sale_time: '12:00:00', item_type: 'sale',
   });
   must(await admin.from('unified_sales').insert([sale('s-1', revenue - 1000), sale('s-2', 1000)]));
-  must(await admin.from('recipes').insert({ restaurant_id: id, name: 'Burger', pos_item_name: 'Burger', estimated_cost: 5 }));
+  must(await admin.from('unified_sales').insert({ ...sale('s-3', 10), item_name: 'Tea', sale_date: LONG_AGO }));
+  // Tea sells less than Burger and has the higher margin, so each order gives a different first row.
+  must(await admin.from('recipes').insert([
+    { restaurant_id: id, name: 'Burger', pos_item_name: 'Burger', estimated_cost: 2000 },
+    { restaurant_id: id, name: 'Tea', pos_item_name: 'Tea', estimated_cost: 1 },
+  ]));
+  const product = must(await admin.from('products').insert({ restaurant_id: id, name: 'Beef', sku: 'beef-1' }).select('id').single());
+  must(await admin.from('inventory_transactions').insert({
+    restaurant_id: id, product_id: product.id, quantity: -2, unit_cost: 4, total_cost: -8, transaction_type: 'usage',
+    reason: 'POS sale: Burger (Recipe: Burger) [Beef: 2 lb → 2 lb]', reference_id: `s-1_Burger_${DAY}`, created_at: `${DAY}T18:00:00Z`,
+  }));
   return id;
 }
 
@@ -162,6 +173,7 @@ test('each role gets sales only when it can see sales in the app', async ({ requ
       if (row.totals === 'sales') return;
       for (const tool of OTHER_TOOLS) {
         const reply = await call(tool);
+        expect([200, 403], `${label} ${tool}: ${reply.text}`).toContain(reply.status);
         expect(holdsSales(reply.text), `${label} ${tool}: ${reply.text}`).toBe(false);
       }
     });
@@ -178,15 +190,35 @@ test('the recipe tool leaves out the sales for a role with no sales access', asy
   };
 
   const chef = await recipe('chef');
+  expect(chef.recipes.map((r: { name: string }) => r.name)).toEqual(['Burger', 'Tea']);
   expect(chef.recipes[0]).toMatchObject({ name: 'Burger', total_sales: REVENUE, total_quantity_sold: 2 });
   expect(chef.sales_hidden).toBeUndefined();
 
   const helper = await recipe('collaborator_chef');
-  // The price and the margin stay. The Recipes page shows them to this role.
-  expect(helper.recipes[0]).toMatchObject({ name: 'Burger', estimated_cost: 5, selling_price: REVENUE / 2 });
-  expect(helper.recipes[0]).not.toHaveProperty('total_sales');
-  expect(helper.recipes[0]).not.toHaveProperty('total_quantity_sold');
+  // The order is by margin. The price and the margin stay, because the Recipes page shows them to this role.
+  expect(helper.recipes.map((r: { name: string }) => r.name)).toEqual(['Tea', 'Burger']);
+  expect(helper.recipes[1]).toMatchObject({ estimated_cost: 2000, selling_price: REVENUE / 2 });
+  for (const row of helper.recipes) {
+    expect(row).not.toHaveProperty('total_sales');
+    expect(row).not.toHaveProperty('total_quantity_sold');
+  }
   expect(helper.sales_hidden.reason).toContain('hidden for your role');
+});
+
+test('a stock use row names the sale only for a role that can see sales', async ({ request }) => {
+  const restaurantId = await seedRestaurant(REVENUE);
+  const stock = async (role: string) => {
+    const token = await seedMember([{ restaurant_id: restaurantId, role }]);
+    const reply = await caller(request, token, restaurantId)('get_inventory_transactions', { days_back: 5, group_by: 'product' });
+    expect(reply.status, reply.text).toBe(200);
+    return reply.text;
+  };
+  expect(await stock('chef')).toContain(`s-1_Burger_${DAY}`);
+  for (const role of ['collaborator_inventory', 'collaborator_chef']) {
+    const text = await stock(role);
+    expect(text, role).not.toMatch(/Burger|s-1/);
+    expect(JSON.parse(text).data.transactions[0], role).toMatchObject({ quantity: -2, total_cost: -8, reference_id: null });
+  }
 });
 
 test('the role in each restaurant decides, not the best role of the person', async ({ request }) => {

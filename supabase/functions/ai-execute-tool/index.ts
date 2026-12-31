@@ -64,7 +64,7 @@ import {
 } from "../_shared/payHidden.ts";
 import { fetchNetSales, sumMonthlyFoodCost, type NetSalesTotals } from "../_shared/financialAggregates.ts";
 import { fetchDailySales, orderChange, type DailySales, type DailySalesDay } from "../_shared/dailySales.ts";
-import { redactKpiSales, redactRecipeSales, salesHidden } from "../_shared/salesHidden.ts";
+import { RECIPE_SALES_HIDDEN_REASON, redactKpiSales, redactRecipeSales, redactStockUseSale, roundPrice, salesHidden, STOCK_USE_SALES_HIDDEN_REASON } from "../_shared/salesHidden.ts";
 import { addTransactionSegments, runSegmentIncomeStatementTool } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
@@ -593,15 +593,15 @@ async function executeGetRecipeAnalytics(
         highest_margin: summary.highestMargin ? {
           name: summary.highestMargin.name,
           margin: summary.highestMargin.margin,
-          selling_price: summary.highestMargin.selling_price
+          selling_price: canSeeSales ? summary.highestMargin.selling_price : roundPrice(summary.highestMargin.selling_price)
         } : null,
         lowest_margin: summary.lowestMargin ? {
           name: summary.lowestMargin.name,
           margin: summary.lowestMargin.margin,
-          selling_price: summary.lowestMargin.selling_price
+          selling_price: canSeeSales ? summary.lowestMargin.selling_price : roundPrice(summary.lowestMargin.selling_price)
         } : null,
         analysis_period_days: days_back,
-        sales_hidden: canSeeSales ? undefined : salesHidden()
+        sales_hidden: canSeeSales ? undefined : salesHidden(RECIPE_SALES_HIDDEN_REASON)
       },
       evidence: [
         { table: 'recipes', summary: `Recipe profitability for ${summary.totalRecipes} recipes (${days_back} days back)` },
@@ -1236,7 +1236,8 @@ async function executeGetInventoryTransactions(
   }
 
   // ✅ REUSE: Call the SAME service function used by the frontend
-  const transactions = await fetchInventoryTransactions(supabase, {
+  const canSeeSalesP = hasSalesViewCapability(restaurantId, supabase);
+  const rows = await fetchInventoryTransactions(supabase, {
     restaurantId,
     typeFilter: transaction_type,
     startDate: startDateStr,
@@ -1247,6 +1248,8 @@ async function executeGetInventoryTransactions(
     minCost: min_cost,
     maxCost: max_cost
   });
+  const canSeeSales = await canSeeSalesP;
+  const transactions = canSeeSales ? rows : rows.map(redactStockUseSale);
 
   // ✅ REUSE: Calculate summary using same function
   const summary = include_summary 
@@ -1295,6 +1298,7 @@ async function executeGetInventoryTransactions(
       grouped: groupedData,
       transactions: formattedTransactions,
       has_more: transactions.length >= limit,
+      sales_hidden: canSeeSales ? undefined : salesHidden(STOCK_USE_SALES_HIDDEN_REASON),
     },
     evidence: [
       { table: 'inventory_transactions', summary: `${transactions.length} inventory transactions from ${startDateStr} to ${endDateStr} (type: ${transaction_type})` },

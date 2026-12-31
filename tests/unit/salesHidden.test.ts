@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { COLLABORATOR_ROUTES } from '@/App';
 import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Role } from '@/lib/permissions/types';
-import { redactKpiSales, redactRecipeSales, SALES_HIDDEN_TOOL_HINT } from '../../supabase/functions/_shared/salesHidden';
+import { redactKpiSales, redactRecipeSales, redactStockUseSale, SALES_HIDDEN_TOOL_HINT } from '../../supabase/functions/_shared/salesHidden';
 import {
   getTools,
   hasSalesViewCapability,
@@ -58,7 +58,7 @@ describe('the tools that give only sales', () => {
     expect(needsSalesView('get_inventory_status')).toBe(false);
   });
 
-  it.each(['get_kpis', 'get_recipe_analytics'])('%s tells the model about sales_hidden', (name) => {
+  it.each(['get_kpis', 'get_recipe_analytics', 'get_inventory_transactions'])('%s tells the model about sales_hidden', (name) => {
     expect(getTools('', 'owner').find((t) => t.name === name)?.description).toContain(SALES_HIDDEN_TOOL_HINT);
   });
 });
@@ -80,5 +80,23 @@ describe('redactRecipeSales', () => {
   it('leaves out the total and the quantity, and keeps the price and the margin', () => {
     const recipe = { id: 'x', name: 'Burger', selling_price: 10, margin: 70, total_sales: 500, total_quantity_sold: 50 };
     expect(redactRecipeSales(recipe)).toEqual({ id: 'x', name: 'Burger', selling_price: 10, margin: 70 });
+  });
+
+  it('rounds the price, because the full precision gives back the quantity and the total', () => {
+    const recipe = { selling_price: 1201.63 / 97, total_sales: 1201.63, total_quantity_sold: 97 };
+    expect(redactRecipeSales(recipe)).toEqual({ selling_price: 12.39 });
+  });
+});
+
+describe('redactStockUseSale', () => {
+  it.each(['POS sale: Burger (Recipe: Burger) [Beef: 6 oz → 0.375 lb]', 'waste: Burger (Recipe: Burger) [Beef: 6 oz → 0.375 lb]'])(
+    'leaves out the item and the order of "%s"', (reason) => {
+      expect(redactStockUseSale({ quantity: -0.375, reason, reference_id: 'o-1_Burger_2025-03-10' }))
+        .toEqual({ quantity: -0.375, reason: 'Stock use from a recipe', reference_id: null });
+    });
+
+  it.each(['Receipt import', null])('keeps a row that is not from a sale: %s', (reason) => {
+    const row = { reason, reference_id: 'receipt-1' };
+    expect(redactStockUseSale(row)).toBe(row);
   });
 });

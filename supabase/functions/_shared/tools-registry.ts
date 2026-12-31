@@ -189,7 +189,7 @@ export function getTools(
     // Inventory transactions audit - available to all users
     {
       name: 'get_inventory_transactions',
-      description: 'Query and analyze inventory audit trail including purchases, usage, adjustments, waste, and transfers. Returns detailed transaction history with costs and reasons.',
+      description: `Query and analyze inventory audit trail including purchases, usage, adjustments, waste, and transfers. Returns detailed transaction history with costs and reasons. ${SALES_HIDDEN_TOOL_HINT}`,
       parameters: {
         type: 'object',
         properties: {

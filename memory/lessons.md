@@ -4134,3 +4134,27 @@
 - **Mistake:** `public.ecr.aws` gave "Data limit exceeded" for each image. A new edge function gave 404 after a restart. Playwright 1.56 wanted the browser build 1194.
 - **Correction:** Pull from `mirror.gcr.io/supabase`, `mirror.gcr.io/library` (kong), `mirror.gcr.io/postgrest` and `mirror.gcr.io/axllent` (mailpit), and tag the image. Run `supabase stop --no-backup` and start again for a new function. Point `PLAYWRIGHT_BROWSERS_PATH` at a folder with small start scripts.
 - **Rule:** Do these steps before the first test. After `npm install`, restore `package-lock.json`, and do not use `git commit -a`.
+
+---
+
+## Category: Development Workflow (Claude and ChatGPT page)
+
+### [2026-12-31] `SET search_path` on a SECURITY INVOKER function stops the inline step
+- **Mistake:** The new `get_daily_sales_totals` got `SET search_path = public`. The first measurement compared only two new forms, and it seemed to show no cost.
+- **Correction:** A full matrix (old and new query, with and without `SET`) showed the cost. For 150,000 sale rows as `authenticated`, the old query takes 178 ms without `SET` and 595 ms with it.
+- **Rule:** For a `LANGUAGE sql` read function with SECURITY INVOKER, write full table names and no `SET` clause. When you measure, change one thing at a time and keep the old form as the base.
+
+### [2026-12-31] The setup steps of another product change without a sign
+- **Mistake:** `docs/CLAUDE_INTEGRATION.md` said that ChatGPT needs developer mode. The OpenAI help now says "You don’t need to turn on Developer Mode first."
+- **Correction:** `src/lib/connectorGuide.ts` holds the steps and `GUIDES_CHECKED_ON`. A unit test compares the names with the help article.
+- **Rule:** Before you change a step for Claude or ChatGPT, read the official page again. Then change `GUIDES_CHECKED_ON`.
+
+### [2026-12-31] A page about access must not promise more than the server does
+- **Mistake:** The first text said that an assistant "gets no more access than you have". `canUseTool` gives the sales tools to each connector role, also to a role whose menu has no sales page.
+- **Correction:** The page now names each kind of data. A unit test maps each connector tool to one line.
+- **Rule:** Check each sentence about access against the gate in `ai-execute-tool`. Do not write it from the design.
+
+### [2026-12-31] A lock file change can break the E2E job when the runner image is new
+- **Mistake:** All E2E shards of PR #953 failed with "Playwright does not support chromium on ubuntu26.04-x64". Other pull requests passed on the same image, because their browser cache existed.
+- **Correction:** The E2E job uses `ubuntu-24.04`. The delete of `mermaid` changed `package-lock.json`, so the cache key was new and the install ran.
+- **Rule:** When only one pull request fails in a setup step, compare the "Cache hit" lines with a run that passed.

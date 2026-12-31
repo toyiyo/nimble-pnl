@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u-1' } }) }));
@@ -17,7 +18,8 @@ const mockClient = vi.hoisted(() => ({
 }));
 vi.mock('@/integrations/supabase/client', () => mockClient);
 
-import { ConnectedAppsCard, CLAUDE_CONNECTOR_URL } from '@/components/integrations/ConnectedAppsCard';
+import { ConnectedAppsCard } from '@/components/integrations/ConnectedAppsCard';
+import { CONNECTOR_URL } from '@/lib/connectorUrl';
 
 const GRANT = { client: { id: 'c-1', name: 'Claude' }, scopes: ['email'], granted_at: '2026-09-01T00:00:00Z' };
 
@@ -25,7 +27,7 @@ function renderCard() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ConnectedAppsCard />
+      <MemoryRouter><ConnectedAppsCard /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -39,8 +41,8 @@ beforeEach(() => {
 describe('ConnectedAppsCard', () => {
   it('shows the connector URL', async () => {
     renderCard();
-    expect(CLAUDE_CONNECTOR_URL).toBe('https://proj.supabase.co/functions/v1/mcp');
-    expect(screen.getByText(CLAUDE_CONNECTOR_URL)).toBeInTheDocument();
+    expect(CONNECTOR_URL).toBe('https://proj.supabase.co/functions/v1/mcp');
+    expect(screen.getByText(CONNECTOR_URL)).toBeInTheDocument();
     await screen.findByText('Claude');
   });
 
@@ -48,8 +50,8 @@ describe('ConnectedAppsCard', () => {
     vi.resetModules();
     mockClient.SUPABASE_URL = mockClient.PRODUCTION_SUPABASE_URL;
     try {
-      const mod = await import('@/components/integrations/ConnectedAppsCard');
-      expect(mod.CLAUDE_CONNECTOR_URL).toBe('https://app.easyshifthq.com/mcp');
+      const mod = await import('@/lib/connectorUrl');
+      expect(mod.CONNECTOR_URL).toBe('https://app.easyshifthq.com/mcp');
     } finally {
       mockClient.SUPABASE_URL = 'https://proj.supabase.co';
     }
@@ -59,8 +61,23 @@ describe('ConnectedAppsCard', () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
     renderCard();
-    fireEvent.click(screen.getByRole('button', { name: /copy the connector url/i }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(CLAUDE_CONNECTOR_URL));
+    fireEvent.click(screen.getByRole('button', { name: /copy the connector address/i }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(CONNECTOR_URL));
+    expect(await screen.findByRole('status')).toHaveTextContent('The address is copied.');
+  });
+
+  it('links to the page with each step', async () => {
+    renderCard();
+    expect(screen.getByRole('link', { name: 'See each step' })).toHaveAttribute('href', '/connect-ai');
+    await screen.findByText('Claude');
+  });
+
+  it('shows how to copy by hand after a failure, and then no false success', async () => {
+    Object.assign(navigator, { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    renderCard();
+    fireEvent.click(screen.getByRole('button', { name: /copy the connector address/i }));
+    expect(await screen.findByText(/copy it by hand/i)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('shows the loading state', () => {

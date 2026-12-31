@@ -13,7 +13,7 @@ describe('accountWarning', () => {
     expect(await accountWarning(c, 'rest', account, 'connector')).toMatch(/WARNING.*Owner Draws.*Ask the user/s);
     expect(c.rpc).toHaveBeenCalledWith('account_needs_person', { p_restaurant_id: 'rest', p_account_id: 'acc' });
   });
-  it('says that the AI chat cannot post there', async () => {
+  it('says that the connector cannot post there', async () => {
     expect(await accountWarning(client(true), 'rest', account, 'ai')).toMatch(/cannot use.*Banking page/s);
   });
   it('fails when the check fails, so that no preview hides a warning', async () => {

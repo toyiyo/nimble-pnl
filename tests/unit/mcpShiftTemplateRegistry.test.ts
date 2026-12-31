@@ -7,7 +7,6 @@ import {
   missingRequiredArgs,
   canUseTool,
 } from '../../supabase/functions/_shared/tools-registry';
-import { WRITE_TOOL_NAMES } from '../../supabase/functions/_shared/aiWriteTools';
 import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
 import {
   SHIFT_TEMPLATE_TOOLS,
@@ -65,13 +64,11 @@ describe('getTools and the shift template tools', () => {
 });
 
 describe('write lists', () => {
-  it('lists the 3 write tools in WRITE_TOOLS and WRITE_TOOL_NAMES, not the list tool', () => {
+  it('lists the 3 write tools in WRITE_TOOLS, not the list tool', () => {
     for (const name of WRITES) {
       expect(WRITE_TOOLS).toContain(name);
-      expect(WRITE_TOOL_NAMES).toContain(name);
     }
     expect(WRITE_TOOLS).not.toContain('list_shift_templates');
-    expect(WRITE_TOOL_NAMES).not.toContain('list_shift_templates');
   });
 
   it('marks the write tools destructive in the MCP catalog and the list tool read-only', () => {

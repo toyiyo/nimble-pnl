@@ -124,7 +124,6 @@ All AI-powered edge functions are instrumented:
 
 | Function | Purpose | Traced Operations |
 |----------|---------|-------------------|
-| `ai-chat-stream` | AI chat assistant | Stream start, model fallback, tool calls |
 | `ai-categorize-transactions` | Bank transaction categorization | Full categorization pipeline |
 | `ai-categorize-pos-sales` | POS sales categorization | Sales categorization with chart of accounts |
 | `process-receipt` | Receipt OCR parsing | Receipt processing with multi-model fallback |

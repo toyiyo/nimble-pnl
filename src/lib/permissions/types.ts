@@ -48,7 +48,6 @@ export type Role =
 export type Capability =
   // Dashboard & General
   | 'view:dashboard'
-  | 'view:ai_assistant'
 
   // Financial capabilities (accountant surface)
   | 'view:transactions'

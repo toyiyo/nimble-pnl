@@ -303,7 +303,6 @@ describe('subscriptionPlans utilities', () => {
       });
 
       it('does NOT have access to pro features', () => {
-        expect(tierHasFeature('starter', 'ai_assistant')).toBe(false);
         expect(tierHasFeature('starter', 'banking')).toBe(false);
         expect(tierHasFeature('starter', 'invoicing')).toBe(false);
         expect(tierHasFeature('starter', 'expenses')).toBe(false);
@@ -323,7 +322,6 @@ describe('subscriptionPlans utilities', () => {
       });
 
       it('does NOT have access to pro features', () => {
-        expect(tierHasFeature('growth', 'ai_assistant')).toBe(false);
         expect(tierHasFeature('growth', 'banking')).toBe(false);
         expect(tierHasFeature('growth', 'invoicing')).toBe(false);
         expect(tierHasFeature('growth', 'expenses')).toBe(false);
@@ -343,7 +341,6 @@ describe('subscriptionPlans utilities', () => {
       });
 
       it('HAS access to pro features', () => {
-        expect(tierHasFeature('pro', 'ai_assistant')).toBe(true);
         expect(tierHasFeature('pro', 'banking')).toBe(true);
         expect(tierHasFeature('pro', 'invoicing')).toBe(true);
         expect(tierHasFeature('pro', 'expenses')).toBe(true);
@@ -384,10 +381,6 @@ describe('subscriptionPlans utilities', () => {
     });
 
     describe('pro tier features', () => {
-      it('returns pro for ai_assistant', () => {
-        expect(getRequiredTier('ai_assistant')).toBe('pro');
-      });
-
       it('returns pro for banking', () => {
         expect(getRequiredTier('banking')).toBe('pro');
       });

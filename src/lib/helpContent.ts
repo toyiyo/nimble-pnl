@@ -98,7 +98,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
     slug: 'settings-and-integrations',
     title: 'Settings & Integrations',
     description:
-      'Restaurant profile, payroll rules, POS and scheduling integrations, and the AI Chef Assistant.',
+      'Restaurant profile, payroll rules, POS and scheduling integrations, and how to use Claude or ChatGPT.',
     icon: 'Settings',
     order: 80,
   },

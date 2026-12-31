@@ -28,6 +28,7 @@ import type { NavItem, NavGroup } from '@/components/AppSidebar.nav.data';
 import {
   ACCOUNTING_GROUP_LABELS,
   ACCOUNTING_HOME_PATH,
+  CONNECT_AI_ITEM,
   navigationGroups,
   STRIPE_ACCOUNT_PATH,
   SUPPLEMENTAL_NAV_ITEMS,
@@ -73,6 +74,7 @@ export const collaboratorAccountantNav: NavGroup[] = [
     label: 'Settings',
     items: [
       { path: '/settings', label: 'Settings', icon: Settings },
+      CONNECT_AI_ITEM,
       { path: '/help', label: 'Help Center', icon: LifeBuoy },
     ],
   },
@@ -107,6 +109,7 @@ export const collaboratorInventoryNav: NavGroup[] = [
     label: 'Settings',
     items: [
       { path: '/settings', label: 'Settings', icon: Settings },
+      CONNECT_AI_ITEM,
       { path: '/help', label: 'Help Center', icon: LifeBuoy },
     ],
   },
@@ -130,6 +133,7 @@ export const collaboratorChefNav: NavGroup[] = [
     label: 'Settings',
     items: [
       { path: '/settings', label: 'Settings', icon: Settings },
+      CONNECT_AI_ITEM,
       { path: '/help', label: 'Help Center', icon: LifeBuoy },
     ],
   },
@@ -185,7 +189,8 @@ export const operationsManagerNav: NavGroup[] = withoutReturningGuests(
 // (fail-open risk flagged in Phase 2.5 design review).
 //   - Accounting groups: dropped entirely.
 //   - Main: trimmed to POS Sales only (no Dashboard, Integrations).
-//   - Admin: relabelled "Settings", trimmed to Settings + Help — /team and
+//   - Admin: relabelled "Settings", trimmed to Settings + Help, plus
+//     the Claude and ChatGPT page — /team and
 //     /employees are intentionally excluded (/employees stays in the route
 //     allow-list for scheduling context, but is not surfaced in the sidebar).
 //   - Operations: kept as-is.
@@ -203,7 +208,7 @@ export const collaboratorOperationsManagerNav: NavGroup[] = withoutReturningGues
     if (group.label === 'Admin') {
       return {
         label: 'Settings',
-        items: group.items.filter((item) => item.path === '/settings' || item.path === '/help'),
+        items: [CONNECT_AI_ITEM, ...group.items.filter((item) => item.path === '/settings' || item.path === '/help')],
       };
     }
     return group;

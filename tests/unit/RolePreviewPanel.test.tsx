@@ -26,7 +26,7 @@ describe('RolePreviewPanel', () => {
   it('renders the "no areas yet" summary when nothing is granted', () => {
     render(<RolePreviewPanel grants={{}} flags={[]} />);
     expect(screen.getByText(/no areas yet/i)).toBeInTheDocument();
-    expect(screen.getByText(/sign in and see nothing/i)).toBeInTheDocument();
+    expect(screen.getByText(/sees only the help center/i)).toBeInTheDocument();
   });
 
   it('renders the prose summary, including the per-group "can\'t fully reach" half', () => {

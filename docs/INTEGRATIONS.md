@@ -1306,7 +1306,6 @@ New signups get a **first month free (30-day Growth trial)**. Volume discounts a
 | Financial Intelligence | ❌ | ✅ | ✅ |
 | Inventory Automation (OCR) | ❌ | ✅ | ✅ |
 | Employee Scheduling | ❌ | ✅ | ✅ |
-| AI Assistant | ❌ | ❌ | ✅ |
 
 ### Volume Discounts
 

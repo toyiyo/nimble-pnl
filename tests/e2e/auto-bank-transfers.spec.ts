@@ -24,7 +24,7 @@ async function setUp(page: Page, mode: 'record' | 'on') {
     .select('id, account_code'));
   const banks = ok(await admin.from('connected_banks').insert(['1021', '1022'].map((code) => ({
     restaurant_id: restaurantId, stripe_financial_account_id: `fa_${code}_${restaurantId}`, institution_name: `Test Bank ${code}`,
-    status: 'connected', ledger_account_id: accounts.find((a) => a.account_code === code)!.id, last_sync_at: new Date(Date.now() + 60_000).toISOString(),
+    status: 'connected', ledger_account_id: accounts.find((a) => a.account_code === code)!.id, transactions_synced_at: new Date(Date.now() + 60_000).toISOString(),
   })) as never).select('id, institution_name')) as { id: string; institution_name: string }[];
   const bank = (code: string) => banks.find((b) => b.institution_name.endsWith(code))!.id;
   ok(await admin.from('feature_releases').insert({ feature_key: 'auto_bank_transfers', restaurant_id: restaurantId, mode }).select('mode'));

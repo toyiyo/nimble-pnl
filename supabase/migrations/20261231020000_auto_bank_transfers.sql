@@ -2,11 +2,11 @@
 -- Design: docs/superpowers/specs/2026-12-31-auto-bank-transfers-design.md.
 -- Model: specs/tla/ledger-auto-transfers/LedgerAutoTransfers.tla.
 --
--- This migration changes no existing row and no release mode. No row in
+-- This migration changes no value of an existing row and no release mode. No row in
 -- feature_releases means off, and the job then does nothing.
 --
--- Lock order: the transfer lock, all bank rows in id order, the period, the
--- accounts in id order, then the kernel.
+-- Lock order: the transfer lock, all bank rows in id order, their
+-- proposals, the period, the accounts in id order, then the kernel.
 
 -- ---------------------------------------------------------------------------
 -- 1. Tables
@@ -40,7 +40,7 @@ CREATE TABLE public.auto_bank_transfer_runs (
   waiting_since timestamptz
 );
 COMMENT ON COLUMN public.auto_bank_transfer_runs.waiting_since IS
-  'The first run that found clear pairs and recorded none of them. NULL when the job makes progress.';
+  'The first run that failed, or that found clear pairs and recorded none of them. NULL when the job makes progress.';
 
 CREATE TABLE public.bank_automation_settings (
   restaurant_id          uuid PRIMARY KEY REFERENCES public.restaurants(id) ON DELETE CASCADE,
@@ -49,6 +49,11 @@ CREATE TABLE public.bank_automation_settings (
   updated_at             timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE public.bank_automation_settings IS 'No row means that each setting is on.';
+
+-- last_sync_at is not sufficient: a refresh of the balance also writes it.
+ALTER TABLE public.connected_banks ADD COLUMN transactions_synced_at timestamptz;
+COMMENT ON COLUMN public.connected_banks.transactions_synced_at IS
+  'The last sync that read the transactions of each account of this bank. Only stripe-sync-transactions writes it.';
 
 -- No policy: the app reads and writes through the functions below.
 ALTER TABLE public.auto_bank_transfers ENABLE ROW LEVEL SECURITY;
@@ -99,21 +104,23 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
      AND find_waiting_transfer(p_line) IS NULL;
 $$;
 
--- True when each connected bank account had a sync after the line came. Before
--- that, the true other side can be in a bank that did not sync yet. After 12
--- hours the answer is true: a bank that does not sync must not stop the job.
+-- True when each bank gave its transactions after the line came. Before that, the
+-- true other side can be in a bank that did not sync yet. After 12 hours the
+-- answer is true: a bank that does not sync must not stop the job.
 CREATE FUNCTION public.banks_synced_after(p_restaurant_id uuid, p_since timestamptz)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT p_since < now() - interval '12 hours' OR NOT EXISTS (
     SELECT 1 FROM connected_banks b
-    WHERE b.restaurant_id = p_restaurant_id AND b.status = 'connected'
+    WHERE b.restaurant_id = p_restaurant_id AND b.status <> 'disconnected'
       AND b.stripe_financial_account_id NOT LIKE 'manual%'
-      AND (b.last_sync_at IS NULL OR b.last_sync_at < p_since));
+      AND (b.transactions_synced_at IS NULL OR b.transactions_synced_at < p_since));
 $$;
 
 -- The one definition of a clear pair. suggest_bank_transfers gives the pairs of
 -- open lines, and other_choices counts each other open line within 5 days.
-CREATE FUNCTION public.clear_bank_transfers(p_restaurant_id uuid, p_mode text)
+-- p_line_ids limits the result to pairs of these lines. The search for other
+-- matches still reads each line.
+CREATE FUNCTION public.clear_bank_transfers(p_restaurant_id uuid, p_mode text, p_line_ids uuid[] DEFAULT NULL)
 RETURNS TABLE (outflow_id uuid, inflow_id uuid, entry_day date, amount numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   WITH pairs AS MATERIALIZED (
@@ -121,6 +128,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     FROM suggest_bank_transfers(p_restaurant_id, 1000000) s
     WHERE s.other_choices = 0 AND s.days_apart = 0
       AND bank_text_names_transfer(s.outflow_description) AND bank_text_names_transfer(s.inflow_description)
+      AND (p_line_ids IS NULL OR (s.outflow_id = ANY (p_line_ids) AND s.inflow_id = ANY (p_line_ids)))
+      -- First, because the pairs of the mode record stay open and each run finds them again.
+      AND NOT EXISTS (SELECT 1 FROM auto_bank_transfers a
+                      WHERE a.outflow_id = s.outflow_id AND a.inflow_id = s.inflow_id AND a.mode = p_mode)
   )
   SELECT p.outflow_id, p.inflow_id, p.day, p.amount
   FROM pairs p
@@ -129,15 +140,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
   JOIN bank_transactions i ON i.id = p.inflow_id
   JOIN connected_banks ob ON ob.id = o.connected_bank_id AND ob.ledger_account_id IS NOT NULL
   JOIN connected_banks ib ON ib.id = i.connected_bank_id AND ib.ledger_account_id IS NOT NULL
+  -- The kernel refuses an account that is not active.
+  JOIN chart_of_accounts oa ON oa.id = ob.ledger_account_id AND oa.is_active
+  JOIN chart_of_accounts ia ON ia.id = ib.ledger_account_id AND ia.is_active
   WHERE NOT EXISTS (SELECT 1 FROM fiscal_periods f WHERE f.restaurant_id = p_restaurant_id AND f.is_closed
                       AND p.day BETWEEN f.period_start AND f.period_end)
-    AND NOT EXISTS (SELECT 1 FROM auto_bank_transfers a
-                    WHERE a.outflow_id = p.outflow_id AND a.inflow_id = p.inflow_id AND a.mode = p_mode)
     AND banks_synced_after(p_restaurant_id, greatest(o.created_at, i.created_at))
     AND bank_line_can_auto_transfer(o) AND bank_line_can_auto_transfer(i)
     AND NOT EXISTS (
       SELECT 1 FROM bank_transactions t JOIN connected_banks tb ON tb.id = t.connected_bank_id
       WHERE t.restaurant_id = p_restaurant_id AND t.id NOT IN (o.id, i.id) AND t.excluded_reason IS NULL
+        AND t.amount IN (o.amount, i.amount)
         AND t.transaction_date BETWEEN o.transaction_date - interval '7 days' AND o.transaction_date + interval '7 days'
         AND lower(t.currency) = lower(o.currency)
         AND (
@@ -240,6 +253,9 @@ BEGIN
     SELECT COALESCE(array_agg(l.id), '{}') INTO v_locked FROM (
       SELECT id FROM bank_transactions WHERE id = ANY (v_ids) ORDER BY id FOR UPDATE SKIP LOCKED) l;
     IF v_mode = 'on' THEN
+      -- The sync changes a proposal before it locks an account. Use the same order.
+      PERFORM 1 FROM bank_transaction_proposals
+      WHERE transaction_id = ANY (v_locked) AND status IN ('pending', 'posted') ORDER BY id FOR UPDATE;
       -- Each post locks its two accounts. Lock the accounts of the batch in id
       -- order first, or two pairs can deadlock with a different post. The
       -- period lock comes before the accounts, as in the kernel.
@@ -250,8 +266,7 @@ BEGIN
     END IF;
     FOR v_pair IN
       -- The lines can be different after the locks, so find the pairs again.
-      SELECT c.* FROM clear_bank_transfers(p_restaurant_id, v_mode) c
-      WHERE c.outflow_id = ANY (v_locked) AND c.inflow_id = ANY (v_locked)
+      SELECT c.outflow_id, c.inflow_id, c.entry_day, c.amount FROM clear_bank_transfers(p_restaurant_id, v_mode, v_locked) c
     LOOP
       BEGIN
         INSERT INTO auto_bank_transfers (restaurant_id, outflow_id, inflow_id, mode, amount, entry_day)
@@ -314,6 +329,11 @@ BEGIN
       PERFORM public.record_clear_bank_transfers(v_id);
     EXCEPTION WHEN OTHERS THEN
       RAISE WARNING 'Automatic transfers failed for restaurant %: %', v_id, SQLERRM;
+      -- The error deleted the result of the run. Keep the failure for the health check.
+      INSERT INTO public.auto_bank_transfer_runs AS r (restaurant_id, last_run_at, waiting_since)
+      VALUES (v_id, pg_catalog.now(), pg_catalog.now())
+      ON CONFLICT (restaurant_id) DO UPDATE
+      SET last_run_at = EXCLUDED.last_run_at, waiting_since = COALESCE(r.waiting_since, EXCLUDED.waiting_since);
     END;
     COMMIT;
   END LOOP;
@@ -353,8 +373,9 @@ END $$;
 -- 5. Health and gate
 -- ---------------------------------------------------------------------------
 
--- False when the cron job does not run, when it does not reach a restaurant, or
--- when clear pairs wait and no run records one. The first run after a mode change has 20 minutes.
+-- False when the cron job does not run for 20 minutes, or when the runs of a
+-- restaurant fail or record none of its clear pairs for 10 minutes. The first
+-- run after a mode change has 20 minutes.
 CREATE FUNCTION public.auto_bank_transfers_health(p_now timestamptz)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   WITH scope AS (

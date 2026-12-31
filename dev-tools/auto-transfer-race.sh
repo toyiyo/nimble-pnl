@@ -18,7 +18,7 @@ INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES ('$U', '$R', 
 INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, account_type, account_subtype, normal_balance) VALUES
   ('$CA', '$R', '1021', 'Race Checking', 'asset', 'bank', 'debit'), ('$CB', '$R', '1031', 'Race Savings', 'asset', 'bank', 'debit'),
   ('$CE', '$R', '6000', 'Race Supplies', 'expense', 'operating_expenses', 'debit');
-INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id, last_sync_at) VALUES
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id, transactions_synced_at) VALUES
   ('$A', '$R', 'race_$A', 'Race Bank', '1', '$CA', now()), ('$B', '$R', 'race_$B', 'Race Bank', '2', '$CB', now());
 INSERT INTO feature_releases (feature_key, restaurant_id, mode) VALUES ('auto_bank_transfers', '$R', 'on');
 SQL
@@ -72,7 +72,7 @@ check "a close waits for the job" "$(q -c "BEGIN" -c "SELECT ledger_lock_periods
 
 # 7. The bank cancels a line while the job runs, and before it.
 cancel() { echo "SELECT apply_bank_feed_updates('$R', '$A', jsonb_build_array(jsonb_build_object('id', 'race_$O', 'status', 'void', 'amount', $1 * -100, 'updated', 2, 'status_transitions', jsonb_build_object('void_at', extract(epoch FROM now())::bigint + 5))))"; }
-pair 109; q -c "UPDATE bank_transactions SET created_at = now() - interval '1 second' WHERE id = '$O'" -c "UPDATE connected_banks SET last_sync_at = now() WHERE restaurant_id = '$R'"
+pair 109; q -c "UPDATE bank_transactions SET created_at = now() - interval '1 second' WHERE id = '$O'" -c "UPDATE connected_banks SET transactions_synced_at = now() WHERE restaurant_id = '$R'"
 hold "$(cancel 109)" & p=$!; sleep 0.5
 check "the job skips a line that the sync holds" "$(q -c "$job")" on/0/0; wait $p
 check "a canceled line gets no transfer" "$(q -c "$job")/$(active "$O")" on/0/0/0
@@ -90,5 +90,10 @@ wait $p; wait $j; check "the batch posts after the wait" "$(cat "${TMPDIR:-/tmp}
 # 9. The cron procedure commits after each restaurant.
 pair 113; q -c "CALL run_auto_bank_transfers()"
 check "the cron job records the pair" "$(active "$O")/$(active "$I")" 1/1
+q -c "CREATE FUNCTION public.race_refuse() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN IF NEW.restaurant_id = '$R' THEN RAISE EXCEPTION 'race'; END IF; RETURN NEW; END \$\$" \
+  -c "CREATE TRIGGER race_refuse BEFORE INSERT OR UPDATE ON auto_bank_transfer_runs FOR EACH ROW WHEN (NEW.waiting_since IS NULL) EXECUTE FUNCTION public.race_refuse()"
+pair 114; q -c "CALL run_auto_bank_transfers()" 2>/dev/null
+check "a run that fails leaves no transfer, and the health check sees it" "$(active "$O")/$(q -c "SELECT waiting_since IS NOT NULL FROM auto_bank_transfer_runs WHERE restaurant_id = '$R'")" 0/t
+q -c "DROP TRIGGER race_refuse ON auto_bank_transfer_runs" -c "DROP FUNCTION public.race_refuse()"
 check "no line has two entries" "$(q -c "SELECT count(*) FROM bank_transactions t WHERE t.restaurant_id = '$R' AND (SELECT count(*) FROM ledger_bank_line_entries(t.restaurant_id, t.id, t.transfer_pair_id)) > 1")" 0
 exit $fail

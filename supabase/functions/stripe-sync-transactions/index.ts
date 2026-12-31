@@ -7,6 +7,7 @@ import {
   resultForNeedsReauth,
   resultForSubscribing,
   resultForRefresh,
+  allAccountsSynced,
   shouldStampLastSyncAt,
   computeDataCurrentThrough,
   type AccountSyncResult,
@@ -444,6 +445,8 @@ serve(async (req) => {
 
     if (shouldStampLastSyncAt(accountResults)) {
       bankUpdate.last_sync_at = new Date().toISOString();
+      // stripe-refresh-balance also writes last_sync_at. Only this function writes this column.
+      if (allAccountsSynced(accountResults)) bankUpdate.transactions_synced_at = bankUpdate.last_sync_at;
 
       // Recompute data_current_through = MAX(transaction_date) over the rows
       // we actually hold for this bank (backward index scan on

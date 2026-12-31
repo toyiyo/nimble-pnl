@@ -21,6 +21,8 @@
 (*                   permits both.                                         *)
 (*   Close        -> close of the month (period lock alone)                *)
 (* Each step is one statement under READ COMMITTED.                        *)
+(* The job takes the shared period lock before JobCheck in SQL. The kernel *)
+(* reads the closed month again at the post, and JobPeriod is that read.   *)
 (* LIMIT: the third line can arrive after JobCheck. An insert does not     *)
 (* wait for the job, so the job cannot see it. The invariant is about the  *)
 (* lines that were there when the job had its locks.                       *)

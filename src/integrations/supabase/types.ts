@@ -2752,6 +2752,7 @@ export type Database = {
           status: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
           sync_error: string | null
+          transactions_synced_at: string | null
           updated_at: string
         }
         Insert: {
@@ -2770,6 +2771,7 @@ export type Database = {
           status?: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id: string
           sync_error?: string | null
+          transactions_synced_at?: string | null
           updated_at?: string
         }
         Update: {
@@ -2788,6 +2790,7 @@ export type Database = {
           status?: Database["public"]["Enums"]["bank_connection_status_enum"]
           stripe_financial_account_id?: string
           sync_error?: string | null
+          transactions_synced_at?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -15617,7 +15620,11 @@ export type Database = {
         Returns: string[]
       }
       clear_bank_transfers: {
-        Args: { p_mode: string; p_restaurant_id: string }
+        Args: {
+          p_line_ids?: string[]
+          p_mode: string
+          p_restaurant_id: string
+        }
         Returns: {
           amount: number
           entry_day: string

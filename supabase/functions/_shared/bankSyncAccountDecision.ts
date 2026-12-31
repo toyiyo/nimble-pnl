@@ -106,6 +106,15 @@ export function shouldStampLastSyncAt(results: AccountSyncResult[]): boolean {
 }
 
 /**
+ * True when each account of the bank gave its transactions. The job for clear
+ * transfers waits for this time (`connected_banks.transactions_synced_at`): one
+ * account that failed can hold the true other side of a transfer.
+ */
+export function allAccountsSynced(results: AccountSyncResult[]): boolean {
+  return results.length > 0 && results.every((r) => r.status === 'ok');
+}
+
+/**
  * `data_current_through` = MAX(transaction_date) over the rows actually held
  * for the bank (design §4.3.3), recomputed after insert. Never invents a
  * date: an empty/all-null input returns null rather than `now()`.

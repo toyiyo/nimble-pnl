@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
+  allAccountsSynced,
   decideAccountAction,
   resultForNeedsReauth,
   resultForSubscribing,
@@ -99,6 +102,23 @@ describe('mixed-subscription account set (design §5b)', () => {
 
     const totalSynced = results.reduce((sum, r) => sum + r.synced, 0);
     expect(totalSynced).toBe(49);
+  });
+});
+
+describe('allAccountsSynced', () => {
+  const ok = { accountId: 'a', synced: 0, status: 'ok' as const };
+
+  it('is true only when each account gave its transactions', () => {
+    expect(allAccountsSynced([ok, { ...ok, accountId: 'b' }])).toBe(true);
+    expect(allAccountsSynced([ok, { ...ok, accountId: 'b', status: 'refresh_failed' }])).toBe(false);
+    expect(allAccountsSynced([ok, { ...ok, accountId: 'b', status: 'needs_reauth' }])).toBe(false);
+    expect(allAccountsSynced([])).toBe(false);
+  });
+
+  it('decides transactions_synced_at, and the balance refresh does not write it', () => {
+    const read = (name: string) => readFileSync(resolve(__dirname, `../../supabase/functions/${name}/index.ts`), 'utf8');
+    expect(read('stripe-sync-transactions')).toContain('if (allAccountsSynced(accountResults)) bankUpdate.transactions_synced_at');
+    expect(read('stripe-refresh-balance')).not.toContain('transactions_synced_at');
   });
 });
 

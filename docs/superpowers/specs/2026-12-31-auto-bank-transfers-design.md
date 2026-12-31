@@ -33,14 +33,14 @@ A pair is clear when all of these are true:
 | 1 | The amounts are opposite, the currency is the same, and the local day is the same (`days_apart = 0`). |
 | 2 | No other open line fits one of the two lines within 5 days (`other_choices = 0`). |
 | 3 | No other line that names a transfer fits, also when it has a category or waits for its other side. A line in a complete pair does not count, and rule 12 is the exception. |
-| 4 | Both bank rows have a link to a ledger account, and the two accounts are different. |
+| 4 | Both bank rows have a link to an active ledger account, and the two accounts are different. |
 | 5 | The bank text of both lines names a transfer (section 3). |
 | 6 | Both lines are `posted`, in the column and in the Stripe copy. No change of the bank waits for a person. |
 | 7 | No line has a category, a split, an entry, a match (expense, payroll, loan, asset, deposit), a reconciliation mark or an exclude. No line waits for a card deposit. |
 | 8 | The outflow has no open expense that fits exactly. Such an expense is a second possible match. |
 | 9 | The day is not in a closed month. |
 | 10 | No line has `automation_hold` or a transfer entry, also a reversed one. The job has no earlier record of this pair in this mode. |
-| 11 | Each connected bank had a sync after the two lines came. After 12 hours the pair does not wait more. |
+| 11 | Each bank that is not disconnected gave its transactions after the two lines came. After 12 hours the pair does not wait more. |
 | 12 | No second line of the same account, amount and day exists. Some banks send two copies of one payment, and a copy can come after the record. |
 | 13 | No recorded transfer waits for one of the two lines (`find_waiting_transfer`). |
 
@@ -49,7 +49,7 @@ A pair is clear when all of these are true:
 `bank_text_names_transfer(text)` is true when the text has a transfer word and no stop word. The words are whole words.
 
 - Transfer words: `transfer`, `transfers`, `xfer`, `xfr`, `trnsfr`, `trnsfer`, `tfr`, `tfer`.
-- Stop words for a fee or a correction: `fee`, `fees`, `refund`, `reversal`, `reversed`, `return`, `returned`, `chargeback`.
+- Stop words for a fee or a correction: `fee`, `fees`, `refund`, `refunded`, `reversal`, `reversed`, `return`, `returned`, `chargeback`.
 - Stop words for a payment company: `stripe`, `square`, `paypal`, `venmo`, `zelle`, `cash app`, `toast`, `clover`, `shopify`,
   `doordash`, `uber`, `grubhub`, `wise`, `remitly`, `western union`. A payout with the text "transfer" is a sales deposit, not a transfer
   between two accounts of the restaurant.
@@ -76,7 +76,8 @@ restaurant, so the locks are short. It stops after 60 seconds. The restaurant wi
 
 In the mode `record`, step 7 writes the row only.
 
-**Why cron and not the sync.** The sync and the file import both bring bank lines. One cron job reads the result of both. It also finds a pair whose second bank synced later. The sync function does not change.
+**Why cron and not the sync.** The sync and the file import both bring bank lines. One cron job reads the result of both. It also finds a pair whose second bank synced later. The sync function writes one
+new column, `connected_banks.transactions_synced_at`. `last_sync_at` is not sufficient, because `stripe-refresh-balance` also writes it.
 
 **Why the source `rule`.** No person accepted the entry, and it is not AI. `assert_accept_source` now also accepts `rule`, but
 only when the request has no user. A client can thus not use this label.
@@ -85,7 +86,7 @@ only when the request has no user. A client can thus not use this label.
 
 ### Lock order
 
-The transfer lock, all bank rows in id order, the period, the accounts of the batch in id order, then the kernel. No other writer waits for a
+The transfer lock, all bank rows in id order, their live proposals, the period, the accounts of the batch in id order, then the kernel. No other writer waits for a
 bank row or for the transfer lock while it holds an account.
 
 ## 5. Tables
@@ -120,8 +121,11 @@ The switch shows only when the mode is `on`. Before that, it would control nothi
 
 ## 8. Health and gate
 
-- `auto_bank_transfers_health(now)` is false when a restaurant in the release has no run for 20 minutes, or when clear pairs
-  wait for more than 10 minutes and the runs record none of them. It is true when the mode is `off` for all restaurants.
+- `auto_bank_transfers_health(now)` is true when the mode is `off` for all restaurants. It is false in these cases:
+  - The cron job does not run for 20 minutes.
+  - The runs of one restaurant fail for more than 10 minutes.
+  - Clear pairs of one restaurant wait for more than 10 minutes, and no run records one.
+- A restaurant that links its second account has no run yet. This is not a failure.
 - The public endpoint `auto-bank-transfers-health` gives `{"ok": boolean}` only, as `punch-reminders-health` does.
 - `auto_bank_transfers_gate_report(...)` gives the same fields as the report for `punch_reminders`. `records` counts the rows,
   `sent` counts the posted transfers, and `no_channel` is always 0.
@@ -165,5 +169,5 @@ of the 14 guards has a counterexample.
 
 ## 11. Speed
 
-One restaurant with 20,000 open lines and 100 clear pairs: 3.7 s for a run that records 20 pairs. The locks last for this time.
+One restaurant with 20,000 open lines and 100 clear pairs: 2.6 s for a run that records 20 pairs. The locks last for this time.
 With the mode `off`, the cron job reads no bank line.

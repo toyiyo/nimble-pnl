@@ -1,7 +1,7 @@
 -- The rules of a clear bank transfer, one line pair for each rule. Invented data only.
 -- Design: docs/superpowers/specs/2026-12-31-auto-bank-transfers-design.md, sections 2 and 3.
 BEGIN;
-SELECT plan(66);
+SELECT plan(69);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('94000000-0000-0000-0000-000000000001', 'auto-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES
@@ -21,7 +21,7 @@ INSERT INTO chart_of_accounts (id, restaurant_id, account_code, account_name, ac
   (pg_temp.id('ac07'), pg_temp.id('a1'), '6100', 'Repairs', 'expense', 'operating_expenses', 'debit'),
   (pg_temp.id('bc01'), pg_temp.id('b1'), '1021', 'Other Checking', 'asset', 'cash', 'debit')
 ON CONFLICT (restaurant_id, account_code) DO NOTHING;
-INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id, status, last_sync_at) VALUES
+INSERT INTO connected_banks (id, restaurant_id, stripe_financial_account_id, institution_name, account_mask, ledger_account_id, status, transactions_synced_at) VALUES
   (pg_temp.id('c1'), pg_temp.id('a1'), 'fa_94_1', 'Test Bank', '0001', pg_temp.id('ac01'), 'connected', now()),
   (pg_temp.id('c2'), pg_temp.id('a1'), 'fa_94_2', 'Test Bank', '0002', pg_temp.id('ac02'), 'connected', now()),
   (pg_temp.id('c3'), pg_temp.id('a1'), 'fa_94_3', 'Test Bank', '0003', pg_temp.id('ac03'), 'connected', now()),
@@ -84,6 +84,9 @@ SELECT pg_temp.line('1051', 'c1', -105); SELECT pg_temp.line('1052', 'c4', 105);
 SELECT ok(NOT pg_temp.clear(105), 'an inflow account with no link waits for a person');
 SELECT pg_temp.line('1071', 'c4', -107); SELECT pg_temp.line('1072', 'c2', 107);
 SELECT ok(NOT pg_temp.clear(107), 'an outflow account with no link waits for a person');
+SELECT pg_temp.pair(108); UPDATE chart_of_accounts SET is_active = false WHERE id = pg_temp.id('ac02');
+SELECT ok(NOT pg_temp.clear(108), 'an account that is not active waits for a person');
+UPDATE chart_of_accounts SET is_active = true WHERE id = pg_temp.id('ac02');
 SELECT pg_temp.line('1061', 'c1', -106); SELECT pg_temp.line('1062', 'c9', 106, p_restaurant => 'b1');
 SELECT ok(NOT pg_temp.clear(106), 'a line of a different restaurant is not the other side');
 SELECT is((SELECT count(*)::int FROM clear_bank_transfers(pg_temp.id('b1'), 'on')), 0, 'the other restaurant has no pair');
@@ -193,8 +196,12 @@ SELECT ok(NOT pg_temp.clear(171), 'a pair that a person undid stays');
 SELECT pg_temp.pair(180);
 UPDATE bank_transactions SET created_at = now() - interval '1 hour' WHERE id = pg_temp.id('1802');
 SELECT ok(pg_temp.clear(180), 'each bank had a sync after the line');
-UPDATE connected_banks SET last_sync_at = now() - interval '2 hours' WHERE id = pg_temp.id('c3');
+UPDATE connected_banks SET transactions_synced_at = now() - interval '2 hours' WHERE id = pg_temp.id('c3');
 SELECT ok(NOT pg_temp.clear(180), 'the pair waits for a bank that did not sync yet');
+UPDATE connected_banks SET last_sync_at = now() WHERE id = pg_temp.id('c3');
+SELECT ok(NOT pg_temp.clear(180), 'a refresh of the balance is not a sync of the transactions');
+UPDATE connected_banks SET status = 'requires_reauth' WHERE id = pg_temp.id('c3');
+SELECT ok(NOT pg_temp.clear(180), 'the pair also waits for a bank that needs a new sign-in');
 UPDATE bank_transactions SET created_at = now() - interval '13 hours' WHERE id = pg_temp.id('1802');
 SELECT ok(pg_temp.clear(180), 'after 12 hours the pair does not wait more');
 UPDATE bank_transactions SET created_at = now() - interval '1 hour' WHERE id = pg_temp.id('1802');

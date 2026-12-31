@@ -251,6 +251,18 @@ test.describe('factory-gate-report endpoint', () => {
     });
   }
 
+  test('gives a record of one restaurant, and does not mix the restaurants', async ({ request }) => {
+    const record = { step: 'record', ...WINDOW };
+    // `other` is in the mode record, and its only row is of the mode on.
+    expect(await readReport(request, { ...record, restaurant_id: other })).toMatchObject({
+      mode: 'record', restaurant_id: other, records: 0, mode_since: '2026-01-05T10:00:00Z',
+    });
+    // `target` is in the mode on, and one of its rows is of the mode record.
+    expect(await readReport(request, { ...record, restaurant_id: target })).toMatchObject({
+      mode: 'record', restaurant_id: target, records: 1, mode_since: null,
+    });
+  });
+
   test('reads the feature of the request', async ({ request }) => {
     const body = await readReport(request, { ...demoParams(), feature: 'auto_bank_transfers' });
     expect(body).toMatchObject({ mode: 'on', restaurant_id: target, records: 0, sent: 0, mode_since: null, secrets_ok: true });

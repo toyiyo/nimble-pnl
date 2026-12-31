@@ -164,15 +164,17 @@ const OBJECT_NAME = (() => {
   );
 })();
 
-const MODE_CHANGE_START =
-  "insert into public . feature_releases ( feature_key , restaurant_id , mode ) values ( '([a-z0-9_]+)' , ";
+const MODE_CHANGE_START = 'insert into public . feature_releases ( feature_key , restaurant_id , mode ) ';
 const MODE_CHANGE_END = ' do update set mode = excluded . mode , updated_at = now ( )';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const ALL_RESTAURANTS_CHANGE = modeChangeRegex(
-  "null , '(off|record|on)' ) on conflict ( feature_key ) where restaurant_id is null",
+  "values ( '([a-z0-9_]+)' , null , '(off|record|on)' ) on conflict ( feature_key ) where restaurant_id is null",
 );
+// A new database has no restaurants, and the row has a foreign key. VALUES fails
+// there, and each later migration with it. This form writes no row.
 const ONE_RESTAURANT_CHANGE = modeChangeRegex(
-  `'(${UUID})' , '(off|record|on)' ) on conflict ( feature_key , restaurant_id )`,
+  `select '([a-z0-9_]+)' , id , '(off|record|on)' from public . restaurants where id = '(${UUID})' ` +
+    'on conflict ( feature_key , restaurant_id )',
 );
 
 /** In the template, a parenthesis with a space at each side is SQL text. */
@@ -441,7 +443,7 @@ function readModeChange(tokens) {
   const all = ALL_RESTAURANTS_CHANGE.exec(text);
   if (all) return { feature: all[1], restaurantId: null, mode: all[2] };
   const one = ONE_RESTAURANT_CHANGE.exec(text);
-  if (one) return { feature: one[1], restaurantId: one[2], mode: one[3] };
+  if (one) return { feature: one[1], restaurantId: one[3], mode: one[2] };
   return null;
 }
 
@@ -752,6 +754,14 @@ function checkRollback(releasePath, mode, { readBase, readHead, now }) {
   return [rollbackProblem(releasePath, base, now)];
 }
 
+/** The PR that starts the first step can add the release file. A PR cannot change the ids of the base. */
+function checkRecordRestaurant(releasePath, restaurantId, { readBase, readHead }) {
+  const restaurants = readRestaurants(readBase(releasePath) ?? readHead(releasePath));
+  if (restaurants && restaurantId === restaurants.demo) return checkDemoRestaurant(releasePath, restaurantId);
+  if (restaurants && restaurantId === restaurants.first) return [];
+  return [`${releasePath}: the release file does not name the restaurant ${restaurantId}`];
+}
+
 function checkModeChange(change, context) {
   const { readBase, readHead, now } = context;
   const releasePath = `${RELEASES}${change.feature}.json`;
@@ -760,7 +770,10 @@ function checkModeChange(change, context) {
     const problems = checkDemoRestaurant(releasePath, restaurants.demo);
     if (problems.length > 0) return problems;
   }
-  if (change.mode !== 'on') return change.restaurantId === null ? checkRollback(releasePath, change.mode, context) : [];
+  if (change.mode !== 'on' && change.restaurantId === null) return checkRollback(releasePath, change.mode, context);
+  // A rollback is always possible.
+  if (change.mode === 'off') return [];
+  if (change.mode === 'record') return checkRecordRestaurant(releasePath, change.restaurantId, context);
   if (!restaurants) return [`${releasePath}: the base has no release file with a demo and a first restaurant`];
   const steps = stepsBefore(change, restaurants);
   if (!steps) return [`${releasePath}: the base does not name the restaurant ${change.restaurantId}`];
@@ -777,7 +790,8 @@ function checkModeChange(change, context) {
     ];
   }
 
-  const restaurantOfStep = { record: null, ...restaurants };
+  // A record can run in all restaurants (null) or in the first restaurant only.
+  const restaurantsOfStep = { record: [null, restaurants.first], demo: [restaurants.demo], first: [restaurants.first] };
   return steps.flatMap((step) => {
     const gatePath = `${GATES}${change.feature}/${step}.json`;
     const text = readHead(gatePath);
@@ -785,8 +799,8 @@ function checkModeChange(change, context) {
     const result = parseObject(text);
     const problems = checkGateResult(result, change, now);
     if (problems.length === 0 && result.step !== step) problems.push(`step is ${result.step}, not ${step}`);
-    if (problems.length === 0 && result.restaurant_id !== restaurantOfStep[step]) {
-      problems.push(`restaurant_id is ${result.restaurant_id}, not ${restaurantOfStep[step]}`);
+    if (problems.length === 0 && !restaurantsOfStep[step].includes(result.restaurant_id)) {
+      problems.push(`restaurant_id is ${result.restaurant_id}, not ${restaurantsOfStep[step].map(String).join(' or ')}`);
     }
     if (problems.length === 0) problems.push(...checkWindowStart(result, readBase(releasePath)));
     return problems.map((problem) => `${gatePath}: ${problem}`);

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
@@ -50,7 +50,7 @@ VALUES ('punch_reminders', NULL, '${mode}')
 ON CONFLICT (feature_key) WHERE restaurant_id IS NULL
 DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();`
     : `INSERT INTO public.feature_releases (feature_key, restaurant_id, mode)
-VALUES ('punch_reminders', '${restaurantId}', '${mode}')
+SELECT 'punch_reminders', id, '${mode}' FROM public.restaurants WHERE id = '${restaurantId}'
 ON CONFLICT (feature_key, restaurant_id)
 DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();`;
 }
@@ -100,6 +100,80 @@ function gateResult(step: string, change: Record<string, unknown> = {}): Record<
 
 const gateFiles = (...steps: string[]): Files =>
   Object.fromEntries(steps.map((step) => [gatePath(step), JSON.stringify(gateResult(step))]));
+
+// A new database has no restaurants, and the row has a foreign key. Thus the
+// statement for one restaurant writes no row when the restaurant does not exist.
+describe('evaluate: the statement for one restaurant', () => {
+  const base = { [RELEASE]: release() };
+
+  it.each(['record', 'off'] as const)('accepts the mode %s for the demo and the first restaurant', (mode) => {
+    for (const id of [DEMO, FIRST]) expect(runMigration(modeChange(id, mode), { base })).toEqual({ ok: true, problems: [] });
+  });
+
+  it('accepts a restaurant of the release file that the PR adds', () => {
+    expect(runMigration(modeChange(FIRST, 'record'), { head: { [RELEASE]: release() } }).ok).toBe(true);
+  });
+
+  it.each<[string, Files, Files]>([
+    ['the release file does not name it', base, {}],
+    ['only the PR names it, and the base has a release file', base, { [RELEASE]: release(DEMO, OTHER) }],
+    ['there is no release file', {}, {}],
+  ])('refuses the mode record for another restaurant when %s', (_name, files, head) => {
+    const { problems } = runMigration(modeChange(OTHER, 'record'), { base: files, head });
+    expect(problems.join()).toContain(`the release file does not name the restaurant ${OTHER}`);
+  });
+
+  it('refuses the mode on for another restaurant', () => {
+    const { problems } = runMigration(modeChange(OTHER, 'on'), { base });
+    expect(problems.join()).toContain(`the base does not name the restaurant ${OTHER}`);
+  });
+
+  it('accepts each statement of the README', () => {
+    const readme = readFileSync(path.resolve('docs/factory/releases/README.md'), 'utf8');
+    const statements = [...readme.matchAll(/```sql\n([\s\S]*?)```/g)].map(([, sql]) => sql.replace('<restaurant id>', FIRST));
+    expect(statements.flatMap((sql) => checkMigration(sql).modeChanges)).toEqual([
+      { feature: 'punch_reminders', restaurantId: FIRST, mode: 'record' },
+      { feature: 'punch_reminders', restaurantId: null, mode: 'off' },
+    ]);
+  });
+
+  it('permits the mode off for each restaurant, because a rollback must always be possible', () => {
+    expect(runMigration(modeChange(OTHER, 'off'), { base }).ok).toBe(true);
+  });
+
+  const good = modeChange(FIRST, 'record');
+  it.each([
+    ['VALUES, which fails in a new database', good.replace(/SELECT.*/, `VALUES ('punch_reminders', '${FIRST}', 'record')`)],
+    ['no WHERE', good.replace(/ WHERE id = '[^']*'/, '')],
+    ['a second condition', good.replace(`'${FIRST}'`, `'${FIRST}' OR true`)],
+    ['another column', good.replace('WHERE id =', 'WHERE owner_id =')],
+    ['another operator', good.replace('WHERE id =', 'WHERE id <>')],
+    ['another table', good.replace('public.restaurants', 'public.employees')],
+    ['no schema', good.replace('public.restaurants', 'restaurants')],
+    ['a second table', good.replace('public.restaurants', 'public.restaurants, public.employees')],
+    ['another value for the id', good.replace(', id,', `, '${OTHER}',`)],
+    ['an unknown mode', good.replace("'record'", "'all'")],
+    ['an id that is not a UUID', good.replace(FIRST, 'x')],
+  ])('refuses the statement with %s', (_name, sql) => {
+    expect(sql).not.toBe(good);
+    expect(runMigration(sql, { base }).problems.join()).toContain('it is not an exact mode change');
+  });
+});
+
+describe('evaluate: a record of one restaurant', () => {
+  const turnOnFirst = (recordOf: string | null) => runMigration(modeChange(FIRST, 'on'), {
+    base: { [RELEASE]: release() },
+    head: { ...gateFiles('demo'), [gatePath('record')]: JSON.stringify(gateResult('record', { restaurant_id: recordOf })) },
+  });
+
+  it.each([['all restaurants', null], ['the first restaurant', FIRST]])('accepts the record of %s for the first restaurant', (_name, id) => {
+    expect(turnOnFirst(id)).toEqual({ ok: true, problems: [] });
+  });
+
+  it.each([['the demo restaurant', DEMO], ['another restaurant', OTHER]])('refuses the record of %s', (_name, id) => {
+    expect(turnOnFirst(id).problems.join()).toContain(`restaurant_id is ${id}, not null or ${FIRST}`);
+  });
+});
 
 describe('evaluate: migrations', () => {
   it('passes an additive migration', () => {
@@ -541,7 +615,6 @@ describe('evaluate: mode changes', () => {
   it.each<[Mode, string | null]>([
     ['record', null],
     ['off', null],
-    ['record', OTHER],
     ['off', OTHER],
   ])('passes a mode change to %s with no gate file (restaurant %s)', (mode, restaurantId) => {
     expect(runMigration(modeChange(restaurantId, mode))).toEqual({ ok: true, problems: [] });

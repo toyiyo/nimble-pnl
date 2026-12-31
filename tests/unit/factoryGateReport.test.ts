@@ -118,7 +118,8 @@ describe('factory gate report: input', () => {
     ['window_end', { ...RECORD, window_end: '2026-12-31T00:00:00' }],
     ['window_end', { ...RECORD, window_end: '2026-12-30T00:00:00Z' }],
     ['window_end', { ...RECORD, window_end: '2027-01-30T00:00:01Z' }],
-    ['restaurant_id', { ...RECORD, restaurant_id: DEMO }],
+    ['restaurant_id', { ...RECORD, restaurant_id: 'x' }],
+    ['restaurant_id', { ...RECORD, restaurant_id: '' }],
     ['restaurant_id', { ...ON, step: 'all' }],
     ['restaurant_id', without(ON, 'restaurant_id')],
     ['restaurant_id', { ...ON, step: 'first', restaurant_id: 'x' }],
@@ -206,6 +207,47 @@ describe('factory gate report: output', () => {
     expect(await response.json()).toEqual({ error: 'report_failed' });
     expect(log).toHaveBeenCalled();
     log.mockRestore();
+  });
+});
+
+// A record can run in one restaurant. The request then names it. The report does
+// not guess a restaurant, so it never mixes the counts or the start of two.
+describe('factory gate report: a record of one restaurant', () => {
+  const row = (restaurant_id: string, hour: number, mode = 'record'): Row =>
+    ({ restaurant_id, mode, updated_at: `2026-12-30T${hour}:00:00Z` });
+  const demo = row(DEMO, 10);
+  const other = row(OTHER, 11);
+  const all = globalRow('record');
+  const ALL_SINCE = '2026-12-29T20:00:00Z';
+
+  /** The answer for a table. The filter is the one of factory-gate-report/index.ts. */
+  async function read(table: Row[], id: string | null) {
+    const fetchCounts = vi.fn(async (_feature: string, args: { p_restaurant_id: string | null }) =>
+      ({ ...counts, restaurant_id: args.p_restaurant_id }));
+    const fetchModeRows = async (_feature: string, wanted: string | null) =>
+      table.filter((r) => r.restaurant_id === null || (wanted !== null && r.restaurant_id === wanted));
+    const respond = createGateReportResponder({ secret: SECRET, fetchCounts, fetchModeRows, readEnv });
+    const { mode_since, restaurant_id } = await (await respond(request(id === null ? RECORD : { ...RECORD, restaurant_id: id }))).json();
+    expect(fetchCounts).toHaveBeenCalledWith('punch_reminders', expect.objectContaining({ p_restaurant_id: id, p_mode: 'record' }));
+    return { mode_since, restaurant_id };
+  }
+
+  it.each<[string, Row[], string | null, string | null]>([
+    ['no row, all restaurants', [], null, null],
+    ['no row, one restaurant', [], DEMO, null],
+    ['one row, its restaurant', [demo], DEMO, '2026-12-30T10:00:00Z'],
+    ['one row, another restaurant', [demo], OTHER, null],
+    ['one row, all restaurants', [demo], null, null],
+    ['two rows, the first one', [demo, other], DEMO, '2026-12-30T10:00:00Z'],
+    ['two rows, the second one', [demo, other], OTHER, '2026-12-30T11:00:00Z'],
+    ['two rows, all restaurants', [demo, other], null, null],
+    ['a null row and a row, its restaurant', [all, demo], DEMO, '2026-12-30T10:00:00Z'],
+    ['a null row and a row, another restaurant', [all, demo], OTHER, ALL_SINCE],
+    ['a null row and a row, all restaurants', [all, demo], null, ALL_SINCE],
+    ['a null row and a row that is off, its restaurant', [all, row(DEMO, 10, 'off')], DEMO, null],
+    ['a null row that is off and a row, its restaurant', [globalRow('off'), demo], DEMO, '2026-12-30T10:00:00Z'],
+  ])('%s', async (_name, table, id, since) => {
+    expect(await read(table, id)).toEqual({ mode_since: since, restaurant_id: id });
   });
 });
 

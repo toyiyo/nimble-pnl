@@ -10,7 +10,8 @@
 --   $3  uuid         The restaurant. NULL reads all restaurants.
 --   $4  text         The mode of the rows.
 -- Values for each step of the release:
---   record  $3 is NULL                     $4 is 'record'
+--   record  $3 is NULL, or the first restaurant when the record runs there only
+--                                          $4 is 'record'
 --   demo    $3 is the demo restaurant      $4 is 'on'
 --   first   $3 is the first restaurant     $4 is 'on'
 -- With PREPARE: PREPARE gate(timestamptz, timestamptz, uuid, text) AS <this file>

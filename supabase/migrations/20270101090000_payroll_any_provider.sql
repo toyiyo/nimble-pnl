@@ -418,6 +418,7 @@ DECLARE
   v_totals     jsonb;
   v_split      jsonb;
   v_id         uuid;
+  v_seen_id    uuid;
   v_can_be_second boolean;
   v_other_provider boolean;
   v_keep_source text;
@@ -448,6 +449,11 @@ BEGIN
     PERFORM ledger_lock_reference(p_restaurant_id, 'payroll_import', NULL, 'import');
   END IF;
   v_source := v_new->>'source_payroll_id';
+  -- With a revision, the id is the payroll of the preview. Two payrolls can have the same revision.
+  IF p_expected_revision IS NOT NULL THEN
+    v_seen_id := p_new_import_id;
+    p_new_import_id := NULL;
+  END IF;
   v_can_be_second := v_new->>'run_type' <> 'regular' AND p_new_import_id IS NULL;
   IF p_new_import_id IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM payroll_imports WHERE id = p_new_import_id AND restaurant_id <> p_restaurant_id) THEN
@@ -547,11 +553,12 @@ BEGIN
       RETURN jsonb_build_object('action', CASE WHEN v_can_be_second THEN 'needs_choice' ELSE 'unchanged' END, 'import_id', v_row.id, 'revision', v_row.revision,
                                 'journal_entry_id', v_row.journal_entry_id, 'changes', v_changes);
     END IF;
-    v_action := CASE WHEN p_dry_run OR p_expected_revision IS DISTINCT FROM v_row.revision
+    v_action := CASE WHEN p_dry_run OR p_expected_revision IS DISTINCT FROM v_row.revision OR v_seen_id <> v_row.id
                      THEN 'needs_confirm' ELSE 'replaced' END;
   ELSE
     -- A confirm of a change that a different user undid needs a new confirm.
-    v_action := CASE WHEN v_row.id IS NOT NULL AND p_expected_revision <> v_row.revision
+    v_action := CASE WHEN (v_seen_id IS NOT NULL AND v_seen_id IS DISTINCT FROM v_row.id)
+                       OR (v_row.id IS NOT NULL AND p_expected_revision <> v_row.revision)
                      THEN 'needs_confirm' ELSE 'new' END;
     SELECT p.check_date INTO v_similar FROM payroll_imports p
     WHERE p.restaurant_id = p_restaurant_id AND p.status = 'posted'
@@ -973,8 +980,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     SELECT t.id, min(e.entry_date) AS entry_date, t.description, a.account_name, a.account_subtype::text AS account_subtype,
            sum(l.debit_amount - l.credit_amount) AS amount,
            CASE WHEN t.description ~* '\m(payroll)?tax(es)?\M' THEN 'taxes' WHEN t.description ~* '\mnet\M' THEN 'net_pay' END AS line_kind,
+           -- The name of the provider is not a fee word, for example in "Coastal Billing".
            EXISTS (SELECT 1 FROM payroll_bank_words(p_restaurant_id) w
-                   WHERE concat_ws(' ', t.description, t.merchant_name) ~* w.bank_pattern AND t.description ~* w.fee_pattern) AS is_fee
+                   WHERE concat_ws(' ', t.description, t.merchant_name) ~* w.bank_pattern
+                     AND regexp_replace(concat_ws(' ', t.description, t.merchant_name), w.bank_pattern, '', 'gi') ~* w.fee_pattern) AS is_fee
     FROM bank_transactions t
     CROSS JOIN (SELECT string_agg(bank_pattern, '|') AS pattern FROM payroll_bank_words(p_restaurant_id)) named
     CROSS JOIN LATERAL ledger_bank_line_entries(t.restaurant_id, t.id, t.transfer_pair_id) e

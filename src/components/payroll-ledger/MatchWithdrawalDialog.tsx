@@ -175,7 +175,7 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit
             )}
             {showAll && Boolean(suggestions?.length) && (
               <p className="text-[13px] text-muted-foreground">
-                Use Split for a line with a different amount.{suggestions?.length === 90 && ' The list shows only 90 lines, with the nearest dates.'}
+                Use Split for a line with a different amount.{suggestions?.length === 90 && ' The list shows only 90 lines. The lines that match or have the name of the provider are first.'}
               </p>
             )}
           </section>

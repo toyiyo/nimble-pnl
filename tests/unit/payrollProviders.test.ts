@@ -182,6 +182,13 @@ describe('parsePayrollJournal for each provider', () => {
       .toEqual([['Bar', [2]], ['Office', []]]);
   });
 
+  it('names a row that only its department shows as a subtotal', () => {
+    const csv = [`${HEADER},Employer Taxes`, row('', 'Kitchen', '5'), row('', 'Total Wine', '5')].join('\n');
+    const { payrolls, warnings } = parsePayrollJournal(csv, OTHER);
+    expect(payrolls[0].totals.net_pay).toBe(90);
+    expect(warnings).toContain('The import did not count these rows as pay, because their department looks like a subtotal: 3. Check them.');
+  });
+
   it('accepts a department with a name such as "Total Wine"', () => {
     const { payrolls, errors } = parsePayrollJournal([`${HEADER},Employer Taxes`, row('A', 'Total Wine', '5')].join('\n'), { provider: 'gusto' });
     expect(errors).toEqual([]);

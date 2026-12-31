@@ -179,13 +179,15 @@ export function ImportPayrollDialog({
       if (run === runId.current) setItems((current) => current.map((old, i) => (i === index ? { ...old, ...item } : old)));
     };
     try {
+      // A confirm names the payroll of the preview and its revision.
+      const isConfirm = preview?.action === 'needs_confirm';
       const result = await importPayroll.mutateAsync({
         payroll,
-        newImportId,
-        expectedRevision: preview?.action === 'needs_confirm' ? preview.revision : undefined,
+        newImportId: isConfirm ? (preview.import_id ?? undefined) : newImportId,
+        expectedRevision: isConfirm ? preview.revision : undefined,
       });
       if (result.action === 'needs_confirm' || result.action === 'needs_choice') {
-        update({ preview: result, error: null });
+        update(await loadPreview(payroll, newImportId));
         toast.warning('Another user changed this payroll. Read the new preview.');
         return;
       }

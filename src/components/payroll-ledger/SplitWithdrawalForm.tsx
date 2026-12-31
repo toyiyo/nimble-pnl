@@ -40,12 +40,12 @@ export function SplitWithdrawalForm({ line, payrolls, isPending, onMatch }: Spli
   const entered = parts.map((part) => ({ ...part, cents: toCents(amounts[part.key] ?? '') }));
   const hasError = entered.some(({ cents, open }) => cents === null || cents < 0 || cents > Math.round(open * 100));
   // A line with only a fee needs a category on the Banking page, not a match.
-  const paysPayroll = entered.some(({ kind, cents }) => kind !== 'fees' && cents);
+  const paidPart = entered.find(({ kind, cents }) => kind !== 'fees' && cents);
   const rest = lineCents - entered.reduce((sum, { cents }) => sum + (cents ?? 0), 0);
 
   const statusText = () => {
     if (hasError) return 'An amount is not correct, or it is more than the open amount.';
-    if (rest === 0 && !paysPayroll) return 'A line with only a fee needs a category on the Banking page.';
+    if (rest === 0 && !paidPart) return 'A line with only a fee needs a category on the Banking page.';
     return `${formatCurrency(rest / 100)} left to match`;
   };
 
@@ -74,9 +74,14 @@ export function SplitWithdrawalForm({ line, payrolls, isPending, onMatch }: Spli
           {statusText()}
         </p>
         <Button
-          disabled={isPending || hasError || rest !== 0 || !paysPayroll}
+          disabled={isPending || hasError || rest !== 0 || !paidPart}
           onClick={() => onMatch(entered.filter(({ cents }) => cents)
-            .map(({ payroll, kind, cents }) => ({ payroll_import_id: payroll.id, kind, amount: (cents ?? 0) / 100 })))}
+            .map(({ payroll, kind, cents }) => ({
+              // The fee belongs to a payroll that this line pays. The line can pay a different one than the dialog shows.
+              payroll_import_id: kind === 'fees' && paidPart ? paidPart.payroll.id : payroll.id,
+              kind,
+              amount: (cents ?? 0) / 100,
+            })))}
           className={PRIMARY_CLASS}
         >
           Match the split

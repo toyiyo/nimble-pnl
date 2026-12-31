@@ -192,12 +192,17 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
       if (words.length > 0) names.set(words.join(' '), words);
     }
   }
-  const isTotalRow = (row: string[]) => {
+  /** The rows that only the name of the department shows as a subtotal. */
+  const unclearRows: number[] = [];
+  const isTotalRow = (row: string[], line: number) => {
     if (row.some((value) => TOTAL_ROW.test(value.trim()))) return true;
     // A department can have such a name when the row also has the name of an employee.
     const isEmployee = columns.employee.some((column) => row[column]?.trim() && !SUBTOTAL_ROW.test(row[column].trim()));
-    return row.some((value, column) =>
-      SUBTOTAL_ROW.test(value.trim()) && !(isEmployee && columns.department.includes(column)));
+    const marks = row.flatMap((value, column) => (SUBTOTAL_ROW.test(value.trim()) ? [column] : []));
+    const isOnlyDepartment = marks.every((column) => columns.department.includes(column));
+    if (marks.length === 0 || (isEmployee && isOnlyDepartment)) return false;
+    if (isOnlyDepartment) unclearRows.push(line);
+    return true;
   };
   const dataRows: string[][] = [];
   // `starts` has the file sum at the start of the file and after each total row.
@@ -210,7 +215,7 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
     const row = rows[index];
     if (row.every((value) => value.trim() === '')) continue;
     const line = index + 1;
-    if (isTotalRow(row)) {
+    if (isTotalRow(row, line)) {
       endsWithTotal = true;
       const wrongFields = (start: Cents) => moneyFields.filter((field) =>
         columns[field].some((column) => (row[column] ?? '').trim() !== '')
@@ -294,6 +299,9 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
     // With two equal columns, nobody knows which one is the sum. They can be two real costs.
     if (withAmount.length > 2) errors.push(`${text} Select "Not used" for it.`);
     else warnings.push(text);
+  }
+  if (unclearRows.length > 0) {
+    warnings.push(`The import did not count these rows as pay, because their department looks like a subtotal: ${unclearRows.join(', ')}. Check them.`);
   }
   const unused = [...unknownWithAmount].map((column) =>
     `The import does not use the column "${header[column]}". Check that it is not part of the pay.`);

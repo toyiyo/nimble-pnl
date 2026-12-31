@@ -254,11 +254,8 @@
 
 ## AI-Powered Features
 
-### AI Assistant
-- **Natural Language Queries** - Ask questions about your business in plain English
-- **Instant Insights** - Get answers about sales, costs, and operations
-- **Contextual Recommendations** - Suggestions based on your data
-- **24/7 Availability** - Get help anytime from the chat bubble
+### Claude and ChatGPT
+- **Connector** - Ask Claude or ChatGPT about the restaurant (page `/connect-ai`, `docs/CLAUDE_INTEGRATION.md`)
 
 ### Intelligent Automation
 - **Smart Categorization** - AI suggests transaction categories

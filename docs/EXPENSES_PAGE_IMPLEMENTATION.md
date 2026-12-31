@@ -90,7 +90,7 @@ Benefits:
 ```
 📊 Main
   • Dashboard
-  • AI Assistant
+  • Use Claude or ChatGPT
   • Integrations
   • POS Sales
 

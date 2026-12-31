@@ -8,9 +8,6 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { RestaurantProvider, useRestaurantContext } from "@/contexts/RestaurantContext";
 import { ViewModeProvider, useViewMode } from "@/contexts/ViewModeContext";
-import { AiChatProvider } from "@/contexts/AiChatContext";
-import { AiChatBubble } from "@/components/ai-chat/AiChatBubble";
-import { AiChatPanel } from "@/components/ai-chat/AiChatPanel";
 import { AppHeader } from "@/components/AppHeader";
 import { SkipToContent, MAIN_CONTENT_ID } from "@/components/SkipToContent";
 import { AppSidebar } from "@/components/AppSidebar";
@@ -116,28 +113,23 @@ function LayoutSwitcher({ children, noChrome, isMobile }: { children: React.Reac
   }
 
   return (
-    <>
-      <SidebarProvider defaultOpen={true}>
-        <SkipToContent />
-        <div className="min-h-screen flex w-full bg-background overflow-x-clip">
-          <AppSidebar />
-          <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
-            <AppHeader />
-            <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 container px-4 py-4 md:py-6 max-w-full overflow-x-clip scroll-mt-14 focus:outline-none">
-              {viewMode === 'work' && (
-                <div className="mb-4">
-                  <PersonalViewBanner variant="desktop" />
-                </div>
-              )}
-              {children}
-            </main>
-          </div>
+    <SidebarProvider defaultOpen={true}>
+      <SkipToContent />
+      <div className="min-h-screen flex w-full bg-background overflow-x-clip">
+        <AppSidebar />
+        <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
+          <AppHeader />
+          <main id={MAIN_CONTENT_ID} tabIndex={-1} className="flex-1 container px-4 py-4 md:py-6 max-w-full overflow-x-clip scroll-mt-14 focus:outline-none">
+            {viewMode === 'work' && (
+              <div className="mb-4">
+                <PersonalViewBanner variant="desktop" />
+              </div>
+            )}
+            {children}
+          </main>
         </div>
-      </SidebarProvider>
-      {/* Floating AI Chat - only for non-kiosk authenticated pages */}
-      <AiChatBubble />
-      <AiChatPanel />
-    </>
+      </div>
+    </SidebarProvider>
   );
 }
 
@@ -190,13 +182,11 @@ function ProtectedRoute({ children, allowStaff = false, noChrome = false }: { ch
   return (
     <RestaurantProvider>
       <ViewModeProvider>
-        <AiChatProvider>
-          <StaffRoleChecker allowStaff={allowStaff} currentPath={pathname}>
-            <LayoutSwitcher noChrome={noChrome} isMobile={isMobile}>
-              {children}
-            </LayoutSwitcher>
-          </StaffRoleChecker>
-        </AiChatProvider>
+        <StaffRoleChecker allowStaff={allowStaff} currentPath={pathname}>
+          <LayoutSwitcher noChrome={noChrome} isMobile={isMobile}>
+            {children}
+          </LayoutSwitcher>
+        </StaffRoleChecker>
       </ViewModeProvider>
     </RestaurantProvider>
   );

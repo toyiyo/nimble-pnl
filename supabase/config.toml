@@ -178,9 +178,6 @@ verify_jwt = false
 [functions.stripe-sync-invoice-status]
 verify_jwt = true
 
-[functions.ai-chat-stream]
-verify_jwt = true
-
 [functions.ai-execute-tool]
 verify_jwt = true
 

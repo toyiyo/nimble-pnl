@@ -175,7 +175,6 @@ describe('usePermissions Hook', () => {
     it('should have dashboard access', () => {
       const { result } = renderHook(() => usePermissions());
       expect(result.current.hasCapability('view:dashboard')).toBe(true);
-      expect(result.current.hasCapability('view:ai_assistant')).toBe(true);
     });
   });
 

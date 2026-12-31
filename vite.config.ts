@@ -9,8 +9,6 @@ const VENDOR_CHUNKS: Record<string, string[]> = {
   'ui-vendor': ['@radix-ui/react-dialog/', '@radix-ui/react-dropdown-menu/', '@radix-ui/react-select/'],
   'chart-vendor': ['recharts/'],
   // Deduplicate large libraries that were being bundled multiple times
-  // Match the entry only, so that the lazy diagram modules stay in their own chunks
-  'mermaid': ['mermaid/dist/mermaid.core.mjs'],
   'date-fns': ['date-fns/'],
 };
 

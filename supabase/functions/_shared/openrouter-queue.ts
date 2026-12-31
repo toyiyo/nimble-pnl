@@ -1,4 +1,4 @@
-// The group queue for the chat functions: ai-chat-stream and ai-execute-tool.
+// The group queue for the model call of ai-execute-tool (get_ai_insights).
 // Pure TypeScript. No Deno globals, so Vitest can import this file.
 
 import { OPENROUTER_MAX_MODELS_PER_REQUEST, nextModelQueue, readServedModel } from './openrouter-models.ts';

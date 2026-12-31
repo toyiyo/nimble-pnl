@@ -195,9 +195,9 @@ describe('expandAreas', () => {
     expect(expandAreas({ assets: 'manage' }, [])).toContain('edit:assets');
   });
 
-  it('grants view:ai_assistant only when reports is at manage (matches the legacy CASE, minus the subscription gate)', () => {
-    expect(expandAreas({ reports: 'view' }, [])).not.toContain('view:ai_assistant');
-    expect(expandAreas({ reports: 'manage' }, [])).toContain('view:ai_assistant');
+  it('gives reports no manage level, because no capability is behind it', () => {
+    expect(PAGE_AREAS.find((a) => a.key === 'reports')?.hasManageTier).toBe(false);
+    expect(expandAreas({ reports: 'manage' }, [])).toEqual(expandAreas({ reports: 'view' }, []));
   });
 
   it('grants view:financial_intelligence at either financial_intelligence tier (matches the legacy CASE, minus the subscription gate)', () => {

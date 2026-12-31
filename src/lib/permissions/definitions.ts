@@ -26,7 +26,6 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   owner: [
     // Owners have all capabilities
     'view:dashboard',
-    'view:ai_assistant',
     'view:transactions',
     'edit:transactions',
     'view:banking',
@@ -97,7 +96,6 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   manager: [
     // Managers have most capabilities except some admin settings
     'view:dashboard',
-    'view:ai_assistant',
     'view:transactions',
     'edit:transactions',
     'view:banking',
@@ -165,7 +163,6 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   operations_manager: [
     // All operations except accounting (bookkeeping) and admin.
     'view:dashboard',
-    'view:ai_assistant',
     'view:inventory',
     'edit:inventory',
     'view:inventory_audit',
@@ -306,9 +303,8 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
 
   collaborator_operations_manager: [
     // Mirrors internal operations_manager minus team/manage-employees/edit-payroll.
-    // Full operational breadth (inventory + recipe ops + view payroll + AI assistant).
+    // Full operational breadth (inventory + recipe ops + view payroll).
     'view:dashboard',
-    'view:ai_assistant',
     'view:inventory',
     'edit:inventory',
     'view:inventory_audit',

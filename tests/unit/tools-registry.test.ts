@@ -518,7 +518,7 @@ describe('tools-registry: missingRequiredArgs (D10)', () => {
   });
 
   it('reports every required field when args is not a plain object', () => {
-    // ai-chat-stream forwards the raw string when the model sends bad JSON.
+    // A client can send a string when the model writes bad JSON.
     for (const args of ['{"start_date": 2026', null, undefined, 42, ['start_date']]) {
       expect(missingRequiredArgs('get_bank_transactions', args)).toEqual(['start_date', 'end_date']);
     }

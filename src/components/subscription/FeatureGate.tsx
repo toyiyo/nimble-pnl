@@ -29,8 +29,8 @@ interface FeatureGateProps {
  *
  * Usage:
  * ```tsx
- * <FeatureGate featureKey="ai_assistant">
- *   <AiAssistantComponent />
+ * <FeatureGate featureKey="banking">
+ *   <BankAccounts />
  * </FeatureGate>
  * ```
  */
@@ -165,7 +165,7 @@ export function FeatureGate({
  *
  * Usage:
  * ```tsx
- * const { hasAccess, requiredTier } = useFeatureAccess('ai_assistant');
+ * const { hasAccess, requiredTier } = useFeatureAccess('banking');
  * if (!hasAccess) {
  *   return <UpgradePrompt tier={requiredTier} />;
  * }

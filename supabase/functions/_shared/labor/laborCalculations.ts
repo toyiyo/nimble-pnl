@@ -121,7 +121,7 @@ export interface EmployeeLaborCost {
 }
 
 /**
- * Per-employee hours/cost summary used by the AI chat tools
+ * Per-employee hours/cost summary used by the connector tools
  * (get_labor_costs.employee_breakdown and get_time_punches).
  */
 export interface EmployeeHoursSummary {
@@ -668,7 +668,7 @@ export function calculateActualLaborCost(
 }
 
 // ============================================================================
-// Per-employee Rollup (AI Chat: get_labor_costs.employee_breakdown,
+// Per-employee Rollup (connector: get_labor_costs.employee_breakdown,
 // get_time_punches)
 // ============================================================================
 

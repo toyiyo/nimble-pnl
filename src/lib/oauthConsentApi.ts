@@ -39,7 +39,7 @@ export class ConsentApiError extends Error {
 }
 
 /**
- * Web hosts of the AI assistants that EasyShiftHQ supports, for their OAuth
+ * Web hosts of Claude and ChatGPT, for their OAuth
  * callback: Claude (claude.ai, claude.com) and ChatGPT (chatgpt.com).
  */
 const TRUSTED_REDIRECT_HOSTS = ['claude.ai', 'claude.com', 'chatgpt.com'];
@@ -47,7 +47,7 @@ const TRUSTED_REDIRECT_HOSTS = ['claude.ai', 'claude.com', 'chatgpt.com'];
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
 /**
- * - `trusted`: a supported AI assistant host (Claude, ChatGPT) over HTTPS.
+ * - `trusted`: a host of Claude or ChatGPT over HTTPS.
  * - `loopback`: an app on this computer. This is not proof that the app is
  *   Claude, so the page shows a note.
  * - `unknown`: any other host. The page does not let the user allow it.

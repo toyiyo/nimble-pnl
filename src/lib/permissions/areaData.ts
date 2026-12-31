@@ -58,7 +58,7 @@ export const PAGE_AREA_ROWS: readonly PageAreaRow[] = [
   ['inventory', '/inventory', true, 'manage', 'Counts, stock levels, unit costs', 'adjust counts and costs'],
   ['inventory_audit', '/inventory-audit', true, 'manage', 'Count sessions and variance', 'run and close audits'],
   ['purchasing', '/purchase-orders', true, 'manage', 'POs, receiving, supplier invoices', 'raise and receive POs'],
-  ['reports', '/reports', true, 'view', 'Saved reports and P&L trends', 'use the AI assistant'],
+  ['reports', '/reports', false, 'view', 'Saved reports and P&L trends'],
 
   // Accounting
   ['budget', '/budget', false, 'view', 'Targets and burn against plan'],

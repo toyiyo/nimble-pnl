@@ -16,11 +16,13 @@ const LONG_AGO = new Date(Date.now() - 12 * 86_400_000).toISOString().slice(0, 1
 const PERIOD = { period: 'custom', start_date: DAY, end_date: DAY };
 
 type Answer = 'sales' | 'hidden' | 'refused';
-type Row = { kpis: Answer; hourly: Answer; totals: Answer };
+type Row = { kpis: Answer; hourly: Answer; totals: Answer; foodCost?: number };
 
 /** What each role gets. `hidden` is a result with `sales_hidden` and no sales value. */
 const ALL: Row = { totals: 'sales', hourly: 'sales', kpis: 'sales' };
-const HIDDEN: Row = { totals: 'refused', hourly: 'refused', kpis: 'hidden' };
+const HIDDEN: Row = { totals: 'refused', hourly: 'refused', kpis: 'hidden', foodCost: 8 };
+/** No view:inventory: the table rules give no stock use. */
+const HIDDEN_NO_STOCK: Row = { ...HIDDEN, foodCost: 0 };
 const ROLES: Record<string, Row> = {
   owner: ALL,
   manager: ALL,
@@ -31,8 +33,8 @@ const ROLES: Record<string, Row> = {
   collaborator_operations_manager: { ...ALL, kpis: 'refused' },
   collaborator_inventory: HIDDEN,
   collaborator_chef: HIDDEN,
-  staff: HIDDEN,
-  kiosk: HIDDEN,
+  staff: HIDDEN_NO_STOCK,
+  kiosk: HIDDEN_NO_STOCK,
   collaborator_tax_preparer: { totals: 'refused', hourly: 'refused', kpis: 'refused' },
 };
 
@@ -40,7 +42,7 @@ const ROLES: Record<string, Row> = {
 const CUSTOM: Record<string, { areas: string[]; row: Row }> = {
   'custom with sales': { areas: ['recipes', 'scheduling', 'sales'], row: ALL },
   'custom with statements': { areas: ['recipes', 'scheduling', 'financial_statements'], row: ALL },
-  'custom with no sales': { areas: ['recipes', 'scheduling', 'payroll'], row: HIDDEN },
+  'custom with no sales': { areas: ['recipes', 'scheduling', 'payroll'], row: HIDDEN_NO_STOCK },
 };
 
 /** Tools that a role with no sales can call or not: no answer can hold the sales. */
@@ -145,7 +147,7 @@ async function checkRow(label: string, call: Call, row: Row) {
     const allowed = ['period', 'start_date', 'end_date', 'costs', 'sales_hidden', 'labor_omitted', 'pay_hidden', 'inventory_value', 'bank_transaction_count'];
     expect(Object.keys(data).filter((key) => !allowed.includes(key))).toEqual([]);
     expect(Object.keys(data.costs).filter((key) => !['food_cost', 'labor_cost', 'prime_cost'].includes(key))).toEqual([]);
-    expect(data.costs.food_cost).toBe(0);
+    expect(data.costs.food_cost, label).toBe(row.foodCost);
   }
 }
 

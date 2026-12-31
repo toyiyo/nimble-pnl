@@ -119,7 +119,7 @@ source. The empty qualifier is the default.
 | 4 | `transfer_clearing` |
 | 5 | `opening_balance_equity`, `retained_earnings` |
 | 6 | `bank_interest_income`, `bank_fees` |
-| 7 | `wages`, `employer_taxes`, `net_pay_payable`, `payroll_taxes_payable`, `payroll_deductions_payable`, `employee_benefits`, `reimbursements`, `accrued_payroll` |
+| 7 | `wages`, `employer_taxes`, `net_pay_payable`, `payroll_taxes_payable`, `payroll_deductions_payable`, `employee_benefits`, `reimbursements`, `accrued_payroll`, `payroll_fees` |
 | 8 | `loan_interest`, `amortization_expense`, `accumulated_amortization` |
 
 ### Brand

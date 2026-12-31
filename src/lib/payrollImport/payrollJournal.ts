@@ -1,21 +1,45 @@
 import Papa from 'papaparse';
 
 import { emptyCents, MONEY_FIELDS, netPayDifference, toAmounts, toCents, type Cents, type MoneyField } from './amounts';
+import { providerFields, type ProviderChoice } from './providers';
 import type { NormalizedPayroll, PayrollFileResult, RunType } from './types';
 
-type TextField = 'period' | 'period_start' | 'period_end' | 'check_date' | 'run_type' | 'department';
-type Field = TextField | MoneyField;
+type DateField = 'period_start' | 'period_end' | 'check_date';
+type TextField = 'period' | DateField | 'run_type' | 'department' | 'employee';
+/** What a column of the file holds. */
+export type ColumnUse = TextField | MoneyField;
+type Field = ColumnUse;
+/** The number of the column in the file, from 0, and its use. */
+export type ColumnUses = Record<number, ColumnUse>;
+export type FixedDates = Partial<Record<DateField, string>>;
+
+export interface JournalOptions extends ProviderChoice {
+  /** The uses that the person selected. Without them, the known names give the uses. */
+  uses?: ColumnUses;
+  /** The dates that the file does not have. The person types them. */
+  dates?: FixedDates;
+}
+
+export interface JournalResult extends PayrollFileResult {
+  /** The column names. They can be private values when the file has no header, so they stay in the browser. */
+  header: string[];
+  uses: ColumnUses;
+  /** The necessary columns that the file does not have. Two dates can replace the pay period. */
+  missing: ColumnUse[];
+}
 
 /**
- * The column names of the Gusto payroll journal CSV, in lower case.
- * NOT CONFIRMED: no real file and no Gusto page confirmed these names.
- * A real header row changes only this map. The first name is the label in messages.
+ * The column names that the import finds without help. It ignores the case.
+ * NOT CONFIRMED: no real file and no provider confirmed these names. The person
+ * selects each column that the import does not find. The first name is the label in messages.
  */
-export const GUSTO_COLUMNS: Record<Field, readonly string[]> = {
+const COLUMN_NAMES: Record<Field, readonly string[]> = {
+  // FULL_NAME and PART_NAME find the names of employees.
+  employee: ['Employee name'],
   period: ['Pay Period'],
-  period_start: ['Pay Period Start', 'Period Start'],
-  period_end: ['Pay Period End', 'Period End'],
-  check_date: ['Check Date', 'Payday', 'Pay Day', 'Payment Date'],
+  period_start: ['Pay Period Start', 'Period Start', 'Pay Period Begin', 'Period Beginning'],
+  period_end: ['Pay Period End', 'Period End', 'Period Ending'],
+  check_date: ['Check Date', 'Payday', 'Pay Day', 'Pay Date', 'Payment Date'],
   run_type: ['Payroll Type', 'Run Type'],
   department: ['Department'],
   regular: ['Regular Earnings', 'Regular (Amount)', 'Regular Pay'],
@@ -56,8 +80,9 @@ const RUN_TYPES: Record<string, RunType> = {
   dismissal: 'termination',
   termination: 'termination',
 };
-const TOTAL_ROW = /^(grand |payroll |company )?totals?:?$/i;
-const FIELDS = Object.keys(GUSTO_COLUMNS) as Field[];
+/** "Total", "Grand Total:", "Kitchen Total" and "Totals for the company". */
+const TOTAL_ROW = /^totals?\b|\btotals?:?$/i;
+const FIELDS = Object.keys(COLUMN_NAMES) as Field[];
 const NO_DEPARTMENT = 'No department';
 
 /** The words of a name in one fixed order. The server uses the same rule. */
@@ -77,57 +102,84 @@ function toDate(cell: string): string | null {
   return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(iso) ? iso : null;
 }
 
-function findColumns(header: string[]): Partial<Record<Field, number>> {
+function findUses(header: string[]): ColumnUses {
   const names = header.map((name) => name.trim().toLowerCase());
-  const columns: Partial<Record<Field, number>> = {};
+  const uses: ColumnUses = {};
   for (const field of FIELDS) {
-    const index = names.findIndex((name) => GUSTO_COLUMNS[field].some((known) => known.toLowerCase() === name));
-    if (index >= 0) columns[field] = index;
+    const index = names.findIndex((name) => COLUMN_NAMES[field].some((known) => known.toLowerCase() === name));
+    if (index >= 0) uses[index] = field;
   }
-  return columns;
+  header.forEach((name, column) => {
+    if (uses[column] === undefined && (FULL_NAME.test(name.trim()) || PART_NAME.test(name.trim()))) uses[column] = 'employee';
+  });
+  return uses;
+}
+
+/** The row with "Net Pay", or the first row that looks like column names. */
+function findHeader(rows: string[][]): number {
+  const known = rows.findIndex((row) => Object.values(findUses(row)).includes('net_pay'));
+  if (known >= 0) return known;
+  return rows.findIndex((row) => row.filter((cell) => cell.trim() !== '').length >= 3
+    && row.every((cell) => cell.trim() === '' || (toCents(cell) === null && toDate(cell) === null)));
 }
 
 interface PayrollTotals extends Omit<NormalizedPayroll, 'departments' | 'totals'> {
   departments: Map<string, { name: string; cents: Cents; employees: Set<number> }>;
 }
 
-/** The rows of the screen text: the import needs these columns. */
-export const REQUIRED_COLUMN_LABELS = ['Pay Period', ...REQUIRED.map((field) => GUSTO_COLUMNS[field][0])];
+/** The name of a use, for the screen and for messages. */
+export const columnLabel = (use: ColumnUse) => COLUMN_NAMES[use][0];
+export const COLUMN_USES: readonly ColumnUse[] = FIELDS;
+/** Many columns can hold an amount or a part of a name. Each other use has one column. */
+export const canRepeat = (use: ColumnUse) => use === 'employee' || (MONEY_FIELDS as readonly string[]).includes(use);
+export const TYPED_DATES: readonly DateField[] = ['period_start', 'period_end', 'check_date'];
 
 /**
- * Read a Gusto payroll journal in the browser and reduce it to department
- * totals. No name, address, tax number or bank detail is in the result.
+ * Read a payroll journal in the browser and reduce it to department totals.
+ * `payrolls`, `errors` and `warnings` have no name, address, tax number or bank detail.
  */
-export function parseGustoJournal(text: string): PayrollFileResult {
+export function parsePayrollJournal(text: string, options: JournalOptions): JournalResult {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const fail = (...messages: string[]): PayrollFileResult => ({ payrolls: [], errors: messages, warnings });
+  const dates = options.dates ?? {};
+  let header: string[] = [];
+  let uses: ColumnUses = {};
+  let missing: ColumnUse[] = [];
+  const fail = (...messages: string[]): JournalResult => ({ payrolls: [], errors: messages, warnings, header, uses, missing });
 
   const { data: rows, errors: fileErrors } = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), { delimiter: ',' });
   // A quote that does not close hides all the rows after it.
   if (fileErrors.length > 0) {
     return fail(...fileErrors.map(({ row }) => `Row ${(row ?? 0) + 1}: a quote is not correct. Export the file again.`));
   }
-  const headerIndex = rows.findIndex((row) => findColumns(row).net_pay !== undefined);
+  const headerIndex = findHeader(rows);
   if (headerIndex < 0) return fail('This is not a payroll journal. The file has no header row with "Net Pay".');
 
-  const header = rows[headerIndex];
-  const columns = findColumns(header);
-  const cell = (row: string[], field: Field) => (columns[field] === undefined ? '' : (row[columns[field]] ?? ''));
-  const missing = REQUIRED.filter((field) => columns[field] === undefined);
-  if (columns.period === undefined) {
-    if (columns.period_start === undefined) missing.push('period_start');
-    if (columns.period_end === undefined) missing.push('period_end');
-  }
-  if (missing.length > 0) return fail(...missing.map((field) => `The file has no "${GUSTO_COLUMNS[field][0]}" column.`));
+  header = rows[headerIndex].map((name) => name.trim());
+  uses = options.uses ?? findUses(header);
+  const columnsOf = (field: Field) => header.flatMap((_, column) => (uses[column] === field ? [column] : []));
+  const columns = Object.fromEntries(FIELDS.map((field) => [field, columnsOf(field)])) as Record<Field, number[]>;
+  const hasColumn = (field: Field) => columns[field].length > 0;
+  const cell = (row: string[], field: Field) => row[columns[field][0]] ?? '';
+  const isMissing = (field: Field) => !hasColumn(field) && !dates[field as DateField];
+  missing = REQUIRED.filter(isMissing);
+  if (!hasColumn('period')) missing.push(...(['period_start', 'period_end'] as const).filter(isMissing));
+  if (dates.period_start && dates.period_end && dates.period_start > dates.period_end) return fail('The pay period is not correct.');
+  if (missing.length > 0) return fail(...missing.map((field) => `The file has no "${columnLabel(field)}" column.`));
 
-  const moneyFields = MONEY_FIELDS.filter((field) => columns[field] !== undefined);
-  const known = new Set(Object.values(columns));
+  const moneyFields = MONEY_FIELDS.filter(hasColumn);
+  /** The sum of the columns with this use. Null means that a cell is not an amount. */
+  const amountOf = (row: string[], field: MoneyField) => columns[field].reduce<number | null>((sum, column) => {
+    const cents = toCents(row[column] ?? '');
+    return sum === null || cents === null ? null : sum + cents;
+  }, 0);
+  const dateOf = (row: string[], field: DateField, combined?: string) =>
+    (hasColumn(field) ? toDate(cell(row, field)) : (combined && toDate(combined)) || dates[field] || null);
+  const known = new Set(Object.keys(uses).map(Number));
   const unknownWithAmount = new Set<number>();
   const payrolls = new Map<string, PayrollTotals>();
-  const columnsLike = (pattern: RegExp) => header.flatMap((name, column) => (pattern.test(name.trim()) ? [column] : []));
-  const nameParts = columnsLike(PART_NAME);
-  const fullNames = columnsLike(FULL_NAME);
+  const fullNames = columns.employee.filter((column) => !PART_NAME.test(header[column]));
+  const nameParts = columns.employee.filter((column) => PART_NAME.test(header[column]));
   const rowName = (row: string[]) => [...nameParts, ...fullNames].map((column) => row[column] ?? '').join(' ').trim();
   const names = new Map<string, string[]>();
   const personNumbers = new Map<string, number>();
@@ -150,12 +202,13 @@ export function parseGustoJournal(text: string): PayrollFileResult {
     if (row.some((value) => TOTAL_ROW.test(value.trim()))) {
       endsWithTotal = true;
       const wrongFields = (start: Cents) => moneyFields.filter((field) =>
-        cell(row, field).trim() !== '' && toCents(cell(row, field)) !== fileTotals[field] - start[field]);
+        columns[field].some((column) => (row[column] ?? '').trim() !== '')
+        && amountOf(row, field) !== fileTotals[field] - start[field]);
       const closest = starts.map(wrongFields).sort((a, b) => a.length - b.length)[0];
       // A row with an error also breaks the sum. Show only the first cause.
       if (errors.length === 0) {
         errors.push(...closest.map((field) =>
-          `The rows do not add up to the total row for "${header[columns[field] as number].trim()}".`));
+          `The rows do not add up to the total row for "${columns[field].map((column) => header[column]).join(' + ')}".`));
       }
       starts.push({ ...fileTotals });
       continue;
@@ -169,19 +222,21 @@ export function parseGustoJournal(text: string): PayrollFileResult {
     const rowErrors: string[] = [];
 
     const combined = cell(row, 'period').split(/\s+(?:-|–|to)\s+/);
-    const start = toDate(columns.period_start === undefined ? combined[0] : cell(row, 'period_start'));
-    const end = toDate(columns.period_end === undefined ? (combined[1] ?? '') : cell(row, 'period_end'));
-    const check = toDate(cell(row, 'check_date'));
+    const start = dateOf(row, 'period_start', combined[0]);
+    const end = dateOf(row, 'period_end', combined[1]);
+    const check = dateOf(row, 'check_date');
     const runType = RUN_TYPES[cell(row, 'run_type').trim().toLowerCase()];
     if (!start || !end) rowErrors.push(`Row ${line}: the pay period is not correct.`);
-    if (!check) rowErrors.push(`Row ${line}: "${GUSTO_COLUMNS.check_date[0]}" is not a date.`);
-    if (!runType) rowErrors.push(`Row ${line}: "${GUSTO_COLUMNS.run_type[0]}" is not known.`);
+    if (!check) rowErrors.push(`Row ${line}: "${COLUMN_NAMES.check_date[0]}" is not a date.`);
+    if (!runType) rowErrors.push(`Row ${line}: "${COLUMN_NAMES.run_type[0]}" is not known.`);
 
     const amounts = emptyCents();
     for (const field of moneyFields) {
-      const cents = toCents(cell(row, field));
-      if (cents === null) rowErrors.push(`Row ${line}: "${header[columns[field] as number].trim()}" is not an amount.`);
-      else amounts[field] = cents;
+      for (const column of columns[field]) {
+        const cents = toCents(row[column] ?? '');
+        if (cents === null) rowErrors.push(`Row ${line}: "${header[column]}" is not an amount.`);
+        else amounts[field] += cents;
+      }
     }
     row.forEach((value, column) => {
       if (!known.has(column) && !NOT_PAY.test(header[column] ?? '') && toCents(value)) unknownWithAmount.add(column);
@@ -202,7 +257,7 @@ export function parseGustoJournal(text: string): PayrollFileResult {
 
     const key = [start, end, check, runType].join('|');
     const payroll = payrolls.get(key) ?? {
-      provider: 'gusto' as const, run_type: runType, period_start: start, period_end: end, check_date: check,
+      ...providerFields(options), run_type: runType, period_start: start, period_end: end, check_date: check,
       departments: new Map(),
     };
     payrolls.set(key, payroll);
@@ -223,9 +278,9 @@ export function parseGustoJournal(text: string): PayrollFileResult {
 
   if (!endsWithTotal) warnings.push('The file does not end with a total row. Check that the file is complete.');
   for (const column of unknownWithAmount) {
-    warnings.push(`The import does not use the column "${header[column].trim()}". Check that it is not part of the pay.`);
+    warnings.push(`The import does not use the column "${header[column]}". Check that it is not part of the pay.`);
   }
-  return { payrolls: [...payrolls.values()].map(toPayroll), errors, warnings };
+  return { payrolls: [...payrolls.values()].map(toPayroll), errors, warnings, header, uses, missing };
 }
 
 function toPayroll({ departments, ...payroll }: PayrollTotals): NormalizedPayroll {

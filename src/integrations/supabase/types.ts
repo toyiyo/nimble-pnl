@@ -6899,6 +6899,8 @@ export type Database = {
           period_end: string
           period_start: string
           provider: string
+          provider_key: string
+          provider_name: string | null
           restaurant_id: string
           revision: number
           run_type: string
@@ -6925,6 +6927,8 @@ export type Database = {
           period_end: string
           period_start: string
           provider: string
+          provider_key?: never
+          provider_name?: string | null
           restaurant_id: string
           revision?: number
           run_type: string
@@ -6951,6 +6955,8 @@ export type Database = {
           period_end?: string
           period_start?: string
           provider?: string
+          provider_key?: never
+          provider_name?: string | null
           restaurant_id?: string
           revision?: number
           run_type?: string
@@ -17092,6 +17098,13 @@ export type Database = {
           wages_account_id: string
         }[]
       }
+      get_last_payroll_provider: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          provider: string
+          provider_name: string
+        }[]
+      }
       get_payroll_imports: {
         Args: { p_limit?: number; p_restaurant_id: string }
         Returns: {
@@ -17107,6 +17120,7 @@ export type Database = {
           period_end: string
           period_start: string
           provider: string
+          provider_name: string
           run_type: string
           taxes: number
           taxes_open: number
@@ -20040,7 +20054,7 @@ export type Database = {
         }[]
       }
       suggest_payroll_withdrawals: {
-        Args: { p_import_id: string }
+        Args: { p_import_id: string; p_show_all?: boolean }
         Returns: {
           amount: number
           bank_transaction_id: string

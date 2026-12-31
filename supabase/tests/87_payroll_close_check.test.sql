@@ -118,7 +118,7 @@ SELECT unmatch_payroll_bank_transaction('87000000-0000-0000-0000-0000000000d2', 
 SELECT post_bank_transaction_entry('87000000-0000-0000-0000-0000000000d2', '[{"account_id":"87000000-0000-0000-0000-00000000ac04","debit":500}]');
 UPDATE bank_transactions SET is_categorized = true WHERE id = '87000000-0000-0000-0000-0000000000d2';
 SELECT is(pg_temp.chk('2026-03-01'), 'payroll open 2', 'a tax line in a cost account and an open tax amount are open');
-SELECT ok((SELECT detail LIKE '%1 Gusto bank lines in a cost account%' AND detail LIKE '%1 payrolls with an amount that the bank did not pay%' FROM ledger_close_check_payroll('87000000-0000-0000-0000-0000000000a1', '2026-03-01', '2026-03-31')), 'the text names both items');
+SELECT ok((SELECT detail LIKE '%1 payroll bank lines in a cost account%' AND detail LIKE '%1 payrolls with an amount that the bank did not pay%' FROM ledger_close_check_payroll('87000000-0000-0000-0000-0000000000a1', '2026-03-01', '2026-03-31')), 'the text names both items');
 SELECT match_payroll_bank_transaction('87000000-0000-0000-0000-0000000000d2', jsonb_build_array(jsonb_build_object('payroll_import_id', pg_temp.imp(), 'kind', 'taxes', 'amount', 500)));
 SELECT is(pg_temp.chk('2026-03-01'), 'payroll ok 0', 'the match closes both items');
 INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, is_categorized) VALUES

@@ -16,6 +16,7 @@ import {
 } from '@/hooks/usePayrollLedger';
 
 import { formatDay, KIND_LABEL, openAmounts, payrollErrorText } from '@/lib/payrollImport/labels';
+import { providerLabel } from '@/lib/payrollImport/providers';
 import { daysBetweenDateStrs } from '@/lib/restaurantClock';
 import { formatCurrency } from '@/lib/utils';
 
@@ -35,11 +36,13 @@ interface MatchWithdrawalDialogProps {
 }
 
 export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit, onOpenChange }: MatchWithdrawalDialogProps) {
-  const { data: suggestions, isLoading, error } = usePayrollWithdrawals(restaurantId, payroll.id);
+  const [showAll, setShowAll] = useState(false);
+  const { data: suggestions, isLoading, error } = usePayrollWithdrawals(restaurantId, payroll.id, showAll);
   const match = useMatchPayrollWithdrawal(restaurantId);
   const unmatch = useUnmatchPayrollWithdrawal(restaurantId);
   const [splitId, setSplitId] = useState<string | null>(null);
   const amounts = openAmounts(payroll);
+  const hasOpenAmount = amounts.some(({ open }) => open !== 0);
   const nearPayrolls = [payroll, ...payrolls.filter((other) =>
     other.id !== payroll.id && Math.abs(daysBetweenDateStrs(payroll.check_date, other.check_date)) <= NEAR_DAYS)];
   const isPending = match.isPending || unmatch.isPending;
@@ -77,7 +80,7 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit
         <LedgerDialogHeader
           icon={Landmark}
           title="Match bank lines"
-          description={`Payroll with check date ${formatDay(payroll.check_date)}`}
+          description={`${providerLabel(payroll) ?? 'Payroll'}, payroll with check date ${formatDay(payroll.check_date)}`}
         />
         <div className="px-6 py-5 space-y-5">
           <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -167,6 +170,14 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit
                 </li>
               ))}
             </ul>
+            {hasOpenAmount && !showAll && (
+              <Button variant="ghost" onClick={() => setShowAll(true)} className={GHOST_CLASS}>Show all bank lines near this date</Button>
+            )}
+            {showAll && (
+              <p className="text-[13px] text-muted-foreground">
+                This list has each bank line near the check date with no other match. Use Split for a line with a different amount.
+              </p>
+            )}
           </section>
         </div>
       </DialogContent>

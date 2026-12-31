@@ -1,14 +1,15 @@
 import { format, parseISO } from 'date-fns';
 
-import { PAYABLE_KINDS, type PayableKind, type PayrollImportResult, type PayrollImportRow } from '@/hooks/usePayrollLedger';
+import { PAYABLE_KINDS, type MatchKind, type PayableKind, type PayrollImportResult, type PayrollImportRow } from '@/hooks/usePayrollLedger';
 import type { RunType } from './types';
 import { formatCurrency } from '@/lib/utils';
 
-export const KIND_LABEL: Record<PayableKind, string> = {
+export const KIND_LABEL: Record<MatchKind, string> = {
   net_pay: 'Net pay',
   paper_checks: 'Paper checks',
   taxes: 'Payroll taxes',
   deductions: 'Deductions',
+  fees: 'Payroll fee',
 };
 
 export const RUN_LABEL: Record<RunType, string> = {
@@ -48,10 +49,10 @@ export function clearedState(row: PayrollImportRow): 'open' | 'over' | 'refund' 
   return waiting.every(({ amount, open }) => amount < 0 && open < 0) ? 'refund' : 'open';
 }
 
-/** One line of the preview of a change. A date and a run type are text. */
+/** One line of the preview of a change. A date, a run type and a provider are text. */
 export function changeText({ department, field, old, new: next }: PayrollImportResult['changes'][number]): string {
   const show = (value: number | string) => {
-    if (field === 'departments') return `${value}`;
+    if (field === 'departments' || field === 'provider') return `${value}`;
     if (typeof value === 'number') return formatCurrency(value);
     return field === 'run_type' ? RUN_LABEL[value as RunType] : formatDay(value);
   };

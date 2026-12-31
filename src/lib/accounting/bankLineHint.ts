@@ -13,7 +13,7 @@ export interface BankLineFacts {
 }
 
 const LOAN_WORDS = /\b(loans?|sba|mortgage|lending|lender|financing)\b/i;
-const PAYROLL_WORDS = /\b(payroll|gusto|adp|paychex)\b/i;
+const PAYROLL_WORDS = /\b(payroll|toast payr|gusto|adp|paychex|paycom|paycor|paylocity|onpay|rippling|surepayroll|patriot software)\b/i;
 const CARD_WORDS = /\b(toast|square|clover|shift4|bankcard|merchant (dep|deposit|services|settlement)|doordash|grubhub|uber ?eats)\b/i;
 
 const MONEY_OUT_SUBTYPES: Record<string, BankLineHintKind> = {

@@ -1,0 +1,136 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { parsePayrollJournal } from '@/lib/payrollImport/payrollJournal';
+import { fromPayrollTotals, type PayrollTotalsInput } from '@/lib/payrollImport/payrollTotals';
+import { PAYROLL_PROVIDERS, providerError, providerLabel } from '@/lib/payrollImport/providers';
+
+const root = path.resolve(__dirname, '../..');
+
+describe('payroll providers', () => {
+  it('has the same keys and names as the database', () => {
+    const migrations = path.join(root, 'supabase/migrations');
+    const sql = readdirSync(migrations).sort().map((file) => readFileSync(path.join(migrations, file), 'utf8'))
+      .filter((text) => text.includes('FUNCTION public.payroll_known_providers()')).at(-1) ?? '';
+    const body = sql.slice(sql.indexOf('FUNCTION public.payroll_known_providers()'));
+    const rows = [...body.slice(0, body.indexOf('$$;')).matchAll(/^\s+\('(\w+)',\s+'([^']+)',/gm)].map(([, key, label]) => [key, label]);
+    expect(rows.length).toBeGreaterThan(10);
+    expect(PAYROLL_PROVIDERS.map(({ key, label }) => [key, label])).toEqual(rows);
+  });
+
+  it('shows the name of each provider', () => {
+    expect(providerLabel({ provider: 'adp' })).toBe('ADP');
+    expect(providerLabel({ provider: 'other', provider_name: 'Blue Harbor Pay' })).toBe('Blue Harbor Pay');
+    expect(providerLabel(null)).toBeNull();
+  });
+
+  it('needs a provider, and a name for a provider that is not in the list', () => {
+    expect(providerError(null)).toBe('Select the payroll provider.');
+    expect(providerError({ provider: 'other', provider_name: ' ' })).toBe('Type the name of the payroll provider.');
+    expect(providerError({ provider: 'other', provider_name: 'Blue Harbor Pay' })).toBeNull();
+    expect(providerError({ provider: 'paychex' })).toBeNull();
+  });
+
+  it.each([
+    'src/pages/PayrollLedger.tsx', 'src/lib/accounting/setupSteps.ts',
+    'src/components/payroll-ledger/ImportPayrollDialog.tsx', 'src/components/payroll-ledger/PayrollTotalsForm.tsx',
+    'src/components/payroll-ledger/OldPayrollLines.tsx', 'src/components/payroll-ledger/PayrollProviderFields.tsx',
+    'src/components/payroll-ledger/ColumnMapForm.tsx', 'src/content/help/financials-and-accounting/accounting-start.md',
+  ])('%s does not name one provider', (file) => {
+    expect(readFileSync(path.join(root, file), 'utf8')).not.toMatch(/gusto/i);
+  });
+});
+
+describe('fromPayrollTotals', () => {
+  const SOURCE: PayrollTotalsInput = {
+    provider: 'other', provider_name: ' Blue Harbor Pay ', payroll_id: ' Run 12 ', off_cycle: false, check_date: '2026-03-20',
+    pay_period: { start_date: '2026-03-02', end_date: '2026-03-15' },
+    totals: { gross_pay: '1000', employee_taxes: '200', employer_taxes: '100', net_pay: '800' },
+  };
+
+  it('keeps the name and the text id of a provider that is not in the list', () => {
+    expect(fromPayrollTotals(SOURCE).payroll).toMatchObject({ provider: 'other', provider_name: 'Blue Harbor Pay', source_payroll_id: 'Run 12' });
+  });
+
+  it('sends no name for a known provider', () => {
+    expect(fromPayrollTotals({ ...SOURCE, provider: 'adp' }).payroll).not.toHaveProperty('provider_name');
+  });
+
+  it('refuses an id with no number, a long id and a social security number', () => {
+    for (const payroll_id of ['Zelda Quill', `1${'x'.repeat(64)}`, '000-00-0000', '<b>1']) {
+      expect(fromPayrollTotals({ ...SOURCE, provider: 'adp', payroll_id }).errors).toEqual(['The ADP payroll id is not correct.']);
+    }
+  });
+});
+
+describe('parsePayrollJournal for each provider', () => {
+  const OTHER = { provider: 'other', provider_name: 'Blue Harbor Pay' } as const;
+  // Invented report: no dates, and three tax columns with names that the app does not know.
+  const REPORT = [
+    'Invented Taco Test LLC',
+    'Worker,Dept,Gross,FIT,FICA EE,FICA ER,Take Home',
+    'Zelda Quill,Kitchen,"1,000.00",100.00,76.50,76.50,823.50',
+    'Otto Fennimore,Front,500.00,50.00,38.25,38.25,411.75',
+    'Report totals,,"1,500.00",150.00,114.75,114.75,"1,235.25"',
+  ].join('\n');
+  const DATES = { period_start: '2026-03-02', period_end: '2026-03-15', check_date: '2026-03-20' };
+
+  it('gives the header when it does not find a necessary column', () => {
+    const { payrolls, errors, header, missing } = parsePayrollJournal(REPORT, OTHER);
+    expect(payrolls).toEqual([]);
+    expect(errors).toContain('The file has no "Net Pay" column.');
+    expect(header).toEqual(['Worker', 'Dept', 'Gross', 'FIT', 'FICA EE', 'FICA ER', 'Take Home']);
+    expect(missing).toEqual(['check_date', 'employee_taxes', 'employer_taxes', 'net_pay', 'period_start', 'period_end']);
+  });
+
+  it('uses the columns and the dates that the person selects, and adds two columns with one use', () => {
+    const { payrolls, errors, warnings, missing } = parsePayrollJournal(REPORT, {
+      ...OTHER, dates: DATES,
+      uses: { 0: 'employee', 1: 'department', 2: 'other', 3: 'employee_taxes', 4: 'employee_taxes', 5: 'employer_taxes', 6: 'net_pay' },
+    });
+    expect([errors, warnings, missing]).toEqual([[], [], []]);
+    expect(payrolls).toHaveLength(1);
+    expect(payrolls[0]).toMatchObject({
+      ...OTHER, ...DATES, run_type: 'regular',
+      totals: { wages: { other: 1500 }, employee_taxes: 264.75, employer_taxes: 114.75, net_pay: 1235.25 },
+    });
+    expect(payrolls[0].departments.map(({ department }) => department)).toEqual(['Front', 'Kitchen']);
+  });
+
+  it('checks the total row against the sum of the selected columns', () => {
+    const { errors } = parsePayrollJournal(REPORT.replace('114.75,114.75', '114.00,114.75'), {
+      ...OTHER, dates: DATES, uses: { 2: 'other', 3: 'employee_taxes', 4: 'employee_taxes', 5: 'employer_taxes', 6: 'net_pay' },
+    });
+    expect(errors).toEqual(['The rows do not add up to the total row for "FIT + FICA EE".']);
+  });
+
+  it('finds known names in a file of a different provider', () => {
+    const { payrolls, errors } = parsePayrollJournal([
+      'Employee,Pay Period,Check Date,Regular Earnings,Employee Taxes,Employer Taxes,Net Pay',
+      'A,2026-03-02 - 2026-03-15,2026-03-20,100.00,10.00,5.00,90.00',
+    ].join('\n'), { provider: 'paychex' });
+    expect(errors).toEqual([]);
+    expect(payrolls[0]).toMatchObject({ provider: 'paychex', totals: { net_pay: 90 } });
+    expect(payrolls[0]).not.toHaveProperty('provider_name');
+  });
+
+  it('does not count a subtotal row as pay', () => {
+    const header = 'Employee,Department,Pay Period,Check Date,Regular Earnings,Employee Taxes,Employer Taxes,Net Pay';
+    const { payrolls, errors } = parsePayrollJournal([
+      header, 'A,Bar,2026-03-02 - 2026-03-15,2026-03-20,100,10,5,90', 'Bar Total,,,,100,10,5,90',
+      'B,Host,2026-03-02 - 2026-03-15,2026-03-20,200,20,10,180', 'Host Total,,,,200,20,10,180', 'Totals for the company,,,,300,30,15,270',
+    ].join('\n'), OTHER);
+    expect(errors).toEqual([]);
+    expect(payrolls[0].totals.net_pay).toBe(270);
+  });
+
+  it('refuses typed dates in the wrong order', () => {
+    const { errors } = parsePayrollJournal(REPORT, {
+      ...OTHER, dates: { ...DATES, period_start: '2026-03-16' },
+      uses: { 2: 'other', 3: 'employee_taxes', 4: 'employee_taxes', 5: 'employer_taxes', 6: 'net_pay' },
+    });
+    expect(errors).toEqual(['The pay period is not correct.']);
+  });
+});

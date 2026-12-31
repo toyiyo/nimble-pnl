@@ -3,7 +3,9 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { parseGustoJournal } from '@/lib/payrollImport/gustoJournal';
+import { parsePayrollJournal } from '@/lib/payrollImport/payrollJournal';
+
+const parseGustoJournal = (text: string) => parsePayrollJournal(text, { provider: 'gusto' });
 
 const CSV = readFileSync(path.resolve(__dirname, '../fixtures/gusto-payroll-journal.csv'), 'utf8');
 const PRIVATE = /quill|zelda|fennimore|otto|brambleby|ida\b|invented way|000-00|xxxx/i;

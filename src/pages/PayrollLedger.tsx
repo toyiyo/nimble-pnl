@@ -38,6 +38,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { useRestaurantClock } from '@/hooks/useRestaurantClock';
 
 import { clearedState, formatDay, KIND_LABEL, openAmounts, payrollErrorText, RUN_LABEL } from '@/lib/payrollImport/labels';
+import { providerLabel } from '@/lib/payrollImport/providers';
 import { addDaysToDateStr } from '@/lib/restaurantClock';
 import { formatCurrency } from '@/lib/utils';
 
@@ -166,7 +167,7 @@ export default function PayrollLedger() {
         {payrolls?.length === 0 && (
           <div className="rounded-xl border border-border/40 bg-muted/30 p-8 text-center">
             <p className="text-[14px] font-medium text-foreground">No payroll is in the books.</p>
-            <p className="text-[13px] text-muted-foreground mt-1">{canSetUp && 'First, select Set up accounts. '}Then import a processed payroll from Gusto.</p>
+            <p className="text-[13px] text-muted-foreground mt-1">{canSetUp && 'First, select Set up accounts. '}Then import a processed payroll from your payroll provider.</p>
           </div>
         )}
         <ul className="space-y-3">
@@ -181,7 +182,7 @@ export default function PayrollLedger() {
                       <span className={`ml-2 text-[11px] px-1.5 py-0.5 rounded-md ${chip.className}`}>{chip.label}</span>
                     </p>
                     <p className="text-[13px] text-muted-foreground">
-                      {RUN_LABEL[row.run_type]} · Check date {formatDay(row.check_date)}
+                      {[providerLabel(row), RUN_LABEL[row.run_type]].filter(Boolean).join(' · ')} · Check date {formatDay(row.check_date)}
                     </p>
                   </div>
                   <div className="flex gap-2">

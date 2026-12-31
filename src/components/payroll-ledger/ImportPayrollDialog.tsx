@@ -4,20 +4,24 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 
 import { FileSpreadsheet } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { useImportPayroll, type PayrollImportResult } from '@/hooks/usePayrollLedger';
+import { useImportPayroll, useLastPayrollProvider, type PayrollImportResult } from '@/hooks/usePayrollLedger';
 
 import { applyDepartmentMap, unknownDepartments } from '@/lib/payrollImport/departments';
-import { parseGustoJournal, REQUIRED_COLUMN_LABELS } from '@/lib/payrollImport/gustoJournal';
 import { changeText, formatDay, outdatedText, payrollErrorText, RUN_LABEL } from '@/lib/payrollImport/labels';
+import { parsePayrollJournal, type ColumnUses, type FixedDates, type JournalResult } from '@/lib/payrollImport/payrollJournal';
+import { providerError, providerLabel, type ProviderChoice } from '@/lib/payrollImport/providers';
 import type { NormalizedPayroll } from '@/lib/payrollImport/types';
 import { formatCurrency } from '@/lib/utils';
 
+import { ColumnMapForm } from './ColumnMapForm';
 import { DepartmentMapForm } from './DepartmentMapForm';
 import { LedgerDialogHeader } from './LedgerDialogHeader';
+import { PayrollProviderFields } from './PayrollProviderFields';
 import { PayrollTotalsForm } from './PayrollTotalsForm';
 import { GHOST_CLASS, INPUT_CLASS, LABEL_CLASS, PRIMARY_CLASS } from './styles';
 
@@ -28,6 +32,15 @@ interface PreviewItem {
   done: boolean;
   /** The user said that this is a second payroll. A retry sends the same id. */
   newImportId?: string;
+}
+
+/** The file that the user selected. It stays in the browser. */
+interface SelectedFile {
+  text: string;
+  columns: Pick<JournalResult, 'header' | 'uses' | 'missing'>;
+  dates: FixedDates;
+  /** The user reads the file more than one time. Each read starts the form again. */
+  readNumber: number;
 }
 
 interface ImportPayrollDialogProps {
@@ -47,6 +60,12 @@ export function ImportPayrollDialog({
   restaurantId, departments, canAddDepartment, open, onOpenChange,
 }: ImportPayrollDialogProps) {
   const importPayroll = useImportPayroll(restaurantId);
+  const { data: lastProvider, isLoading: isProviderLoading } = useLastPayrollProvider(open ? restaurantId : null);
+  const [selectedProvider, setSelectedProvider] = useState<ProviderChoice | null>(null);
+  const provider = selectedProvider ?? lastProvider ?? null;
+  const [providerChanges, setProviderChanges] = useState(0);
+  const [file, setFile] = useState<SelectedFile | null>(null);
+  const [isMapOpen, setIsMapOpen] = useState(false);
   const [source, setSource] = useState<'totals' | 'file'>('totals');
   const [items, setItems] = useState<PreviewItem[]>([]);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] });
@@ -62,10 +81,16 @@ export function ImportPayrollDialog({
     setUnmapped([]);
     setMessages({ errors: [], warnings: [] });
     setIsReading(false);
+    setFile(null);
+    setIsMapOpen(false);
   };
 
   const close = (next: boolean) => {
-    if (!next) reset();
+    if (!next) {
+      reset();
+      // The next import starts with the provider of the last import.
+      setSelectedProvider(null);
+    }
     onOpenChange(next);
   };
 
@@ -84,15 +109,24 @@ export function ImportPayrollDialog({
   };
 
   // The browser reads the file here. Only the totals leave it.
-  const handleFile = async (file: File | undefined) => {
-    if (!file) return;
+  const readFile = async (getText: () => Promise<string>, uses?: ColumnUses, dates: FixedDates = {}) => {
+    const readNumber = (file?.readNumber ?? 0) + 1;
     reset();
+    const noProvider = providerError(provider);
+    if (!provider || noProvider) {
+      setMessages({ errors: [noProvider ?? ''], warnings: [] });
+      return;
+    }
     const run = runId.current;
     setIsReading(true);
     try {
-      const { payrolls, errors, warnings } = parseGustoJournal(await file.text());
+      const text = await getText();
+      const { payrolls, errors, warnings, ...columns } = parsePayrollJournal(text, { ...provider, uses, dates });
       if (run !== runId.current) return;
-      setMessages({ errors, warnings });
+      setFile({ text, columns, dates, readNumber });
+      setIsMapOpen(columns.missing.length > 0);
+      // The column form names the missing columns.
+      setMessages({ errors: columns.missing.length > 0 ? [] : errors, warnings });
       if (unknownDepartments(payrolls, departments).length > 0) setUnmapped(payrolls);
       else await showPreviews(payrolls.map((payroll) => applyDepartmentMap(payroll, departments, {})), run);
     } catch {
@@ -100,6 +134,10 @@ export function ImportPayrollDialog({
     } finally {
       if (run === runId.current) setIsReading(false);
     }
+  };
+
+  const handleFile = (selected: File | undefined) => {
+    if (selected) void readFile(() => selected.text());
   };
 
   const handleMap = (map: Record<string, string>, added: string[]) => {
@@ -113,6 +151,13 @@ export function ImportPayrollDialog({
     const run = runId.current;
     const next = await loadPreview(items[index].payroll, crypto.randomUUID());
     if (run === runId.current) setItems((current) => current.map((old, i) => (i === index ? next : old)));
+  };
+
+  const handleProvider = (choice: ProviderChoice) => {
+    // A preview of the old provider is not correct after the change.
+    reset();
+    setSelectedProvider(choice);
+    setProviderChanges((count) => count + 1);
   };
 
   const handleTotals = (payroll: NormalizedPayroll) => {
@@ -152,7 +197,7 @@ export function ImportPayrollDialog({
         <LedgerDialogHeader
           icon={FileSpreadsheet}
           title="Import payroll"
-          description="Only totals go to the books. No name leaves your browser."
+          description="Only totals go to the books. No employee name leaves your browser."
         />
         <div className="px-6 border-b border-border/40">
           {SOURCES.map(({ key, label }) => (
@@ -171,32 +216,50 @@ export function ImportPayrollDialog({
           ))}
         </div>
         <div className="px-6 py-5 space-y-5">
+          {isProviderLoading ? <Skeleton className="h-16 w-full rounded-lg" /> : (
+            <PayrollProviderFields value={provider} onChange={handleProvider} />
+          )}
           {source === 'totals' ? (
             <PayrollTotalsForm
+              provider={provider}
               isPending={importPayroll.isPending}
               onPayroll={handleTotals}
               onErrors={(errors) => { reset(); setMessages({ errors, warnings: [] }); }}
             />
           ) : (
             <div className="space-y-1.5">
-              <Label htmlFor="payroll-file" className={LABEL_CLASS}>Gusto payroll journal (CSV)</Label>
+              <Label htmlFor="payroll-file" className={LABEL_CLASS}>Payroll journal (CSV)</Label>
               <Input
+                // A new key clears the file name after a change of the provider.
+                key={providerChanges}
                 id="payroll-file"
                 type="file"
                 accept=".csv,text/csv"
                 aria-describedby="payroll-file-help"
-                disabled={isReading}
-                onChange={(event) => void handleFile(event.target.files?.[0])}
+                disabled={isReading || isProviderLoading}
+                onChange={(event) => handleFile(event.target.files?.[0])}
                 className={INPUT_CLASS}
               />
               <p id="payroll-file-help" className="text-[13px] text-muted-foreground">
-                The column names of this file are not confirmed yet. The import needs these columns:{' '}
-                {REQUIRED_COLUMN_LABELS.join(', ')}. If one is missing, the import names it and posts nothing.
+                Export the payroll journal or the payroll register{provider && providerLabel(provider) ? ` from ${providerLabel(provider)}` : ''} as
+                a CSV file. The import finds the columns by name. If it does not find one, you select it. Nothing posts
+                before you check the entry.
               </p>
             </div>
           )}
 
           {isReading && <p role="status" className="text-[13px] text-muted-foreground">Reading the file…</p>}
+          {source === 'file' && file && file.columns.header.length > 0 && !isMapOpen && (
+            <Button variant="ghost" onClick={() => setIsMapOpen(true)} className={GHOST_CLASS}>Change the columns</Button>
+          )}
+          {source === 'file' && file && isMapOpen && (
+            <ColumnMapForm
+              key={file.readNumber}
+              {...file.columns}
+              dates={file.dates}
+              onRead={(uses, dates) => void readFile(() => Promise.resolve(file.text), uses, dates)}
+            />
+          )}
           {messages.errors.length > 0 && (
             <ul role="alert" className="text-[13px] text-destructive space-y-1">
               {messages.errors.slice(0, 10).map((message) => <li key={message}>{message}</li>)}
@@ -254,6 +317,7 @@ function PayrollPreview({ item, isPending, onPost, onSecond }: PayrollPreviewPro
   const closed = closedText(item);
   const isChange = preview?.action === 'needs_confirm';
   const isChoice = preview?.action === 'needs_choice';
+  const isOtherProvider = Boolean(isChange && preview.changes.some(({ field }) => field === 'provider'));
   const canBeSecond = isChoice || Boolean(isChange && preview.can_be_second);
 
   return (
@@ -281,7 +345,11 @@ function PayrollPreview({ item, isPending, onPost, onSecond }: PayrollPreviewPro
               <p className="text-[14px] font-medium text-foreground">Another user undid this payroll. You can post it again.</p>
             ) : (
               <div className="space-y-1">
-                <p className="text-[14px] font-medium text-foreground">This payroll is already in the books. These values are different:</p>
+                <p className="text-[14px] font-medium text-foreground">
+                  {isOtherProvider
+                    ? 'The books already have a payroll with these dates from a different provider. If this is the same payroll, replace the entry. These values are different:'
+                    : 'This payroll is already in the books. These values are different:'}
+                </p>
                 <ul className="text-[13px] text-foreground space-y-1">
                   {preview.changes.map((change) => (
                     <li key={`${change.department}-${change.field}`}>{changeText(change)}</li>

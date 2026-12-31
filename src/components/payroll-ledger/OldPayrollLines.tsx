@@ -18,7 +18,7 @@ export function OldPayrollLines({ restaurantId }: { restaurantId: string }) {
   return (
     <section aria-labelledby="old-payroll-lines" className="rounded-xl border border-border/40 bg-muted/30 overflow-hidden">
       <div className="px-4 py-3 border-b border-border/40 bg-muted/50">
-        <h2 id="old-payroll-lines" className="text-[13px] font-semibold text-foreground">Gusto bank lines in a cost account</h2>
+        <h2 id="old-payroll-lines" className="text-[13px] font-semibold text-foreground">Payroll bank lines in a cost account</h2>
         <p className="text-[13px] text-muted-foreground">
           {lines[0].total_count} lines, {formatCurrency(lines[0].total_amount)}. These lines count tips as wages and employee
           taxes as an employer cost. This list changes nothing.

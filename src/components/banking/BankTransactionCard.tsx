@@ -16,6 +16,7 @@ import { useBankReviewMutations } from "@/hooks/useBankReview";
 import { useBankTransactionActions } from "@/hooks/useBankTransactionActions";
 import { useBankTransferMutations } from "@/hooks/useBankTransfers";
 import { isCanceledByBank } from "@/lib/bankFeedText";
+import { isAutoTransfer } from "@/lib/bankProposals";
 import { computeLinkedInfo } from "@/lib/bankTransactionLinkedInfo";
 
 interface BankTransactionCardProps {
@@ -216,7 +217,8 @@ export function BankTransactionCard({ transaction, status, accounts }: BankTrans
                     Edit Split
                   </Button>
                 )}
-                {!transaction.is_reconciled && (transaction.is_transfer ? (
+                {/* The panel above has the undo of an automatic transfer. */}
+                {!transaction.is_reconciled && !isAutoTransfer(transaction.proposals?.[0] ?? null) && (transaction.is_transfer ? (
                   <Button
                     onClick={() => undoTransfer.mutate({ transactionId: transaction.id, reason: 'Undo by the user' })}
                     disabled={undoTransfer.isPending}

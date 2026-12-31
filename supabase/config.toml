@@ -267,6 +267,10 @@ verify_jwt = false
 [functions.punch-reminders-health]
 verify_jwt = false
 
+# The same check for the automatic bank transfers.
+[functions.auto-bank-transfers-health]
+verify_jwt = false
+
 # Gate counts for the factory session. The function checks the Bearer itself
 # against FACTORY_REPORT_SECRET with a timing-safe compare.
 [functions.factory-gate-report]

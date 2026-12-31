@@ -9,10 +9,12 @@ import { useAcceptProposal, useUndoAutomation } from '@/hooks/useBankProposals';
 import { useSimilarTransactions } from '@/hooks/useBankTransactions';
 import { useDateFormat } from '@/hooks/useDateFormat';
 
+import { AutoTransferPanel } from './AutoTransferPanel';
+
 import type { BankTransaction } from '@/hooks/useBankTransactions';
 import type { ChartAccount } from '@/hooks/useChartOfAccounts';
 
-import { agreementText, canAccept, needsLoanScreen, postedLabel, proposalTitle } from '@/lib/bankProposals';
+import { agreementText, canAccept, isAutoTransfer, needsLoanScreen, postedLabel, proposalTitle } from '@/lib/bankProposals';
 
 const CONFIDENCE = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' } as const;
 const HEADING = { Rule: 'Posted by a rule', AI: 'Posted from an AI suggestion' } as const;
@@ -34,6 +36,7 @@ export function ProposalPanel({ transaction, accounts, showSimilar = false, onDo
   const { formatTransactionDate } = useDateFormat();
   const { data: similar, isLoading: similarLoading, isError: similarError } = useSimilarTransactions(proposal, showSimilar);
   if (!proposal) return null;
+  if (isAutoTransfer(proposal)) return <AutoTransferPanel transaction={transaction} reason={proposal.reason} onDone={onDone} />;
 
   const label = postedLabel(proposal);
   const busy = accept.isPending || undo.isPending;

@@ -4,6 +4,10 @@ Date: 2026-12-26
 Scope: `stripe-sync-transactions`, its planner, one migration, one review section on the
 Banking page. All data in the tests and in this document is invented.
 
+**Changed on 2026-12-30:** the sync and the owner repair no longer exclude a canceled line. See
+`docs/superpowers/specs/2026-12-30-bank-feed-good-copy-design.md`. It replaces each rule for `void` in
+this document.
+
 ## 1. Problem
 
 The planner gives `skip_existing` when the Stripe ID exists

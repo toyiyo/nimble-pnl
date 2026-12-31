@@ -106,7 +106,9 @@ changed transaction to the database function `apply_bank_feed_updates`.
 |---|---|
 | `posted`, same amount | Gets the status, `posted_date` and `raw_data` |
 | A new amount | Gets the amount too. Its entry posts again with the same category. |
-| `void` | The sync reverses the entry and excludes the line with the reason `The bank canceled this transaction (Stripe status: void)`. |
+| `void`, with one good excluded copy | The two rows exchange their Stripe IDs. The books do not change. |
+| `void`, an excluded line | Gets the status `void`. It stays excluded. |
+| `void`, all other lines | No change. A person decides in **Changes from the bank**. |
 
 - A line keeps the status `reconciled`. An excluded line stays excluded, and a deleted
   line stays deleted.
@@ -127,7 +129,8 @@ changed transaction to the database function `apply_bank_feed_updates`.
 
 **Release order:** apply the migration first, then deploy `stripe-sync-transactions`.
 
-Design: `docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md`. Model:
+Design: `docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md`, and for a canceled copy
+`docs/superpowers/specs/2026-12-30-bank-feed-good-copy-design.md`. Model:
 `specs/tla/ledger-bank-feed/`. Race check: `dev-tools/bank-feed-race.sh`.
 
 ### Best Practices

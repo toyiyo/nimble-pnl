@@ -1554,6 +1554,7 @@ describe('evaluate: protected paths', () => {
     'supabase/functions/factory-gate-report/index.ts',
     'supabase/functions/_shared/cronAuth.ts',
     'supabase/functions/punch-reminders-health/index.ts',
+    'supabase/functions/auto-bank-transfers-health/index.ts',
     'ops/grafana/punch-reminders/README.md',
     '.claude/skills/factory/SKILL.md',
     '.claude/skills/factory',

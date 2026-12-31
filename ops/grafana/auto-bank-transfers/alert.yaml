@@ -1,0 +1,45 @@
+# The one alert for automatic bank transfers: the check fails for 10 minutes.
+apiVersion: rules.alerting.grafana.app/v1beta1
+kind: AlertRule
+metadata:
+  name: auto-bank-transfers-health
+  annotations:
+    grafana.app/folder: auto-bank-transfers
+spec:
+  title: "Automatic bank transfers health check fails"
+  trigger:
+    interval: 1m
+  for: 10m
+  noDataState: Alerting
+  execErrState: Alerting
+  labels:
+    feature: auto_bank_transfers
+  annotations:
+    summary: "The automatic bank transfer health endpoint fails for 10 minutes."
+  notificationSettings:
+    type: SimplifiedRouting
+    receiver: grafana-default-email
+  expressions:
+    A:
+      datasourceUID: grafanacloud-prom
+      relativeTimeRange:
+        from: 10m
+        to: 0s
+      model:
+        # The check runs each 5 minutes, so read the last value of 10 minutes.
+        expr: max(last_over_time(probe_success{job="auto-bank-transfers-health"}[10m]))
+        instant: true
+    B:
+      model:
+        type: reduce
+        expression: A
+        reducer: last
+    C:
+      source: true
+      model:
+        type: threshold
+        expression: B
+        conditions:
+          - evaluator:
+              type: lt
+              params: [1]

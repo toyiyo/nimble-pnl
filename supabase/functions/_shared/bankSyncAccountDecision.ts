@@ -105,6 +105,41 @@ export function shouldStampLastSyncAt(results: AccountSyncResult[]): boolean {
   return results.some((r) => r.status === 'ok');
 }
 
+/** The fields of `account.transaction_refresh` that this module reads. Times are in seconds. */
+type TransactionRefresh = { status: string; last_attempted_at: number } | null | undefined;
+
+/**
+ * The two times that the job for clear transfers waits for. A bank that is not
+ * complete can hold the true other side of a transfer.
+ *
+ * `transactions_stored_at`: the start of a run that stored each transaction of each
+ * account. It is not the end, because two runs can overlap. An older run can end
+ * while a newer run still stores lines. A run that starts after a line reads each
+ * line that the run of that line read.
+ * `transactions_synced_at`: the app has the transactions up to this time. It is
+ * the oldest finished refresh, and not the time of this run. Read each refresh
+ * from the account before this run starts a new one: the list can miss the
+ * transactions of a refresh that is pending.
+ */
+export function transactionStamps(run: {
+  results: AccountSyncResult[];
+  refreshes: TransactionRefresh[];
+  insertFailed: boolean;
+  /** Re-keys that wait for the next run. */
+  deferredCount: number;
+  /** The time before the first list call of this run. */
+  startedAt: string;
+}): { transactions_stored_at?: string; transactions_synced_at?: string } {
+  const isStored =
+    run.results.length > 0 && run.results.every((r) => r.status === 'ok') && !run.insertFailed && run.deferredCount === 0;
+  if (!isStored) return {};
+  const isFresh =
+    run.refreshes.length === run.results.length && run.refreshes.every((refresh) => refresh?.status === 'succeeded');
+  if (!isFresh) return { transactions_stored_at: run.startedAt };
+  const oldest = Math.min(...run.refreshes.map((refresh) => refresh!.last_attempted_at));
+  return { transactions_stored_at: run.startedAt, transactions_synced_at: new Date(oldest * 1000).toISOString() };
+}
+
 /**
  * `data_current_through` = MAX(transaction_date) over the rows actually held
  * for the bank (design §4.3.3), recomputed after insert. Never invents a

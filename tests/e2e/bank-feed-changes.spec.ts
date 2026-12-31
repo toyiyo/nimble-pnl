@@ -52,7 +52,7 @@ async function setUp(page: Page) {
       p_restaurant_id: restaurantId, p_connected_bank_id: bank.id, p_transactions: txns,
     })) as Record<string, number>;
   const line = async (id: string) => ok(await admin.from('bank_transactions')
-    .select('amount, status, is_split, is_categorized, excluded_reason').eq('id', id).single());
+    .select('amount, status, is_split, is_categorized, excluded_reason, stripe_transaction_id').eq('id', id).single());
   const split = async (id: string, shares: Record<string, number>) => ok(await admin.rpc('split_bank_transaction', {
     p_transaction_id: id, p_splits: Object.entries(shares).map(([code, amount]) => ({ category_id: account(code), amount })),
   } as never));
@@ -60,7 +60,15 @@ async function setUp(page: Page) {
     ok(await admin.from('bank_transactions').update({ excluded_reason: 'Personal', status } as never).eq('id', id).select('id'));
   const becomeManager = async () =>
     ok(await admin.from('user_restaurants').update({ role: 'manager' }).eq('restaurant_id', restaurantId).select('id'));
-  return { stripe, addLine, bankSends, line, split, exclude, becomeManager };
+  /** The older cleanup excluded this line as a copy. */
+  const addCopy = async (name: string, amount: number) => {
+    const id = await addLine(name, amount, { old: true });
+    ok(await admin.from('bank_transactions').update({ excluded_reason: 'Copy of a line that is already in this account' } as never).eq('id', id).select('id'));
+    return id;
+  };
+  const balance = async (code: string) =>
+    (ok(await admin.from('chart_of_accounts').select('current_balance').eq('id', account(code)).single()) as { current_balance: number }).current_balance;
+  return { stripe, addLine, addCopy, bankSends, line, split, exclude, becomeManager, balance };
 }
 
 /** The menu of an excluded line. */
@@ -98,7 +106,7 @@ test('a user accepts one change of the bank and keeps a different line', async (
 
   await expect(section.getByRole('button', { name: /Accept me/ })).toHaveCount(0);
 
-  await section.getByRole('button', { name: /^Keep as is: Keep me/ }).click();
+  await section.getByRole('button', { name: /^Keep it: Keep me/ }).click();
   await expect(section).toHaveCount(0);
   await page.reload();
   await expect(page.getByText('Accept me').first()).toBeVisible({ timeout: 15_000 });
@@ -118,16 +126,21 @@ test('only the owner changes the older lines, after the report', async ({ page }
   await page.getByRole('button', { name: 'Check the older transactions' }).click({ timeout: 15_000 });
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Get a new amount: 1')).toBeVisible();
-  const confirm = dialog.getByRole('button', { name: 'Change 2 transactions' });
+  await expect(dialog.getByText('Needs your decision: 1')).toBeVisible();
+  const confirm = dialog.getByRole('button', { name: 'Continue with 2 transactions' });
   await expect(confirm).toBeDisabled();
   expect(await books.line(changed)).toMatchObject({ amount: -70, status: 'pending' });
 
   await dialog.getByRole('checkbox').check();
   await confirm.click();
-  await expect(dialog.getByRole('status')).toHaveText('2 changed. 0 need your review.');
+  await expect(dialog.getByRole('status')).toHaveText('1 changed. 1 need your decision.');
   expect(await books.line(changed)).toMatchObject({ amount: -84, status: 'posted', is_categorized: true });
-  expect(await books.line(canceled)).toMatchObject({ status: 'void', excluded_reason: expect.stringContaining('canceled') });
+  // The canceled line has no copy, so it stays in the books until the owner decides.
+  expect(await books.line(canceled)).toMatchObject({ status: 'pending', is_categorized: true, excluded_reason: null });
   await dialog.getByRole('button', { name: 'Close' }).first().click();
+  await page.getByRole('button', { name: /^Take it out: Old hold/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Take it out' }).click();
+  await expect.poll(() => books.line(canceled)).toMatchObject({ status: 'void', excluded_reason: expect.stringContaining('canceled') });
 
   // A canceled line cannot return to the books.
   await page.getByRole('tab', { name: /Excluded/ }).click();
@@ -141,6 +154,39 @@ test('only the owner changes the older lines, after the report', async ({ page }
   await page.goto('/banking');
   await expect(page.getByText('Old second').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Check the older transactions' })).toHaveCount(0);
+});
+
+test('the good copy takes the place of a canceled copy, and the totals stay', async ({ page }) => {
+  const books = await setUp(page);
+  const inBooks = await books.addLine('Paid copy', -80, { old: true, category: '6990' });
+  const goodCopy = await books.addCopy('Good copy', -80);
+  const unsure = await books.addLine('Unsure payment', -90, { old: true, category: '6991' });
+  await books.addCopy('First choice', -90);
+  const second = await books.addCopy('Second choice', -90);
+  const before = [await books.balance('6990'), await books.balance('6991'), await books.balance('1021')];
+  expect(await books.bankSends(
+    books.stripe('Paid copy', 'void', -80, LONG_AGO, 2), books.stripe('Unsure payment', 'void', -90, LONG_AGO, 2),
+  )).toMatchObject({ held: 2 });
+
+  await page.goto('/banking');
+  await page.getByRole('button', { name: 'Check the older transactions' }).click({ timeout: 15_000 });
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Swap to the good copy: 1')).toBeVisible();
+  await expect(dialog.getByText('Needs your decision: 1')).toBeVisible();
+  await dialog.getByRole('checkbox').check();
+  await dialog.getByRole('button', { name: 'Continue with 2 transactions' }).click();
+  await expect(dialog.getByRole('status')).toHaveText('1 changed. 1 need your decision.');
+  expect(await books.line(inBooks)).toMatchObject({ is_categorized: true, excluded_reason: null, stripe_transaction_id: expect.stringContaining('Good copy') });
+  expect(await books.line(goodCopy)).toMatchObject({ status: 'void', excluded_reason: expect.stringContaining('Copy of'), stripe_transaction_id: expect.stringContaining('Paid copy') });
+  await dialog.getByRole('button', { name: 'Close' }).first().click();
+
+  const copies = page.getByRole('list', { name: 'Copies of Unsure payment' });
+  await expect(copies.getByRole('button', { name: /^Use this copy/ })).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /^Take it out/ })).toHaveCount(0);
+  await copies.getByRole('button', { name: /Second choice/ }).click();
+  await expect.poll(() => books.line(second)).toMatchObject({ status: 'void' });
+  expect(await books.line(unsure)).toMatchObject({ excluded_reason: null, is_categorized: true, stripe_transaction_id: expect.stringContaining('Second choice') });
+  expect([await books.balance('6990'), await books.balance('6991'), await books.balance('1021')]).toEqual(before);
 });
 
 test('a line that a user excluded has no undo after the bank cancels it', async ({ page }) => {

@@ -127,6 +127,11 @@ const FUNCTIONS: Record<string, { kind: Kind; proof: RegExp; file?: string }> = 
     proof: /JSON\.stringify\(\{ ok \}\)/,
     file: '_shared/punchRemindersHealth.ts',
   },
+  'auto-bank-transfers-health': {
+    kind: 'read',
+    proof: /JSON\.stringify\(\{ ok \}\)/,
+    file: '_shared/punchRemindersHealth.ts',
+  },
   'trial-expiry-emails': { kind: 'schedule', proof: /Unauthorized/ },
   'sling-bulk-sync': { kind: 'schedule', proof: /Unauthorized/ },
   'focus-backfill-sync': { kind: 'schedule', proof: /cron/ },

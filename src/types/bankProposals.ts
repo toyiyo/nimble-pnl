@@ -5,7 +5,7 @@ export interface BankProposal {
   action: 'categorize' | 'split' | 'match' | 'transfer' | 'ask';
   status: 'pending' | 'posted';
   account_id: string | null;
-  /** 'loan': the line is a loan payment for the loan screen. */
+  /** 'loan': the line is a loan payment for the loan screen. 'auto_transfer': the job recorded the transfer. */
   candidate_kind: string | null;
   split_lines: Array<{ account_id: string; amount: number }> | null;
   confidence: 'high' | 'medium' | 'low';

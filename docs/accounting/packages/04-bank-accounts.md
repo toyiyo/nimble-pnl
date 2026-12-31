@@ -90,6 +90,8 @@ and "Repairs" is `84_bank_repairs.test.sql`.
   They cannot write a split row. They can add an open line.
 - `accept_bank_transfer` and `confirm_pending_outflow_match` have a last argument
   `p_source`: `user` (default), `connector` or `ai`. A different value gives `22023`.
+  The job for clear transfers uses `rule`, which a request with a user cannot use. Design:
+  [2026-12-31-auto-bank-transfers-design.md](../../superpowers/specs/2026-12-31-auto-bank-transfers-design.md).
   The new entry and the reversal of an earlier entry have this source. A join posts no
   entry, so its row in `ledger_history` has the source.
 - Clients cannot call `mark_as_transfer`. They use `accept_bank_transfer`, which has more checks.
@@ -119,7 +121,9 @@ period, reference, entry row, account rows.
 
 A stored line follows its Stripe transaction. The rules, the blocked lines and the owner
 repair are in `docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md`. The lock order
-is the same as here. `dev-tools/bank-feed-race.sh` checks the races on a local database.
+is the same as here. A canceled line never leaves the books without a person
+(`20261231010000_bank_feed_good_copy.sql`,
+`docs/superpowers/specs/2026-12-30-bank-feed-good-copy-design.md`). `dev-tools/bank-feed-race.sh` checks the races on a local database.
 
 ### Repairs (`20261226040200_bank_repairs.sql`)
 

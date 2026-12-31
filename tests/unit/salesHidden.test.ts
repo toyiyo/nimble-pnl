@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { COLLABORATOR_ROUTES } from '@/App';
 import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Role } from '@/lib/permissions/types';
+import { calculateRecipeProfitability } from '../../supabase/functions/_shared/recipeAnalytics';
 import { redactKpiSales, redactRecipeSales, redactStockUseSale, SALES_HIDDEN_TOOL_HINT } from '../../supabase/functions/_shared/salesHidden';
 import {
   getTools,
@@ -85,6 +86,29 @@ describe('redactRecipeSales', () => {
   it('rounds the price, because the full precision gives back the quantity and the total', () => {
     const recipe = { selling_price: 1201.63 / 97, total_sales: 1201.63, total_quantity_sold: 97 };
     expect(redactRecipeSales(recipe)).toEqual({ selling_price: 12.39 });
+  });
+});
+
+describe('the recipe values that come from the average price', () => {
+  // 1201.63 / 97 has many decimals. With the recipe cost, a margin with all its decimals gives back this price.
+  const answer = (rows: unknown[]) => {
+    const query = { select: () => query, eq: () => query, in: () => query, gte: () => query,
+      then: (done: (result: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(done) };
+    return query;
+  };
+  const supabase = {
+    from: (table: string) => answer(table === 'recipes'
+      ? [{ id: 'x', name: 'Burger', pos_item_name: 'Burger', estimated_cost: 3.7 }]
+      : [{ item_name: 'Burger', quantity: 97, total_price: 1201.63 }]),
+  };
+
+  it('have no more than two decimals, in the recipe and in the averages', async () => {
+    const { recipes, averageMargin, averageFoodCost } = await calculateRecipeProfitability(supabase, { restaurantId: 'r-1' });
+    const recipe = redactRecipeSales(recipes[0]);
+    expect(recipe).toMatchObject({ selling_price: 12.39, margin: 70.1, food_cost_percentage: 29.9, profit_per_serving: 8.69 });
+    const numbers = [...Object.values(recipe), averageMargin, averageFoodCost].filter((value) => typeof value === 'number');
+    expect(numbers).toHaveLength(7);
+    for (const value of numbers) expect(value).toBe(Number(value.toFixed(2)));
   });
 });
 

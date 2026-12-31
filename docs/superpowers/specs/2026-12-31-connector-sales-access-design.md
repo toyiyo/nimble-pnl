@@ -25,7 +25,7 @@ No list of roles is necessary. An error of the check refuses the access.
 | `get_sales_summary`, `get_daily_sales_totals` | revenue, orders | refused with no sales capability |
 | `get_hourly_sales` | sales by hour; the staff number comes from the sales | refused with no sales capability; the schedule or payroll gate stays |
 | `get_kpis` | revenue, taxes and tips on the sales, each percent, the status of each percent, profit | left out, with `sales_hidden`. Food cost, labor cost, prime cost in dollars and the stock value stay |
-| `get_recipe_analytics` | `total_sales`, `total_quantity_sold`, the order by sales | left out, with `sales_hidden`. Price and margin stay, because the Recipes page shows them to the same roles. The price has cents only: the full precision gives back the quantity |
+| `get_recipe_analytics` | `total_sales`, `total_quantity_sold`, the order by sales | left out, with `sales_hidden`. Price and margin stay, because the Recipes page shows them to the same roles. The price has cents only: the full precision gives back the quantity. The margin and the food cost percent have one decimal, and the profit has cents |
 | `get_item_sales`, `get_scheduling_context`, `simulate_schedule_change`, shift previews | sales, labor percent | no change: they already need `view:pos_sales` |
 | `get_labor_costs`, `get_schedule_overview`, `find_coverage`, `get_inventory_status` | none | no change |
 | `get_inventory_transactions` | none in dollars. A stock use row names the POS item and the order | the item and the order are left out, with `sales_hidden`. The quantity and the cost of the stock use stay |
@@ -37,7 +37,7 @@ The dollar cost with its percent gives the revenue. So the percent goes away wit
 The check runs in `ai-execute-tool`, before the tool. `tools/list` has only the roles, so it still names the tools. The
 result of a refused call names the necessary capability.
 
-This change covers the connector only. It does not change the table rules.
+Out of scope: the access rules of the database.
 
 TLA+: not applicable (no concurrent writers).
 

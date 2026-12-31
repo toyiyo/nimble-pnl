@@ -83,6 +83,8 @@ CREATE TRIGGER feature_releases_keep_start
 
 -- A trigger, so that a direct write also gets a row. A client of the API can set the
 -- two settings, so the log does not read them for a direct write of the service role.
+-- The functions take the time after the lock. now() is the start of the transaction, so a
+-- late stop could look older than a new record. The log has the same time as the row.
 CREATE FUNCTION public.log_feature_mode()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -98,10 +100,11 @@ BEGIN
     v_reason := 'The restaurant was deleted';
   END IF;
   IF v_old IS DISTINCT FROM v_new THEN
-    INSERT INTO feature_mode_log (feature_key, restaurant_id, role, old_mode, new_mode, reason, gate)
+    INSERT INTO feature_mode_log (feature_key, restaurant_id, role, old_mode, new_mode, changed_at, reason, gate)
     VALUES (v_row.feature_key, v_row.restaurant_id,
             (SELECT role FROM feature_trials WHERE feature_key = v_row.feature_key AND restaurant_id = v_row.restaurant_id),
             v_old, v_new,
+            CASE WHEN TG_OP = 'DELETE' THEN clock_timestamp() WHEN v_is_function THEN greatest(now(), NEW.updated_at) ELSE now() END,
             CASE WHEN v_is_function THEN COALESCE(NULLIF(current_setting('app.feature_mode_reason', true), ''), v_reason) ELSE v_reason END,
             CASE WHEN v_is_function THEN NULLIF(current_setting('app.feature_mode_gate', true), '')::jsonb END);
   END IF;
@@ -256,7 +259,7 @@ END $$;
 -- gates read it. Each other restaurant follows the row for all, also when it stops.
 CREATE FUNCTION public.follow_feature_for_all(p_key text)
 RETURNS void LANGUAGE sql VOLATILE SET search_path TO 'public', 'pg_temp' AS $$
-  UPDATE feature_releases f SET mode = 'on', updated_at = now(), stopped_by_product = false
+  UPDATE feature_releases f SET mode = 'on', updated_at = clock_timestamp(), stopped_by_product = false
   WHERE f.feature_key = p_key AND (f.mode = 'record' OR f.stopped_by_product)
     AND EXISTS (SELECT 1 FROM feature_trials t WHERE t.feature_key = p_key AND t.restaurant_id = f.restaurant_id);
   DELETE FROM feature_releases f
@@ -272,8 +275,8 @@ BEGIN
   INSERT INTO feature_status (feature_key, status) VALUES (p_key, 'released')
   ON CONFLICT (feature_key) DO UPDATE SET status = 'released', updated_at = now() WHERE feature_status.status <> 'released';
   PERFORM set_config('app.feature_mode_reason', 'Release to all installs', true);
-  INSERT INTO feature_releases (feature_key, restaurant_id, mode) VALUES (p_key, NULL, 'on')
-  ON CONFLICT (feature_key) WHERE restaurant_id IS NULL DO UPDATE SET mode = EXCLUDED.mode, updated_at = now(), stopped_by_product = false
+  INSERT INTO feature_releases (feature_key, restaurant_id, mode, updated_at) VALUES (p_key, NULL, 'on', clock_timestamp())
+  ON CONFLICT (feature_key) WHERE restaurant_id IS NULL DO UPDATE SET mode = EXCLUDED.mode, updated_at = EXCLUDED.updated_at, stopped_by_product = false
   WHERE feature_releases.mode = 'record' OR feature_releases.stopped_by_product;
   -- An operator who chose off for all keeps each mode.
   IF EXISTS (SELECT 1 FROM feature_releases WHERE feature_key = p_key AND restaurant_id IS NULL AND mode = 'on') THEN
@@ -291,8 +294,8 @@ BEGIN
   INSERT INTO feature_status (feature_key, status) VALUES (p_key, 'stopped')
   ON CONFLICT (feature_key) DO UPDATE SET status = 'stopped', updated_at = now() WHERE feature_status.status <> 'stopped';
   PERFORM set_config('app.feature_mode_reason', 'Stop in all installs', true);
-  UPDATE feature_releases SET mode = 'off', updated_at = now(), stopped_by_product = true WHERE feature_key = p_key AND mode <> 'off';
-  INSERT INTO feature_releases (feature_key, restaurant_id, mode, stopped_by_product) VALUES (p_key, NULL, 'off', true)
+  UPDATE feature_releases SET mode = 'off', updated_at = clock_timestamp(), stopped_by_product = true WHERE feature_key = p_key AND mode <> 'off';
+  INSERT INTO feature_releases (feature_key, restaurant_id, mode, updated_at, stopped_by_product) VALUES (p_key, NULL, 'off', clock_timestamp(), true)
   ON CONFLICT (feature_key) WHERE restaurant_id IS NULL DO NOTHING;
   PERFORM set_config('app.feature_mode_reason', '', true);
 END $$;
@@ -353,8 +356,12 @@ BEGIN
       v_gate := jsonb_build_object('first', feature_gate(p_key, 'first', p_evidence));
     ELSIF p_mode = 'on' AND v_role = 'first' THEN
       v_gate := jsonb_build_object('record', feature_gate(p_key, 'record', p_evidence), 'demo', feature_gate(p_key, 'demo', p_evidence));
-      -- A record that starts again makes the old demo old too.
-      IF (v_gate#>>'{demo,mode_since}')::timestamptz < (v_gate#>>'{record,mode_since}')::timestamptz THEN
+      -- A record that starts again makes the old demo old too. mode_since has whole
+      -- seconds, so this check reads the rows.
+      IF (SELECT f.updated_at FROM feature_releases f JOIN feature_trials t USING (feature_key, restaurant_id)
+          WHERE f.feature_key = p_key AND t.role = 'demo')
+        < (SELECT updated_at FROM feature_releases WHERE feature_key = p_key AND (restaurant_id = p_restaurant_id OR restaurant_id IS NULL)
+           ORDER BY restaurant_id NULLS LAST LIMIT 1) THEN
         v_gate := jsonb_set(v_gate, '{demo}', v_gate->'demo' || jsonb_build_object(
           'ok', false, 'problems', v_gate#>'{demo,problems}' || '["the demo started before the record"]'));
       END IF;
@@ -370,9 +377,9 @@ BEGIN
     IF v_follows THEN
       DELETE FROM feature_releases WHERE feature_key = p_key AND restaurant_id = p_restaurant_id;
     ELSIF v_old IS NULL THEN
-      INSERT INTO feature_releases (feature_key, restaurant_id, mode) VALUES (p_key, p_restaurant_id, p_mode);
+      INSERT INTO feature_releases (feature_key, restaurant_id, mode, updated_at) VALUES (p_key, p_restaurant_id, p_mode, clock_timestamp());
     ELSE
-      UPDATE feature_releases SET mode = p_mode, updated_at = now(), stopped_by_product = false
+      UPDATE feature_releases SET mode = p_mode, updated_at = clock_timestamp(), stopped_by_product = false
       WHERE feature_key = p_key AND restaurant_id IS NOT DISTINCT FROM p_restaurant_id;
     END IF;
     IF p_mode = 'on' AND p_restaurant_id IS NULL THEN
@@ -401,7 +408,7 @@ GRANT EXECUTE ON FUNCTION public.feature_gate(text, text, jsonb), public.set_fea
 -- 5. punch_reminders is on for all
 -- ---------------------------------------------------------------------------
 
--- The owner turned it on for all in the first install on 2026-12-31, and decided to
--- release it. The repository has no gate file for it. An install that has on or off
--- keeps its rows.
+-- The owner turned it on for all in the first install on 2026-12-31. That decision was
+-- not for new installs, so this call needs the approval of the owner. The repository has
+-- no gate file for it. An install that has on or off keeps its rows.
 SELECT public.release_feature_to_all('punch_reminders');

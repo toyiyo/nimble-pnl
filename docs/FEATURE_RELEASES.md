@@ -125,7 +125,7 @@ restaurants. Update your install, and the feature starts.
 |----------|---------|
 | The released features | Nothing. An update sets them to `on` |
 | To stop a feature | `SELECT set_feature_mode('<feature>', NULL, 'off', '<reason>');` Your `off` stays after each update. If `rows_not_off` in the result is not 0, a trial restaurant still has the feature: do the same call with its id |
-| To start it again | The same call with `on` |
+| To start it again | The same call with `on`. If this install did a trial of its own, the call gives an error: [start the trial again](#how-to-stop-a-feature) |
 | To stop a feature in one restaurant | The same call with the id of the restaurant. `on` ends this stop |
 | A feature before its release | Do the trial of "The operator". It needs a demo restaurant and a first restaurant |
 | A trial, but you have one restaurant only | Make a second restaurant with invented data. It is the demo, and your restaurant is the first one |
@@ -187,8 +187,12 @@ All other checks (unit, database and E2E tests) must pass in each case.
 2. **One install, immediately:** the operator calls `set_feature_mode` with `off`.
 3. **All installs:** merge the migration with `stop_feature_for_all`.
 
-During a trial, the old results do not count after a stop. To try again, set the first restaurant to `off`,
-fix the cause, and start its `record` again. Then start the demo again.
+During a trial, the old results do not count after a stop. To try again:
+
+1. Set the first restaurant and the demo to `off`. A demo that stays `on` keeps its old start.
+2. Fix the cause.
+3. Set the first restaurant to `record`.
+4. Set the demo to `on`, and make its three cases again.
 
 ## Where to find the state
 

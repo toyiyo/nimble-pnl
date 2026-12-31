@@ -158,7 +158,8 @@ The Grafana connector can read a check, but it cannot make one. The owner makes 
 
 A scheduled cloud session does this each day, also after the release to all.
 
-1. Ask the report endpoint for each step whose `mode_since` is not `null`. Do not use the result of another step.
+1. Ask the report endpoint for the steps of the present stage only. Do not use the result of another step.
+   `on` for all: `all`. Else, first restaurant `on`: `first`. Else: `record` and `demo`, when their `mode_since` is not `null`.
 2. Get `health_percent` from Grafana for `window_start` to `window_end`. With no data, write no 100 and send no value.
 3. Ask the endpoint again with `health_percent`. `ok` is `true` when the gate passes. `problems` gives the reasons.
 4. Never change a count or a start time. The database reads them.
@@ -183,7 +184,8 @@ If the check passes, do stage 7.
 | `first` | First restaurant to `on` | `record` and `demo` |
 | `all` | All restaurants to `on`, then the release PR | `first` |
 
-- `record` and `demo` run at the same time. Start `demo` after `record`. A new record needs a new demo.
+- `record` and `demo` run at the same time. Start `demo` after `record`. A new record needs a new demo:
+  set the demo to `off` before the record, and to `on` after it.
 - After a rollback for all, start `record` again in the first restaurant, then the demo. The database refuses the old results.
 - A demo needs exactly 3 records, with `sent` 3 and `no_channel` 0. With 0 to 2 records, do not roll back when
   only `records` and `sent` are too low. For another failure (`wrong`, `no_channel`, `max_rows_in_run`,

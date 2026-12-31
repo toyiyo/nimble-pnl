@@ -1,6 +1,6 @@
 -- The release modes of one install: trial restaurants, gates, log and grants. Invented data only.
 BEGIN;
-SELECT plan(112);
+SELECT plan(119);
 SET LOCAL role TO postgres;
 CREATE FUNCTION pg_temp.id(p text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
   SELECT ('95000000-0000-0000-0000-' || lpad(p, 12, '0'))::uuid $$;
@@ -100,6 +100,14 @@ SELECT pg_temp.ready(); UPDATE t95_rows SET sent = false WHERE ctid IN (SELECT c
 SELECT throws_like($$SELECT pg_temp.set_mode('f1', 'on')$$, '%sent is not 3; %no_channel is not 0%', 'each demo record must go out');
 SELECT pg_temp.ready(); SELECT pg_temp.old_mode('d1', 'on', '26 hours');
 SELECT throws_like($$SELECT pg_temp.set_mode('f1', 'on')$$, '%the demo started before the record%', 'a record that starts again makes the demo old');
+-- the two starts are in the same second, so mode_since is equal
+SELECT pg_temp.ready(); SELECT pg_temp.old_mode('f1', 'record', now() - date_trunc('second', now()) + interval '24:59:59.8');
+SELECT pg_temp.old_mode('d1', 'on', now() - date_trunc('second', now()) + interval '24:59:59.9');
+SELECT is(feature_gate('t95', 'demo')->>'mode_since', feature_gate('t95', 'record')->>'mode_since', 'the two steps have the same mode_since');
+SELECT throws_like($$SELECT pg_temp.set_mode('f1', 'on')$$, '%the demo started before the record%', 'a demo that is older by a part of a second is old');
+SELECT pg_temp.old_mode('d1', 'on', now() - date_trunc('second', now()) + interval '24:59:59.7');
+SELECT is(pg_temp.set_mode('f1', 'on'), 'changed', 'a demo that is newer by a part of a second is good');
+DELETE FROM feature_mode_log WHERE feature_key = 't95';
 SELECT pg_temp.ready(); SELECT pg_temp.old_mode('f1', NULL, '0');
 SELECT throws_like($$SELECT pg_temp.set_mode('f1', 'on')$$, '%the mode is not record%', 'the first restaurant needs a record');
 SELECT pg_temp.old_mode(NULL, 'on', '25 hours');
@@ -113,6 +121,14 @@ SELECT pg_temp.old_mode(NULL, 'record', '72 hours'); SELECT pg_temp.old_mode('d1
 SELECT is(pg_temp.set_mode('f1', 'on'), 'changed', 'a good record for all is a proof');
 SELECT pg_temp.set_mode('f1', 'off'); SELECT set_feature_trial('t95', 'first', pg_temp.id('c1'));
 SELECT throws_like($$SELECT pg_temp.set_mode('c1', 'on')$$, '%record: the step started before the last stop%', 'a new first restaurant needs a new record');
+SELECT set_feature_trial('t95', 'first', pg_temp.id('f1'));
+-- The time of a change comes after the lock. The transaction of this test started before each change.
+DELETE FROM feature_mode_log WHERE feature_key = 't95'; SELECT pg_temp.ready(); SELECT pg_temp.old_mode('f1', 'on', '25 hours');
+SELECT pg_temp.set_mode(NULL, 'record'); SELECT pg_temp.set_mode('f1', 'off');
+SELECT is((SELECT changed_at FROM feature_mode_log WHERE feature_key = 't95' AND new_mode = 'off'),
+  (SELECT updated_at FROM feature_releases WHERE feature_key = 't95' AND restaurant_id = pg_temp.id('f1')), 'the log and the row have the same time');
+SELECT set_feature_trial('t95', 'first', pg_temp.id('c1'));
+SELECT matches(pg_temp.problems('record'), 'the step started before the last stop', 'a stop in an old transaction is later than the record');
 SELECT set_feature_trial('t95', 'first', pg_temp.id('f1'));
 -- a stop of the demo does not make the record old
 DELETE FROM feature_mode_log WHERE feature_key = 't95'; SELECT pg_temp.ready();
@@ -207,9 +223,11 @@ SELECT pg_temp.c_rows('off', 'record', NULL); SELECT release_feature_to_all('t95
 SELECT is(pg_temp.c_modes(), 'off/record/-', 'an install with off for all keeps each mode');
 SELECT pg_temp.c_rows('on', 'on', 'off'); SELECT stop_feature_for_all('t95c');
 SELECT is(pg_temp.c_modes(), 'off/off/off', 'a stop migration stops each restaurant');
+SELECT is((SELECT count(*)::int FROM feature_mode_log WHERE feature_key = 't95c' AND reason = 'Stop in all installs' AND changed_at > now()), 2, 'the time of a stop migration comes after the lock');
 SELECT throws_like($$SELECT pg_temp.c_set(NULL, 'on')$$, '%no trial restaurant%', 'the operator cannot go over a stop of the product');
 SELECT release_feature_to_all('t95c');
 SELECT is(pg_temp.c_modes(), 'on/-/off', 'the next release ends the stop, and not the off of the operator');
+SELECT ok((SELECT updated_at > now() FROM feature_releases WHERE feature_key = 't95c' AND restaurant_id IS NULL), 'the time of a release comes after the lock');
 SELECT pg_temp.c_rows('off', NULL, NULL); SELECT stop_feature_for_all('t95c'); SELECT release_feature_to_all('t95c');
 SELECT is(pg_temp.c_modes(), 'off/-/-', 'an off from before the stop stays');
 SELECT pg_temp.c_rows('on', NULL, NULL); SELECT stop_feature_for_all('t95c');

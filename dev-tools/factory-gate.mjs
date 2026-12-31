@@ -147,10 +147,11 @@ const OBJECT_NAME = (() => {
 /**
  * A UUID in a migration is a row of one install, for example its restaurant.
  * Postgres reads a hyphen after each four digits, or none. The gate cannot find a
- * UUID that SQL joins from parts. A string with an escape can also hide one.
+ * UUID that SQL joins from parts. An `E''` string can also
+ * hide one: in it, Postgres reads each backslash as an escape.
  */
 const UUID = /(?<![0-9a-z])(?:[0-9a-f]{4}-?){7}[0-9a-f]{4}(?![0-9a-z])/i;
-const HIDDEN_TEXT = /\bE'(?:[^']|'')*\\[xu0-7]/i;
+const HIDDEN_TEXT = /\bE'(?:[^'\\]|'')*\\/i;
 
 // The two mode changes that a migration can make, for all restaurants of each install.
 const ALL_OFF = sqlRegex("select public . stop_feature_for_all ( '([a-z0-9_]+)' )");

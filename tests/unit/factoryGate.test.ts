@@ -500,6 +500,8 @@ describe('evaluate: a UUID in a migration', () => {
 
   it.each([
     ['a hexadecimal escape', String.raw`CREATE TABLE a (id uuid DEFAULT E'\x33333333-3333-4333-8333-333333333333');`],
+    ['an escape of a hyphen', String.raw`CREATE TABLE a (id uuid DEFAULT E'33333333\-3333\-4333\-8333\-333333333333');`],
+    ['an escape after a double quote', String.raw`COMMENT ON TABLE a IS e'it''s 3\-3';`],
     ['a Unicode string', String.raw`COMMENT ON TABLE a IS U&'\0033';`],
   ])('fails %s, because it can hide a UUID', (_name, sql) => {
     // The parser refuses a Unicode string before the check of the escapes.

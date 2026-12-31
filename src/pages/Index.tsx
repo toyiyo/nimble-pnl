@@ -21,6 +21,7 @@ import { useInventoryPurchases } from '@/hooks/useInventoryPurchases';
 import { RestaurantSelector } from '@/components/RestaurantSelector';
 import { PendingInvitationsCard } from '@/components/PendingInvitationsCard';
 import { DashboardMetricCard } from '@/components/DashboardMetricCard';
+import { AccountingLinkCard } from '@/components/accounting-guide/AccountingLinkCard';
 import { DashboardQuickActions } from '@/components/DashboardQuickActions';
 import { DashboardInsights } from '@/components/DashboardInsights';
 import { DashboardSkeleton } from '@/components/DashboardSkeleton';
@@ -1217,6 +1218,7 @@ const Index = () => {
               <section id="dash-banking" className="scroll-mt-32 lg:scroll-mt-24">
 
               {/* ===== BANKING SECTION ===== */}
+              <AccountingLinkCard />
 
               {/* Bank Snapshot Section */}
               <Collapsible open={bankingOpen} onOpenChange={setBankingOpen}>

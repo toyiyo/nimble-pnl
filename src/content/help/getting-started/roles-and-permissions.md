@@ -109,7 +109,7 @@ Collaborators are invited specialists — people who are not on your internal st
 
 ### Accountant collaborator — Financial data only
 
-When you invite an **Accountant** collaborator, they land on **Transactions** and see only the financial sidebar.
+When you invite an **Accountant** collaborator, they land on **Transactions** and see the accounting groups of the menu.
 
 **What Accountant collaborators can access:**
 

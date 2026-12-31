@@ -26,8 +26,13 @@ describe('areas.ts derives from the sidebar', () => {
     // A page can also share the area of a different page. Such a page must
     // have its own AREA_ROUTES row, so a role that holds the area can open it.
     const shared = navPaths.filter((path) => !areaPaths.includes(path));
-    expect(shared).toEqual(['/journal-entries']);
-    expect(AREA_ROUTES.find((route) => route.path === '/journal-entries')?.area).toBe('transactions');
+    expect(shared).toEqual([
+      '/accounting', '/banking/deposit-match', '/banking/sales-posting', '/payroll/books', '/loans',
+      '/journal-entries', '/banking/reconcile', '/banking/month-close',
+    ]);
+    for (const path of shared) {
+      expect(AREA_ROUTES.some((route) => route.path === path), path).toBe(true);
+    }
     expect(new Set([...areaPaths, ...shared])).toEqual(new Set(navPaths));
   });
 
@@ -87,18 +92,18 @@ const ALL_AREA_KEYS: AreaKey[] = [
   'inventory_audit',
   'purchasing',
   'reports',
-  'budget',
+  'banking',
+  'transactions',
+  'expenses',
+  'print_checks',
   'customers',
   'invoices',
   'stripe_account',
-  'banking',
-  'expenses',
-  'print_checks',
-  'assets',
-  'financial_intelligence',
-  'transactions',
   'chart_of_accounts',
+  'assets',
   'financial_statements',
+  'budget',
+  'financial_intelligence',
   'tax_package',
   'employees',
   'team',

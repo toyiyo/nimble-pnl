@@ -85,7 +85,7 @@ function ReportBody({ report, isOwner, onUndone }: Readonly<{ report: Reconcilia
 }
 
 /** The Reconciliation tab: changed lines, the month close and the saved reports. */
-export function ReconciliationReport() {
+export function ReconciliationReport({ showMonthClose = true }: Readonly<{ showMonthClose?: boolean }>) {
   const { selectedRestaurant } = useRestaurantContext();
   const restaurantId = selectedRestaurant?.restaurant_id;
   const isOwner = selectedRestaurant?.role === 'owner';
@@ -127,7 +127,7 @@ export function ReconciliationReport() {
       )}
 
       {/* The key drops an open form when the restaurant changes. */}
-      <MonthClosePanel key={restaurantId} />
+      {showMonthClose && <MonthClosePanel key={restaurantId} />}
       <OldReconciledMarks restaurantId={restaurantId} isOwner={isOwner} />
 
       <section className="rounded-xl border border-border/40 overflow-hidden" aria-label="Reconciliation reports">

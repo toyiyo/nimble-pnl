@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { BankLineHint } from '@/components/accounting-guide/BankLineHint';
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ interface Transaction {
   status: string;
   is_categorized: boolean;
   is_split: boolean;
+  is_transfer?: boolean;
   category_id?: string;
   connected_bank?: {
     institution_name: string;
@@ -29,7 +31,8 @@ interface Transaction {
   };
   chart_account?: {
     account_name: string;
-  };
+    account_subtype?: string | null;
+  } | null;
 }
 
 interface TransactionCardProps {
@@ -110,6 +113,14 @@ export function TransactionCard({
                 placeholder="Select category..."
               />
             )}
+            <BankLineHint
+              lineId={transaction.id}
+              amount={transaction.amount}
+              texts={[transaction.description, transaction.merchant_name]}
+              accountSubtype={transaction.chart_account?.account_subtype}
+              isSplit={transaction.is_split}
+              isTransfer={transaction.is_transfer}
+            />
             {!transaction.is_categorized && !transaction.is_split && (
               <Badge 
                 variant="outline" 

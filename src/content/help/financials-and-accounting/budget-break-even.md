@@ -20,7 +20,7 @@ If you have not yet selected a restaurant from the top navigation, you will see 
 
 ## Navigate to Budget & Run Rate
 
-1. From the main navigation, click **Budget & Run Rate**.
+1. In the menu, open **Reports & Taxes** and select **Budget & Run Rate**.
 2. The page loads at `/budget` and shows four sections stacked top to bottom:
    - **Break-Even Analysis** hero card
    - **Monthly Break-Even Progress** card

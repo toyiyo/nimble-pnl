@@ -45,8 +45,8 @@ describe('RolePreviewPanel', () => {
       screen.getByText(
         "Weekend Supervisor can Ticket-level sales from your POS; publish and edit schedules; " +
           "Saved reports and P&L trends; and Roster, jobs, wage assignments. " +
-          "Can't fully reach Main: 1 of 6 pages, Operations: 1 of 5 pages, Inventory: 1 of 6 pages, " +
-          "Accounting: 0 of 13 pages, Admin: 1 of 3 pages, or costs and margins."
+          "Can't fully reach Main: 1 of 7 pages, Operations: 1 of 5 pages, Inventory: 1 of 6 pages, " +
+          "Money In & Out: 0 of 7 pages, Books: 0 of 8 pages, Reports & Taxes: 0 of 4 pages, Admin: 1 of 3 pages, or costs and margins."
       )
     ).toBeInTheDocument();
   });
@@ -76,7 +76,7 @@ describe('RolePreviewPanel', () => {
   it('groups the preview by sidebar group, not by the retired bands', () => {
     render(<RolePreviewPanel grants={{ invoices: 'manage', tips: 'view' }} flags={[]} />);
 
-    expect(screen.getByText('Accounting')).toBeInTheDocument();
+    expect(screen.getByText('Money In & Out')).toBeInTheDocument();
     expect(screen.getByText('Operations')).toBeInTheDocument();
     expect(screen.queryByText('Money & Books')).not.toBeInTheDocument();
   });

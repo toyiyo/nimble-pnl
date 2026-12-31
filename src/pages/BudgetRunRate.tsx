@@ -4,6 +4,7 @@ import { useRestaurantContext } from '@/contexts/RestaurantContext';
 import { useOperatingCosts } from '@/hooks/useOperatingCosts';
 import { useBreakEvenAnalysis } from '@/hooks/useBreakEvenAnalysis';
 import { useUnifiedCOGS } from '@/hooks/useUnifiedCOGS';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { BreakEvenHeroCard } from '@/components/budget/BreakEvenHeroCard';
 import { MonthlyBreakEvenProgressCard } from '@/components/budget/MonthlyBreakEvenProgressCard';
 import { CostBlock } from '@/components/budget/CostBlock';
@@ -172,6 +173,8 @@ export default function BudgetRunRate() {
         </div>
       </div>
       
+      <PagePurpose page="/budget" />
+
       {/* Hero: Daily Break-Even */}
       <BreakEvenHeroCard data={breakEvenData} isLoading={isLoading} />
 

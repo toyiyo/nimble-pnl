@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Landmark, Plus, ShieldAlert } from 'lucide-react';
 
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -119,6 +120,8 @@ export default function DepositMatch() {
         }
       />
 
+      <PagePurpose page="/banking/deposit-match" />
+
       <div className="flex items-center gap-1">
         {RANGE_OPTIONS.map((days) => (
           <button
@@ -156,7 +159,7 @@ export default function DepositMatch() {
         <div className="rounded-xl border border-border/40 bg-muted/30 p-8 text-center">
           <p className="text-[14px] font-medium text-foreground">No deposit-match rule is set up yet.</p>
           <p className="text-[13px] text-muted-foreground mt-1">
-            Add a rule to start checking a POS source against your bank.
+            First, add a rule. It says which register pays into which bank account.
           </p>
           <Button
             className="h-9 px-4 rounded-lg bg-foreground text-background hover:bg-foreground/90 text-[13px] font-medium mt-4"

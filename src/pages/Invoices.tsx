@@ -4,6 +4,7 @@ import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useInvoices, type InvoiceStatus } from "@/hooks/useInvoices";
 import { usePaymentSetup } from "@/hooks/usePaymentSetup";
 import { stripeConnectedAccountKey } from "@/lib/stripeConnectKeys";
+import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { PaymentSetupCard } from "@/components/invoicing/PaymentSetupCard";
 import { PaymentSetupSheet } from "@/components/invoicing/PaymentSetupSheet";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -122,6 +123,7 @@ export default function Invoices() {
           </CardHeader>
         </Card>
 
+        <PagePurpose page="/invoices" />
         <PaymentSetupCard setup={paymentSetup} canManage={canManage} />
         <PaymentSetupSheet setup={paymentSetup} restaurantId={selectedRestaurant?.restaurant_id || null} />
 

@@ -1150,6 +1150,8 @@ async function executeGetSalesSummary(
       const change = prevTotal > 0 ? ((currentTotal - prevTotal) / prevTotal) * 100 : 0;
 
       comparison = {
+        previous_start_date: toLocalYMD(prevStartDate),
+        previous_end_date: toLocalYMD(prevEndDate),
         previous_total: prevTotal,
         change_percent: Math.round(change * 10) / 10,
         change_amount: currentTotal - prevTotal,

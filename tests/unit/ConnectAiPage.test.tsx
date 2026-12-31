@@ -8,7 +8,7 @@ import type { Capability, Role } from '@/lib/permissions/types';
 
 const state = vi.hoisted(() => ({ role: 'owner' as string | null, loading: false, selected: true }));
 vi.mock('@/contexts/RestaurantContext', () => ({
-  useRestaurantContext: () => ({ loading: state.loading, selectedRestaurant: state.selected ? { restaurant_id: 'r-1', role: state.role } : null }),
+  useRestaurantContext: () => ({ loading: state.loading, selectedRestaurant: state.selected ? { restaurant_id: 'r-1', role: state.role, restaurant: { name: 'Test Bistro' } } : null }),
 }));
 vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => ({
@@ -19,7 +19,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 vi.mock('@/components/integrations/ConnectedAppsList', () => ({ ConnectedAppsList: () => <p>connected apps list</p> }));
 
 import ConnectAi from '@/pages/ConnectAi';
-import { CONNECTOR_URL } from '@/lib/connectorGuide';
+import { CONNECTOR_URL } from '@/lib/connectorUrl';
 
 const show = () => render(<MemoryRouter><ConnectAi /></MemoryRouter>);
 
@@ -35,6 +35,7 @@ describe('the page "Use Claude or ChatGPT"', () => {
       expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument();
     }
     expect(screen.getByText('connected apps list')).toBeInTheDocument();
+    expect(screen.getByText('Test Bistro')).toBeInTheDocument();
   });
 
   it('shows the Claude steps first, and the ChatGPT steps after a key press on the tab', async () => {
@@ -51,8 +52,8 @@ describe('the page "Use Claude or ChatGPT"', () => {
 
   it('shows an owner what can change', () => {
     show();
-    expect(screen.getByText('Journal entries')).toBeInTheDocument();
-    expect(screen.getByText(/makes a preview of each change/i)).toBeInTheDocument();
+    expect(screen.getByText('Employees and time punches')).toBeInTheDocument();
+    expect(screen.getByText(/show you a preview and to ask you for a yes/i)).toBeInTheDocument();
   });
 
   it('tells a chef collaborator that the connector can only read', () => {

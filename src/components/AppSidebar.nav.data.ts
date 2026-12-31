@@ -77,6 +77,9 @@ export const STRIPE_ACCOUNT_PATH = '/stripe-account';
 /** A role with no accounting right gets none of these groups. */
 export const ACCOUNTING_GROUP_LABELS: readonly string[] = ['Money In & Out', 'Books', 'Reports & Taxes'];
 
+/** The menus of the collaborators use this item too. */
+export const CONNECT_AI_ITEM: NavItem = { path: CONNECT_AI_PATH, label: 'Use Claude or ChatGPT', icon: Sparkles };
+
 // Full navigation structure (owner default)
 export const navigationGroups: NavGroup[] = [
   {
@@ -85,7 +88,7 @@ export const navigationGroups: NavGroup[] = [
       { path: '/', label: 'Dashboard', icon: Home },
       { path: ACCOUNTING_HOME_PATH, label: 'Accounting', icon: Calculator },
       { path: '/integrations', label: 'Integrations', icon: Plug },
-      { path: CONNECT_AI_PATH, label: 'Use Claude or ChatGPT', icon: Sparkles },
+      CONNECT_AI_ITEM,
       { path: '/pos-sales', label: 'POS Sales', icon: ShoppingCart },
       { path: '/goals', label: 'Goals', icon: Goal },
       { path: '/reviews', label: 'Reviews', icon: Star },

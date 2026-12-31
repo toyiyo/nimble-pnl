@@ -73,9 +73,9 @@ SELECT ok(
   'authenticated can call the function, and anon cannot'
 );
 SELECT ok(
-  (SELECT NOT p.prosecdef AND 'search_path=public' = ANY(p.proconfig)
+  (SELECT NOT p.prosecdef AND p.proconfig IS NULL
      FROM pg_proc p WHERE p.oid = 'public.get_daily_sales_totals(uuid, date, date)'::regprocedure),
-  'the function is SECURITY INVOKER with a fixed search_path'
+  'the function is SECURITY INVOKER, and the planner can inline it'
 );
 
 SELECT * FROM finish();

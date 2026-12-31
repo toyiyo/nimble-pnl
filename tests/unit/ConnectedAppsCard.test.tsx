@@ -19,7 +19,7 @@ const mockClient = vi.hoisted(() => ({
 vi.mock('@/integrations/supabase/client', () => mockClient);
 
 import { ConnectedAppsCard } from '@/components/integrations/ConnectedAppsCard';
-import { CONNECTOR_URL } from '@/lib/connectorGuide';
+import { CONNECTOR_URL } from '@/lib/connectorUrl';
 
 const GRANT = { client: { id: 'c-1', name: 'Claude' }, scopes: ['email'], granted_at: '2026-09-01T00:00:00Z' };
 
@@ -50,7 +50,7 @@ describe('ConnectedAppsCard', () => {
     vi.resetModules();
     mockClient.SUPABASE_URL = mockClient.PRODUCTION_SUPABASE_URL;
     try {
-      const mod = await import('@/lib/connectorGuide');
+      const mod = await import('@/lib/connectorUrl');
       expect(mod.CONNECTOR_URL).toBe('https://app.easyshifthq.com/mcp');
     } finally {
       mockClient.SUPABASE_URL = 'https://proj.supabase.co';

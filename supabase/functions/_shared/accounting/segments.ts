@@ -1,5 +1,5 @@
 /**
- * The brand of the ledger lines, for the connector and the assistant.
+ * The brand of the ledger lines, for the connector (Claude and ChatGPT).
  * SQL makes every amount: this file only gives the rows a shape.
  */
 

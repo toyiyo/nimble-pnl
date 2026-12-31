@@ -8,7 +8,7 @@ import type { TimePunch } from '@/types/timeTracking';
 
 /**
  * Tests for calculateHoursPerEmployee — the per-employee rollup that powers
- * the AI chat's get_labor_costs.employee_breakdown and get_time_punches tools.
+ * the connector's get_labor_costs.employee_breakdown and get_time_punches tools.
  *
  * Date convention: punch_time and window boundaries use explicit UTC ('Z')
  * ISO strings, and calculateHoursPerEmployee/calculateActualLaborCost are

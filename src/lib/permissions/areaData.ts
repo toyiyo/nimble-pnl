@@ -58,6 +58,7 @@ export const PAGE_AREA_ROWS: readonly PageAreaRow[] = [
   ['inventory', '/inventory', true, 'manage', 'Counts, stock levels, unit costs', 'adjust counts and costs'],
   ['inventory_audit', '/inventory-audit', true, 'manage', 'Count sessions and variance', 'run and close audits'],
   ['purchasing', '/purchase-orders', true, 'manage', 'POs, receiving, supplier invoices', 'raise and receive POs'],
+  // The SQL catalog has a manage level for reports, but no capability uses it.
   ['reports', '/reports', false, 'view', 'Saved reports and P&L trends'],
 
   // Accounting

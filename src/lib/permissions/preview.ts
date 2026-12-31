@@ -112,7 +112,7 @@ function buildSummary(
   const grantedRows = AREA_DEFINITIONS.filter((row) => rowLevel(row, grants) !== null);
 
   if (grantedRows.length === 0) {
-    return 'No areas yet. This role can sign in and see nothing.';
+    return 'No areas yet. This role sees only the help center and the page Use Claude or ChatGPT.';
   }
 
   // Per row: its own `hint` (view) or `manageHint` (manage, falling back to

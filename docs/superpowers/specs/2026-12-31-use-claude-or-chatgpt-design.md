@@ -26,23 +26,25 @@ Delete a shared file only when nothing else imports it:
   (`src/components/ai-chat/AiChatPanel.tsx:48` was the only one). Delete them from the TypeScript code.
 - The SQL functions `has_subscription_feature` and `user_has_capability` keep their branch. No migration deletes data.
 - The tables `ai_chat_sessions` and `ai_chat_messages` stay, with their pgTAP file.
-- The `reports` area keeps its two levels, because `area_catalog` has them. The editor text no longer names the assistant.
+- The `reports` area has no manage level in the TypeScript code now (`src/lib/permissions/areaData.ts`). `area_catalog` in SQL keeps it, but no capability uses it.
+- `getModel` and two more functions of `_shared/model-router.ts` had no other caller. Delete them.
+- `get_ai_insights` and `navigate` stay in `ai-execute-tool`. The connector does not offer them (`_shared/mcpHandler.ts:49`). A later change can delete them.
 - The connector has no plan gate today. The Pro plan list loses "AI Assistant". Nothing takes its place. The owner decides that.
 
 ## Part 2: the page
 
 - Route `/connect-ai`, title "Use Claude or ChatGPT". Lazy, inside `ProtectedRoute`.
-- The menu item is in Main, after Integrations. The menus of collaborators have it in Settings.
+- The menu item is in Main, after Integrations. The menus of the built-in collaborators have it in Settings. A custom role gets it in Main. The My Work view does not have it.
 - Access: `isConnectorRole` (`supabase/functions/_shared/connectorRoles.ts`). Staff and kiosk do not see it, and the URL
   sends them away (`StaffRoleChecker` in `src/App.tsx`).
-- `collaborator_tax_preparer` passes `isConnectorRole`, but `canUseTool` refuses each tool for this role
-  (`tools-registry.ts`, `canUseTool`). The page would be of no use, so the menu and the allow-list leave it out.
+- `collaborator_tax_preparer` passes `isConnectorRole`, but `canUseTool` permits only `navigate`, and the
+  connector does not offer `navigate`. The page would be of no use, so the menu and the allow-list leave it out.
 - A custom collaborator role gets the page through `UNIVERSAL_PATHS`, because the connector accepts each such role.
 - Sections: the address with a copy button; the steps (one tab for Claude, one for ChatGPT); the first questions;
   what it can read and change; how to disconnect.
-- The page shows the list of connected apps with Revoke. A collaborator cannot open Integrations, so the list must be here too.
+- The page shows the list of connected apps with Revoke. A built-in collaborator cannot open Integrations (`COLLABORATOR_ROUTES` in `src/App.tsx`), so the list must be here too.
   `ConnectedAppsCard` splits into `ConnectorAddress` and `ConnectedAppsList`. Both screens use them.
-- A unit test maps each name in `WRITE_TOOLS` to one line of the "can change" list. A new write tool fails the test.
+- The lists show only the lines that the role can use. A unit test maps each connector tool to one line, so a new tool fails the test.
 
 ### Sources of the steps (read on 2026-12-31)
 
@@ -75,9 +77,28 @@ Delete a shared file only when nothing else imports it:
 - The name is `line_item_count`, not "items sold". A line with a quantity of 3 is one line. `get_item_sales` gives quantities.
 - The result names change: `order_count`, `line_item_count`, `average_order_value`. The old names go away, because they were wrong.
   Claude and ChatGPT read the result text, and no code reads it.
-- The function is `SECURITY INVOKER`. RLS stays the gate. The migration sets `search_path` and takes EXECUTE from `anon`.
+- The function is `SECURITY INVOKER`. RLS stays the gate. The migration takes EXECUTE from `PUBLIC` and `anon`.
+- The function has no `SET search_path`, and it uses full table names. With `SET`, the planner cannot inline the function.
+  Measured on local Supabase as `authenticated`, one year with 150,000 sale rows:
+
+  | Form | Time |
+  |------|------|
+  | main (no order count) | 178 ms |
+  | new, with `SET search_path` | 1000 ms |
+  | new, without `SET` | 600 ms |
+
+  One month (12,330 rows) takes 82 ms. On main it takes 47 ms.
 - `DROP FUNCTION` and `CREATE FUNCTION` are in one transaction. The deploy applies migrations before functions
   (`.github/workflows/deploy-supabase.yml`).
+
+### Known limits
+
+- A typed sale, or a file with no order column, has one order id for each line. It counts as one order for each line.
+- A Focus daily report has one order id for each day (`20260627150000_focus_sync_hardening.sql:103`). It counts as one order.
+- The Sales Trends panel has the same two limits. The tool descriptions name them.
+- `average_order_value` is net sales divided by `order_count`. Net sales leaves out a liability category, such as gift cards.
+- A Focus "Register correction" row adds one line and no order.
+- `comparison` compares a part of a month with a full month, as on main. The result now gives the previous dates.
 
 TLA+: not applicable (no concurrent writers).
 

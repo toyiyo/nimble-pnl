@@ -83,7 +83,7 @@ No call falls back to a restaurant that the caller did not name.
 - `order_count` is the number of distinct (`pos_system`, `external_order_id`) pairs of each day. The Sales Trends panel uses the same rule.
 - `line_item_count` is the number of lines on these orders. A sale that a user split into categories is one line. A line with a quantity of 3 is one line. `get_item_sales` gives quantities.
 - `average_order_value` is net sales divided by `order_count`. Net sales leaves out the sales in a liability category, such as gift cards. `order_count` includes these orders.
-- A typed sale, or a file with no order column, has a new order id for each line. Each of these lines counts as one order.
+- A typed sale, or a file with no order column, has a new order id for each line. Each of these lines counts as one order. A Focus daily report has one order id for each day, so it counts as one order.
 - A Focus "Register correction" row is a sale row of its order. It adds one line and no order.
 
 ### Scheduling read fields

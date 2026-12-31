@@ -1,13 +1,4 @@
-import { PRODUCTION_SUPABASE_URL, SUPABASE_URL } from '@/integrations/supabase/client';
 import type { Capability } from '@/lib/permissions/types';
-
-/**
- * Production uses the EasyShiftHQ domain: Vercel proxies /mcp to the mcp edge
- * function (vercel.json). Other environments use the function URL directly.
- */
-export const CONNECTOR_PUBLIC_URL = 'https://app.easyshifthq.com/mcp';
-export const CONNECTOR_URL =
-  SUPABASE_URL === PRODUCTION_SUPABASE_URL ? CONNECTOR_PUBLIC_URL : `${SUPABASE_URL}/functions/v1/mcp`;
 
 /** Who can use a group of tools. ai-execute-tool makes the real decision. */
 export type ConnectorGate =
@@ -25,38 +16,56 @@ export interface ConnectorToolGroup {
 const OWNER_MANAGER: ConnectorGate = { kind: 'roles', roles: ['owner', 'manager'] };
 const EDIT_SCHEDULING: ConnectorGate = { kind: 'capability', anyOf: ['edit:scheduling'] };
 
-export const CONNECTOR_READS: readonly (ConnectorToolGroup & { question: string })[] = [
+export const CONNECTOR_READS: readonly (ConnectorToolGroup & { question?: string })[] = [
   {
-    text: 'Sales and the number of orders',
+    text: 'Sales, the number of orders, and the items that you sold',
     question: 'How many orders did we have last week, and what was the average order?',
     gate: { kind: 'all' },
-    tools: ['get_sales_summary', 'get_daily_sales_totals'],
+    tools: ['get_sales_summary', 'get_daily_sales_totals', 'get_item_sales'],
   },
   {
     text: 'Stock and recipes',
     question: 'Which items are low on stock?',
     gate: { kind: 'all' },
-    tools: ['get_inventory_status', 'get_recipe_analytics'],
+    tools: ['get_inventory_status', 'get_inventory_transactions', 'get_recipe_analytics'],
   },
   {
-    text: 'Food cost, labor cost and prime cost',
-    question: 'What was our prime cost last month?',
+    text: 'Food cost and profit. Labor cost shows only if you can see pay',
+    question: 'What was our food cost last month?',
     // get_kpis is not for this role (canUseTool).
     gate: { kind: 'all', except: ['collaborator_operations_manager'] },
     tools: ['get_kpis'],
   },
   {
-    text: 'Schedules and the cost of labor',
+    text: 'Schedules, availability and labor. The cost shows only if you can see pay',
     question: 'Who works on Saturday?',
     gate: { kind: 'capability', anyOf: ['view:scheduling', 'view:payroll'] },
-    tools: ['get_schedule_overview', 'get_labor_costs'],
+    tools: [
+      'get_schedule_overview', 'get_scheduling_context', 'get_availability', 'find_coverage', 'get_labor_costs',
+      'get_hourly_sales', 'simulate_schedule_change', 'list_shift_templates', 'list_week_templates',
+      'get_week_template', 'list_shift_trades',
+    ],
   },
   {
-    text: 'Profit and loss, bank transactions, payroll and tips',
+    text: 'Profit and loss, bank transactions, bills and the categories',
     question: 'Show me the profit and loss of last month.',
     gate: OWNER_MANAGER,
-    tools: ['get_financial_statement', 'get_bank_transactions', 'get_payroll_summary', 'get_tip_summary'],
+    tools: [
+      'get_financial_statement', 'get_financial_intelligence', 'generate_report', 'get_bank_transactions',
+      'get_pending_outflows', 'get_operating_costs', 'get_monthly_trends', 'get_expense_health',
+      'get_break_even_progress', 'list_categories',
+    ],
   },
+  {
+    text: 'Employees, time punches, payroll and tips',
+    question: 'Who was late this week?',
+    gate: OWNER_MANAGER,
+    tools: [
+      'list_employees', 'get_time_punches', 'get_attendance_exceptions', 'get_coverage_gaps', 'get_payroll_summary',
+      'get_tip_summary', 'get_week_change_log', 'get_pending_notifications',
+    ],
+  },
+  { text: 'Journal entries', gate: { kind: 'capability', anyOf: ['view:transactions'] }, tools: ['list_journal_entries'] },
 ];
 
 export const CONNECTOR_WRITES: readonly ConnectorToolGroup[] = [
@@ -121,9 +130,13 @@ export interface AssistantGuide {
   disconnect: string;
 }
 
+/** The day of the last check of the steps. The page shows it. */
+export const GUIDES_CHECKED_ON = 'December 31, 2026';
+
 /**
- * The steps come from the official help of each product, read on 2026-12-31.
- * The sources are in docs/CLAUDE_INTEGRATION.md. Read them again before a change.
+ * The steps come from the official help of each product. The sources are in
+ * docs/CLAUDE_INTEGRATION.md. Read them again before a change, then change
+ * GUIDES_CHECKED_ON and the help article use-claude-or-chatgpt.md too.
  */
 export const ASSISTANT_GUIDES: readonly AssistantGuide[] = [
   {

@@ -20,7 +20,7 @@ You can ask Claude or ChatGPT about your restaurant. The assistant reads your Ea
 
 ## Open the setup page
 
-1. In the left menu, select **Use Claude or ChatGPT**.
+1. In the left menu, select **Use Claude or ChatGPT**. It is below **Main**, or below **Settings** if you are a collaborator. Select the name of the group to open it.
 2. In part 1, select **Copy** to copy the address.
 3. Select the tab **Claude** or **ChatGPT**, and do the steps below.
 
@@ -41,7 +41,7 @@ The Free plan of Claude permits one custom connector. On a Team or Enterprise pl
 Use a web browser. The ChatGPT app on a phone cannot add a connector. OpenAI offers this for ChatGPT Business, Enterprise and Edu. Its help pages do not say if Free, Go, Plus and Pro have it. On a Business plan, only an admin or an owner of the ChatGPT workspace can do these steps.
 
 1. Open the [plugins page of ChatGPT](https://chatgpt.com/plugins) and sign in.
-2. Select the plus button, then **Add custom MCP server**.
+2. Select the plus button, then **Add custom MCP server**. If you do not see it, your plan or your workspace does not permit it.
 3. Enter the name EasyShiftHQ. Below **Connection**, paste the address into **Server URL**.
 4. For the authentication, select **OAuth**.
 5. Read the warning and select **I understand and want to continue**. Then select **Create as a plugin**.
@@ -53,15 +53,16 @@ Use a web browser. The ChatGPT app on a phone cannot add a connector. OpenAI off
 Start with "List my restaurants in EasyShiftHQ." The answer proves that the connection works. Then ask, for example:
 
 - "How many orders did we have last week, and what was the average order?"
+- "What was our food cost last month?"
 - "Which items are low on stock?"
 - "Who works on Saturday?"
 - "Show me the profit and loss of last month." (owners and managers)
 
 ## What it can see and change
 
-Your role in EasyShiftHQ sets the limits. The setup page shows the lists for your role.
+Your role in EasyShiftHQ sets the limits. The setup page shows the lists for your role. The connection covers each of your restaurants, with your role at each one.
 
-EasyShiftHQ makes a preview of each change first, and tells the assistant to ask you for a yes. Read the preview before you agree, because the change is real.
+EasyShiftHQ tells the assistant to show you a preview and to ask you for a yes before each change. Read the preview before you agree, because the change is real.
 
 When you ask a question, the data for the answer goes to your Claude or ChatGPT account. The privacy terms of Anthropic or OpenAI then apply.
 

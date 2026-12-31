@@ -151,7 +151,7 @@ export function getTools(
     // Sales analysis - available to all users
     {
       name: 'get_sales_summary',
-      description: 'Get sales summary for a time period, including trends and comparisons. total_sales is net sales (gross - discounts - refunds). order_count is the number of orders. line_item_count is the number of lines on these orders: a line with a quantity of 3 is one line. average_order_value is total_sales divided by order_count. A sale with no order number (a typed sale, or a file with no order column) counts as one order for each line. For specific past periods, use period "custom" with start_date and end_date, or use "last_month" / "last_week".',
+      description: 'Get sales summary for a time period, including trends and comparisons. total_sales is net sales (gross - discounts - refunds). order_count is the number of orders. line_item_count is the number of lines on these orders: a line with a quantity of 3 is one line. average_order_value is total_sales divided by order_count. The order count is not reliable for sales that have no order number: a typed sale or a file with no order column counts as one order for each line, and a daily total from the POS counts as one order for the day. For specific past periods, use period "custom" with start_date and end_date, or use "last_month" / "last_week".',
       parameters: {
         type: 'object',
         properties: {
@@ -393,7 +393,7 @@ export function getTools(
     // Daily sales totals - available to all users
     {
       name: 'get_daily_sales_totals',
-      description: 'Get the sales revenue, the number of orders, and the number of order lines (line_items) of each day in a date range. A sale with no order number (a typed sale, or a file with no order column) counts as one order for each line. Covers daily, weekly, or monthly sales performance, revenue trends, and order volume.',
+      description: 'Get the sales revenue, the number of orders, and the number of order lines (line_items) of each day in a date range. The order count is not reliable for sales that have no order number: a typed sale or a file with no order column counts as one order for each line, and a daily total from the POS counts as one order for the day. Covers daily, weekly, or monthly sales performance, revenue trends, and order volume.',
       parameters: {
         type: 'object',
         properties: {
@@ -1018,8 +1018,8 @@ export function getTools(
   // margins). collaborator_operations_manager is explicitly excluded from
   // financial_intelligence/the P&L dashboard, so don't offer this tool to
   // the model for that role — canUseTool() denies it anyway, but omitting it
-  // here stops the model from a tool call that will just be
-  // rejected as TOOL_PERMISSION_DENIED.
+  // here stops the model from a tool call that
+  // canUseTool() rejects as TOOL_PERMISSION_DENIED.
   // The availability tools have their own gate (canUseAvailabilityTool).
   tools.push(...AVAILABILITY_TOOL_DEFINITIONS);
   // The shift tools are for every role. The dispatcher gates them on

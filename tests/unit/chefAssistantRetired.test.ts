@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 
 import { helpArticles } from '@/lib/helpContent';
 import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
-import { WRITE_TOOLS } from '../../supabase/functions/_shared/tools-registry';
+import { isMcpOnlyTool } from '../../supabase/functions/_shared/mcpScheduleWriteToolDefs';
+import { isWebTool } from '../../supabase/functions/_shared/mcpWebToolDefs';
 
 /**
  * The Chef Assistant is deleted. The connector for Claude and ChatGPT stays.
@@ -75,14 +76,16 @@ describe('the connector keeps each tool', () => {
 
   it('dispatches each data tool in ai-execute-tool', () => {
     const source = read('supabase/functions/ai-execute-tool/index.ts');
-    const grouped = /isMcpOnlyTool\(tool_name\)[\s\S]*isWebTool\(tool_name\)/;
-    expect(source).toMatch(grouped);
-    expect(source).toContain('../_shared/tools-registry.ts');
+    const missing = OWNER_TOOLS.filter((name) =>
+      name !== 'list_restaurants' && // The mcp function answers this one.
+      !isWebTool(name) && !isMcpOnlyTool(name) && !source.includes(`case '${name}':`));
+    expect(missing).toEqual([]);
   });
 
-  it('marks each write tool as destructive, and no read tool', () => {
+  it('marks each tool that takes a confirm as a write tool, and no other tool', () => {
     for (const tool of buildMcpTools(['owner'])) {
-      expect(tool.annotations.readOnlyHint, tool.name).toBe(!WRITE_TOOLS.includes(tool.name));
+      const takesConfirm = 'confirmed' in tool.inputSchema.properties;
+      expect(tool.annotations.readOnlyHint, tool.name).toBe(!takesConfirm);
     }
   });
 });

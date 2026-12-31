@@ -20,7 +20,6 @@ import {
   CalendarDays,
   Utensils,
   LifeBuoy,
-  Sparkles,
 } from 'lucide-react';
 import { allowedPathsForAreas } from '@/lib/permissions/routeAreas';
 import type { AreaKey, AreaLevel } from '@/lib/permissions/areas';
@@ -29,7 +28,7 @@ import type { NavItem, NavGroup } from '@/components/AppSidebar.nav.data';
 import {
   ACCOUNTING_GROUP_LABELS,
   ACCOUNTING_HOME_PATH,
-  CONNECT_AI_PATH,
+  CONNECT_AI_ITEM,
   navigationGroups,
   STRIPE_ACCOUNT_PATH,
   SUPPLEMENTAL_NAV_ITEMS,
@@ -39,8 +38,6 @@ import {
 // tests) don't need to change when this data moved to AppSidebar.nav.data.ts.
 export type { NavItem, NavGroup } from '@/components/AppSidebar.nav.data';
 export { navigationGroups, SUPPLEMENTAL_NAV_ITEMS };
-
-const CONNECT_AI_ITEM: NavItem = { path: CONNECT_AI_PATH, label: 'Use Claude or ChatGPT', icon: Sparkles };
 
 const ACCOUNTING_GROUPS = new Set(ACCOUNTING_GROUP_LABELS);
 
@@ -211,9 +208,7 @@ export const collaboratorOperationsManagerNav: NavGroup[] = withoutReturningGues
     if (group.label === 'Admin') {
       return {
         label: 'Settings',
-        items: group.items
-          .filter((item) => item.path === '/settings' || item.path === '/help')
-          .flatMap((item) => (item.path === '/help' ? [CONNECT_AI_ITEM, item] : [item])),
+        items: [CONNECT_AI_ITEM, ...group.items.filter((item) => item.path === '/settings' || item.path === '/help')],
       };
     }
     return group;

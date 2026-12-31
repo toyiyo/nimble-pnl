@@ -34,7 +34,7 @@ function thenable(result: RpcResult | Error): PromiseLike<RpcResult> {
 }
 
 /**
- * Tests for AI chat tool registration + role gating.
+ * Tests for connector tool registration + role gating.
  *
  * Two layers of defense are exercised here:
  *  1. `getTools()` — tool *visibility*. Tools the user can't call should not

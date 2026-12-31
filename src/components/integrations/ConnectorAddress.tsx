@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 
 import { Check, Copy } from 'lucide-react';
 
-import { CONNECTOR_URL } from '@/lib/connectorGuide';
+import { CONNECTOR_URL } from '@/lib/connectorUrl';
 
 const COPIED_MS = 2000;
 

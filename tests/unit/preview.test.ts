@@ -42,7 +42,7 @@ describe('buildRolePreview — summary', () => {
   it('says nothing is granted when the grant set is empty', () => {
     const { summary } = buildRolePreview({}, []);
     expect(summary).toMatch(/no areas yet/i);
-    expect(summary).toMatch(/sign in and see nothing/i);
+    expect(summary).toMatch(/sees only the help center/i);
   });
 
   it('renders "can" phrases per granted row and a per-group "can\'t fully reach" roll-up (post menu-mirror re-cut)', () => {

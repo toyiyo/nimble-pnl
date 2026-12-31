@@ -119,7 +119,9 @@ period, reference, entry row, account rows.
 
 A stored line follows its Stripe transaction. The rules, the blocked lines and the owner
 repair are in `docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md`. The lock order
-is the same as here. `dev-tools/bank-feed-race.sh` checks the races on a local database.
+is the same as here. A canceled line never leaves the books without a person
+(`20261231010000_bank_feed_good_copy.sql`,
+`docs/superpowers/specs/2026-12-30-bank-feed-good-copy-design.md`). `dev-tools/bank-feed-race.sh` checks the races on a local database.
 
 ### Repairs (`20261226040200_bank_repairs.sql`)
 

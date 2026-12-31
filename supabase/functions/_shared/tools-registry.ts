@@ -1,6 +1,7 @@
 // Tools Registry - Defines available tools for the AI agent
 
 import { PAY_HIDDEN_TOOL_HINT } from './payHidden.ts';
+import { SALES_HIDDEN_TOOL_HINT } from './salesHidden.ts';
 import { AVAILABILITY_TOOL_DEFINITIONS, AVAILABILITY_WRITE_TOOLS } from './mcpAvailabilityTools.ts';
 import { MAX_CONSECUTIVE_DAYS } from './schedule-validator.ts';
 import { MIN_REST_HOURS } from './shiftWarnings.ts';
@@ -74,7 +75,7 @@ export function getTools(
     // KPI/Metrics tools - available to all users
     {
       name: 'get_kpis',
-      description: `Get key performance indicators for the restaurant. Returns comprehensive metrics including revenue, COGS (Cost of Goods Sold / Food Cost), labor cost, prime cost, margins, profitability, and inventory value. revenue.order_count is the number of orders. revenue.line_item_count is the number of lines on these orders. Covers costs, profitability, and financial performance. ${PAY_HIDDEN_TOOL_HINT}`,
+      description: `Get key performance indicators for the restaurant. Returns comprehensive metrics including revenue, COGS (Cost of Goods Sold / Food Cost), labor cost, prime cost, margins, profitability, and inventory value. revenue.order_count is the number of orders. revenue.line_item_count is the number of lines on these orders. Covers costs, profitability, and financial performance. ${PAY_HIDDEN_TOOL_HINT} ${SALES_HIDDEN_TOOL_HINT}`,
       parameters: {
         type: 'object',
         properties: {
@@ -121,7 +122,7 @@ export function getTools(
     // Recipe queries - available to all users
     {
       name: 'get_recipe_analytics',
-      description: 'Get analytics for recipes including actual costs, selling prices from sales data, profit margins, and food cost percentages. Prices are calculated from real POS sales data.',
+      description: `Get analytics for recipes including actual costs, selling prices from sales data, profit margins, and food cost percentages. Prices are calculated from real POS sales data. ${SALES_HIDDEN_TOOL_HINT}`,
       parameters: {
         type: 'object',
         properties: {
@@ -188,7 +189,7 @@ export function getTools(
     // Inventory transactions audit - available to all users
     {
       name: 'get_inventory_transactions',
-      description: 'Query and analyze inventory audit trail including purchases, usage, adjustments, waste, and transfers. Returns detailed transaction history with costs and reasons.',
+      description: `Query and analyze inventory audit trail including purchases, usage, adjustments, waste, and transfers. Returns detailed transaction history with costs and reasons. ${SALES_HIDDEN_TOOL_HINT}`,
       parameters: {
         type: 'object',
         properties: {
@@ -1305,6 +1306,32 @@ export async function hasPosSalesCapability(
   supabase: CapabilityCheckClient
 ): Promise<boolean> {
   return hasCapability(restaurantId, supabase, 'view:pos_sales');
+}
+
+/**
+ * The capabilities of the two pages of the app that show sales: POS Sales, and
+ * Profit & Loss. The accountant holds only the second one.
+ */
+export const SALES_VIEW_CAPABILITIES = ['view:pos_sales', 'view:financial_statements'] as const;
+
+/** True when the caller can see sales in the app. Fails closed and logs an RPC failure through hasCapability. */
+export async function hasSalesViewCapability(
+  restaurantId: string,
+  supabase: CapabilityCheckClient
+): Promise<boolean> {
+  const held = await Promise.all(SALES_VIEW_CAPABILITIES.map((name) => hasCapability(restaurantId, supabase, name)));
+  return held.includes(true);
+}
+
+/**
+ * The tools that give nothing without sales. get_hourly_sales is here because
+ * its staff number comes from the sales. The dispatcher refuses them without
+ * hasSalesViewCapability, after the other gate of the tool.
+ */
+export const SALES_ONLY_TOOLS: readonly string[] = ['get_sales_summary', 'get_daily_sales_totals', 'get_hourly_sales'];
+
+export function needsSalesView(toolName: string): boolean {
+  return SALES_ONLY_TOOLS.includes(toolName);
 }
 
 /**

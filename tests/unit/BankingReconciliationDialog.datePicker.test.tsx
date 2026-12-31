@@ -8,7 +8,7 @@
  * <DatePicker>.
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -56,6 +56,11 @@ function renderEnhancedDialog() {
 describe('EnhancedReconciliationDialog — date picker (BUG-001 regression)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The dialog disables the future days, and a test selects day 15. With the real date, it fails on days 1 to 14.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-20T12:00:00Z') });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('shows the statement ending date picker trigger', () => {

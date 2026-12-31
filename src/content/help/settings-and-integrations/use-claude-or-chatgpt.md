@@ -60,7 +60,7 @@ Start with "List my restaurants in EasyShiftHQ." The answer proves that the conn
 
 ## What it can see and change
 
-Your role in EasyShiftHQ sets the limits. The setup page shows the lists for your role. The connection covers each of your restaurants, with your role at each one.
+Your role in EasyShiftHQ sets the limits. The sales show only if you can open POS Sales or Profit & Loss in EasyShiftHQ. The setup page shows the lists for your role. The connection covers each of your restaurants, with your role at each one.
 
 EasyShiftHQ tells the assistant to show you a preview and to ask you for a yes before each change. Read the preview before you agree, because the change is real.
 
@@ -86,6 +86,9 @@ Start the connection again in Claude or ChatGPT.
 
 **The assistant says that I have no permission.**
 Your role in EasyShiftHQ does not permit this data or this change.
+
+**The assistant says that sales are hidden.**
+Claude and ChatGPT get sales only if your role can open POS Sales or Profit & Loss in EasyShiftHQ. Ask the owner of the restaurant about your role.
 
 **An answer looks wrong.**
 Ask the assistant which dates and which restaurant it used. Then compare the number with the page in EasyShiftHQ.

@@ -68,17 +68,18 @@ of the check to see the reason.
 
 | Pull request | Result |
 |--------------|--------|
-| It has no protected path, and its migrations only add new objects | Pass |
+| It has no protected path, and its migrations only add: a table, a column, an index or a function with a new name | Pass |
 | It sets a mode to `off` or `record`, with a correct release file | Pass |
 | It sets a mode to `on`, with the good gate files that the step needs | Pass |
 | It sets a mode to `on`, and a gate file is missing, bad or too old | **Fail. Do not merge.** |
 | It changes a protected path | **Fail, always. The owner reads it and decides.** |
-| It changes an old table, an old function or old data | **Fail, always. The owner reads it and decides.** |
+| Its migration has another statement. Examples: it deletes or changes a column, replaces an old function, or changes old data | **Fail, always. The owner reads it and decides.** |
 
 A protected path is a file that controls money, access, payroll, the deploy, the
 health check, or the gate itself. If the gate could approve a change of its own
 rules, it would protect nothing. The list is `PROTECTED_PATHS` in
-[factory-gate.mjs](../dev-tools/factory-gate.mjs).
+[factory-gate.mjs](../dev-tools/factory-gate.mjs). The same file has the list of the
+permitted migration statements.
 
 All other checks (unit, database and E2E tests) must pass in each case.
 

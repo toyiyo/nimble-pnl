@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useLoanBankLine } from '@/hooks/useLoans';
 
@@ -23,6 +23,8 @@ const read = (lineId: string | null) => renderHook(() => useLoanBankLine('r1', l
 });
 
 describe('useLoanBankLine', () => {
+  beforeEach(() => { state.eq.length = 0; });
+
   it('uses the merchant as the lender, and reads only this restaurant', async () => {
     state.answer = { data: { amount: -1600, description: 'PMT 0042', merchant_name: 'Test Lender' }, error: null };
     const { result } = read('t1');

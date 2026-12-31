@@ -35,9 +35,10 @@ function loanWarnings(loan: Loan): string[] {
   return warnings;
 }
 
-type LineNotice = 'no-match' | 'missing' | 'error';
+type LineNotice = 'no-match' | 'several' | 'missing' | 'error';
 const LINE_NOTICES: Record<LineNotice, string> = {
   'no-match': 'This bank line does not fit a loan of your list, or its payment is already in the books.',
+  several: 'This bank line fits more than one loan.',
   missing: 'The app did not find this bank line.',
   error: 'The bank line did not load.',
 };
@@ -73,8 +74,9 @@ export function LoansPanel({ restaurantId, canEdit, start = null, onStarted }: R
   const isReady = !error && !options.error && !isLoading && !options.isLoading && !isRefreshingCandidates && !line.isLoading;
   useEffect(() => {
     if (!start || !isReady || !canEdit) return;
-    const candidate = candidates.find((c) => c.transaction_id === start.lineId);
-    if (candidate) setPayment(candidate);
+    const matches = candidates.filter((c) => c.transaction_id === start.lineId);
+    if (matches.length === 1) setPayment(matches[0]);
+    else if (matches.length > 1) setNotice('several');
     else if (start.lineId && line.error) setNotice('error');
     else if (start.lineId && !line.data) setNotice('missing');
     else if (start.lineId && loans.length > 0) setNotice('no-match');
@@ -112,12 +114,16 @@ export function LoansPanel({ restaurantId, canEdit, start = null, onStarted }: R
       {notice && (
         <div role={notice === 'error' ? 'alert' : 'status'} className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-[13px] text-foreground">
           <p className="font-medium">{LINE_NOTICES[notice]}</p>
-          {notice === 'no-match' ? (
+          {notice === 'no-match' && (
             <p>
               Select <strong>Edit</strong> on its loan, and fill in <strong>Usual payment</strong> or{' '}
               <strong>Text on the bank line</strong>. For a different loan, select <strong>Add loan</strong>.
             </p>
-          ) : (
+          )}
+          {notice === 'several' && (
+            <p>In <strong>Payments to split</strong>, find the correct loan and select <strong>Split</strong>.</p>
+          )}
+          {(notice === 'missing' || notice === 'error') && (
             <p>To type the values yourself, select <strong>Add loan</strong>.</p>
           )}
         </div>

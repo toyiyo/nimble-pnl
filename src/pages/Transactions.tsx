@@ -46,11 +46,30 @@ const Transactions = () => {
   // always fails.
   const canBulkEditTransactions = isPermissionsResolved && hasCapability('edit:transactions');
   const [searchTerm, setSearchTerm] = useState('');
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   // The accounting home page links to the lines with no category.
+  const linksToUncategorized = params.get('show') === 'uncategorized';
   const [filters, setFilters] = useState<TransactionFilters>(
-    () => (params.get('show') === 'uncategorized' ? { showUncategorized: true } : {}),
+    () => (linksToUncategorized ? { showUncategorized: true } : {}),
   );
+  // A link to this page can change the address while the page is open.
+  useEffect(() => {
+    setFilters((current) => (
+      !!current.showUncategorized === linksToUncategorized
+        ? current
+        : { ...current, showUncategorized: linksToUncategorized || undefined }
+    ));
+  }, [linksToUncategorized]);
+  const changeFilters = (next: TransactionFilters) => {
+    setFilters(next);
+    if (!linksToUncategorized || next.showUncategorized) return;
+    // The user cleared the filter, so a refresh must not turn it on again.
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      updated.delete('show');
+      return updated;
+    }, { replace: true });
+  };
   const { toast } = useToast();
   const categorizeTransactions = useCategorizeTransactions();
   const isMobile = useIsMobile();
@@ -74,6 +93,7 @@ const Transactions = () => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   // Fetch transactions with server-side pagination & filters
+  // Excluded and split lines need no category, so the uncategorized list leaves them out.
   const {
     transactions = [],
     totalCount = 0,
@@ -82,7 +102,7 @@ const Transactions = () => {
     hasMore,
     loadMore,
     refetch,
-  } = useBankTransactions(undefined, {
+  } = useBankTransactions(filters.showUncategorized ? 'for_review' : undefined, {
     searchTerm,
     filters,
     sortBy,
@@ -373,7 +393,7 @@ const Transactions = () => {
                 <TransactionFiltersSheet 
                   restaurantId={selectedRestaurant.restaurant_id}
                   filters={filters} 
-                  onFiltersChange={setFilters} 
+                  onFiltersChange={changeFilters} 
                 />
                 {activeFilterCount > 0 && (
                   <Badge 
@@ -456,7 +476,7 @@ const Transactions = () => {
                 <Button 
                   variant="ghost" 
                   size="sm" 
-                  onClick={() => setFilters({})}
+                  onClick={() => changeFilters({})}
                   className="h-7 text-xs"
                 >
                   Clear all

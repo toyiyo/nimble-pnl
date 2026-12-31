@@ -92,6 +92,14 @@ describe('Loans', () => {
     expect(await screen.findByLabelText('Principal')).toHaveValue('1555.00');
   });
 
+  it('lets the user choose when the line fits two loans', async () => {
+    state.loans = [LOAN, { ...LOAN, loan_id: 'l2', lender: 'Second Lender' }];
+    state.candidates = [CANDIDATE, { ...CANDIDATE, loan_id: 'l2', lender: 'Second Lender' }];
+    show('/loans?line=t1');
+    expect(await screen.findByText('This bank line fits more than one loan.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('says what to change when the line fits no loan', async () => {
     state.loans = [LOAN];
     show('/loans?line=t9');

@@ -27,10 +27,14 @@ Take your loan agreement. You need the lender, the start date and the yearly rat
 3. Fill in the **Lender**, the **Start date** and the **Annual rate**.
 4. Check the two accounts. The app suggests them.
 5. Fill in **Usual payment**. The app uses it to find the payments in your bank lines.
-6. For an older loan, fill in **Balance before this record** and its date. The last statement of the lender has this number.
+6. For an older loan, fill in **Balance before this record** and its date. The last statement of the lender has this number. It does not change your books. Make sure that your [opening balances](/help/journal-entries) include the loan.
 7. Select **Save loan**.
 
 You can also start from a bank line. When a line looks like a loan payment, the app shows **Add the loan** next to the category.
+
+## Record money that the lender pays
+
+Select **Record a draw** when the lender pays money to you or to a supplier. For a new loan, do this before you split a payment. Without a draw or an opening balance, the loan has a balance of zero, and the app refuses the split.
 
 ## Split a payment
 
@@ -38,10 +42,6 @@ You can also start from a bank line. When a line looks like a loan payment, the 
 2. Select **Split**. The app suggests the interest and the principal.
 3. Compare the amounts with the statement of the lender. Change them if they are different.
 4. Select **Post payment**.
-
-## Record money that the lender pays
-
-Select **Record a draw** when the lender pays money to you or to a supplier.
 
 ## Troubleshooting
 

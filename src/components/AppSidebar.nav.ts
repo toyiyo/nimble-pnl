@@ -51,7 +51,7 @@ function withoutAccounting(groups: NavGroup[]): NavGroup[] {
 }
 
 // No budget, no Stripe account and no register sales: the accountant cannot open these pages.
-const ACCOUNTANT_HIDDEN_PATHS: readonly string[] = ['/budget', STRIPE_ACCOUNT_PATH, '/banking/deposit-match'];
+const ACCOUNTANT_HIDDEN_PATHS: ReadonlySet<string> = new Set(['/budget', STRIPE_ACCOUNT_PATH, '/banking/deposit-match']);
 
 // Navigation groups for collaborator roles
 export const collaboratorAccountantNav: NavGroup[] = [
@@ -61,7 +61,7 @@ export const collaboratorAccountantNav: NavGroup[] = [
   },
   ...navigationGroups
     .filter((group) => ACCOUNTING_GROUPS.has(group.label))
-    .map((group) => ({ ...group, items: group.items.filter((item) => !ACCOUNTANT_HIDDEN_PATHS.includes(item.path)) })),
+    .map((group) => ({ ...group, items: group.items.filter((item) => !ACCOUNTANT_HIDDEN_PATHS.has(item.path)) })),
   {
     label: 'Payroll',
     items: [

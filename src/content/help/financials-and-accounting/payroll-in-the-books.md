@@ -33,7 +33,9 @@ The page shows which part of each payroll is still open. Match the bank payment 
 ## Troubleshooting
 
 **The payroll is in the wrong month or has a mistake.**
-Select undo on the payroll. Then import it again.
+1. Select **Bank lines** on the payroll, and undo each match. **Undo** shows on the payroll only when it has no match.
+2. Select **Undo** on the payroll.
+3. Import the payroll again.
 
 ## Related articles
 

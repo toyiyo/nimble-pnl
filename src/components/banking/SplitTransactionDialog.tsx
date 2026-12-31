@@ -189,6 +189,7 @@ export function SplitTransactionDialog({
               lineId={transaction.id}
               amount={transaction.amount}
               texts={[transaction.description, transaction.merchant_name, transaction.normalized_payee]}
+              accountSubtype={transaction.chart_account?.account_subtype}
               isTransfer={transaction.is_transfer}
             />
           )}

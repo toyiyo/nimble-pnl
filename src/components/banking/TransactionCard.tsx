@@ -31,7 +31,8 @@ interface Transaction {
   };
   chart_account?: {
     account_name: string;
-  };
+    account_subtype?: string | null;
+  } | null;
 }
 
 interface TransactionCardProps {
@@ -116,6 +117,7 @@ export function TransactionCard({
               lineId={transaction.id}
               amount={transaction.amount}
               texts={[transaction.description, transaction.merchant_name]}
+              accountSubtype={transaction.chart_account?.account_subtype}
               isSplit={transaction.is_split}
               isTransfer={transaction.is_transfer}
             />

@@ -20,8 +20,9 @@ Close each month of the year. Then the numbers do not change after the download.
 
 1. In the menu, open **Reports & Taxes** and select **Tax Package**.
 2. Select the year.
-3. Read the warnings. They say what is not complete.
-4. Download the package, and send it to your tax preparer.
+3. Select **Make the package**, and wait until it is ready.
+4. Read the warnings. They say what is not complete.
+5. Select **Download ZIP**, and send the file to your tax preparer.
 
 ## Give access to your tax preparer
 

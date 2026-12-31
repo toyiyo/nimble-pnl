@@ -382,7 +382,8 @@ export function useOnboardingStatus(): OnboardingStatus {
     totalCount,
     percentage,
     isLoading,
-    error: error ?? null,
-    refetch
+    // Without the books the step is missing, and the percentage would be too high.
+    error: error ?? (accounting.data ? null : accounting.error),
+    refetch: () => Promise.all([refetch(), accounting.refetch()]),
   };
 };

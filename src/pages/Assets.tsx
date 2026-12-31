@@ -127,7 +127,8 @@ export default function Assets() {
   // Loans, schedules and the review list hold bank data.
   const canViewBooks = hasCapability('view:transactions');
   const canEditBooks = hasCapability('edit:transactions');
-  const canEditAssets = canEditBooks && hasCapability('edit:assets');
+  const canAddAssets = hasCapability('edit:assets');
+  const canEditAssets = canEditBooks && canAddAssets;
 
   // An unknown tab, or a tab that the role cannot open, shows the equipment.
   const view: View = (canViewBooks && VIEWS.find(({ key }) => key === params.get('tab'))?.key) || 'equipment';
@@ -161,7 +162,7 @@ export default function Assets() {
   const opensForm = params.get('add') === '1';
   useEffect(() => {
     if (!opensForm) return;
-    if (canEditAssets) {
+    if (canAddAssets) {
       setSelectedAsset(null);
       setIsDialogOpen(true);
     }
@@ -170,7 +171,7 @@ export default function Assets() {
       updated.delete('add');
       return updated;
     }, { replace: true });
-  }, [opensForm, canEditAssets, setParams]);
+  }, [opensForm, canAddAssets, setParams]);
 
   const {
     assets,

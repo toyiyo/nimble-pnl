@@ -24,6 +24,10 @@ describe('bankLineHint', () => {
     [line(-40, 'SLOAN STREET PARKING')],
     [{ ...line(-1500, 'LOAN PMT'), isSplit: true }],
     [{ ...line(-1500, 'LOAN PMT'), isTransfer: true }],
+    [line(0, 'LOAN PMT')],
+    [line(0, 'TOAST DEP 0412', 'food_sales')],
+    [{ amount: -1500, texts: [] }],
+    [{ amount: -1500, texts: [null, undefined, ''] }],
   ])('%j has no hint', (facts) => {
     expect(bankLineHint(facts)).toBeNull();
   });

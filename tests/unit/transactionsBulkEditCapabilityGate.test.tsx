@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 
 // canBulkEditTransactions gate (design: 2026-08-20-bulk-categorize-capability-guard).
 // A custom role can hold the `transactions` area at level `view` only. That
@@ -50,8 +50,9 @@ vi.mock('@/hooks/useBulkTransactionActions', () => ({
   useBulkMarkAsTransfer: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+const useBankTransactionsSpy = vi.fn();
 vi.mock('@/hooks/useBankTransactions', () => ({
-  useBankTransactions: () => ({
+  useBankTransactions: (...args: unknown[]) => useBankTransactionsSpy(...args) ?? ({
     transactions: [
       {
         id: 'txn-1',
@@ -133,7 +134,9 @@ vi.mock('@/components/MetricIcon', () => ({
   MetricIcon: () => <div />,
 }));
 vi.mock('@/components/TransactionFilters', () => ({
-  TransactionFiltersSheet: () => <div data-testid="transaction-filters-sheet" />,
+  TransactionFiltersSheet: ({ onFiltersChange }: { onFiltersChange: (filters: object) => void }) => (
+    <button onClick={() => onFiltersChange({})}>Clear all filters</button>
+  ),
 }));
 vi.mock('@/components/banking/TransactionCard', () => ({
   TransactionCard: () => <div data-testid="transaction-card" />,
@@ -212,5 +215,52 @@ describe('Transactions page — bulk edit capability gate (canBulkEditTransactio
 
     expect(findSelectButton()).toBeInTheDocument();
     expect(findBulkActionBar()).not.toBeInTheDocument();
+  });
+});
+
+// The count on the accounting home page leaves out excluded and split lines.
+// The list that it links to must use the same status.
+describe('Transactions — the lines with no category', () => {
+  beforeEach(() => {
+    useBankTransactionsSpy.mockClear();
+    hasCapabilityMock.mockReturnValue(true);
+  });
+
+  it.each([
+    ['/transactions?show=uncategorized', 'for_review'],
+    ['/transactions', undefined],
+  ])('%s asks for the status %s', (url, status) => {
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <Transactions />
+      </MemoryRouter>,
+    );
+    expect(useBankTransactionsSpy.mock.calls[0][0]).toBe(status);
+  });
+
+  const Address = () => <output>{useLocation().search}</output>;
+  const lastStatus = () => useBankTransactionsSpy.mock.lastCall?.[0];
+  const openFiltered = () => render(
+    <MemoryRouter initialEntries={['/transactions?show=uncategorized']}>
+      <Transactions />
+      <Link to="/transactions">Bank Transactions menu</Link>
+      <Link to="/transactions?show=uncategorized">Give a category</Link>
+      <Address />
+    </MemoryRouter>,
+  );
+
+  it('follows the address when the page stays open', () => {
+    openFiltered();
+    fireEvent.click(screen.getByText('Bank Transactions menu'));
+    expect(lastStatus()).toBeUndefined();
+    fireEvent.click(screen.getByText('Give a category'));
+    expect(lastStatus()).toBe('for_review');
+  });
+
+  it('takes the filter out of the address when the user clears it', () => {
+    openFiltered();
+    fireEvent.click(screen.getByText('Clear all filters'));
+    expect(lastStatus()).toBeUndefined();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 });

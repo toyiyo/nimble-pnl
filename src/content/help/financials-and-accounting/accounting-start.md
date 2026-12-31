@@ -15,7 +15,7 @@ You do not need to be an accountant. The **Accounting** page tells you the next 
 ## Open the page
 
 - On a computer, select **Accounting** in the menu, below **Dashboard**.
-- On a phone, select the **Accounting** card on the dashboard.
+- On a phone, select **Accounting** in the menu, or the **Accounting** card on the dashboard.
 
 ## Set up your books
 

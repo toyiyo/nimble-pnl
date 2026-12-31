@@ -78,6 +78,7 @@ In the mode `record`, step 7 writes the row only.
 
 **Why cron and not the sync.** The sync and the file import both bring bank lines. One cron job reads the result of both. It also finds a pair whose second bank synced later. The sync function writes one
 new column, `connected_banks.transactions_synced_at`. `last_sync_at` is not sufficient, because `stripe-refresh-balance` also writes it.
+The sync writes the new column only when each account finished a refresh in the last hour, and each new line was stored.
 
 **Why the source `rule`.** No person accepted the entry, and it is not AI. `assert_accept_source` now also accepts `rule`, but
 only when the request has no user. A client can thus not use this label.

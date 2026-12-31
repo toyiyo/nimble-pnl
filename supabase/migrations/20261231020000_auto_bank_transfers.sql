@@ -209,7 +209,7 @@ $$;
 -- One bounded run for one restaurant. A second run at the same time records
 -- nothing, because the first one has the transfer lock.
 CREATE FUNCTION public.record_clear_bank_transfers(p_restaurant_id uuid, p_limit integer DEFAULT 20)
-RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET lock_timeout TO '5s' SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
   v_mode      text;
   v_total     integer := 0;
@@ -327,7 +327,7 @@ BEGIN
     EXIT WHEN clock_timestamp() - v_start > interval '60 seconds';
     BEGIN
       PERFORM public.record_clear_bank_transfers(v_id);
-    EXCEPTION WHEN OTHERS THEN
+    EXCEPTION WHEN query_canceled OR OTHERS THEN
       RAISE WARNING 'Automatic transfers failed for restaurant %: %', v_id, SQLERRM;
       -- The error deleted the result of the run. Keep the failure for the health check.
       INSERT INTO public.auto_bank_transfer_runs AS r (restaurant_id, last_run_at, waiting_since)
@@ -386,7 +386,8 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
     LEFT JOIN auto_bank_transfer_runs r ON r.restaurant_id = s.restaurant_id)
   SELECT NOT EXISTS (
     SELECT 1 FROM scope
-    WHERE waiting_since < p_now - interval '10 minutes'
+    -- An old failure from before a new release does not count.
+    WHERE greatest(waiting_since, released_at) < p_now - interval '10 minutes' AND waiting_since IS NOT NULL
        OR last_run_at < p_now - interval '20 minutes' AND released_at < p_now - interval '20 minutes')
     -- A restaurant that links its second account has no run yet. Thus read the newest run of all.
     AND NOT COALESCE((SELECT bool_and(last_run_at IS NULL) AND max(released_at) < p_now - interval '20 minutes' FROM scope), false);

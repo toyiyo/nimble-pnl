@@ -1,9 +1,11 @@
 -- Automatic bank transfers: access by role, the setting, the health rule and the gate counts. Invented data only.
 BEGIN;
-SELECT plan(52);
+SELECT plan(53);
 SET LOCAL role TO postgres;
 -- Rows of a different test can stay in a local database.
 DELETE FROM feature_releases WHERE feature_key = 'auto_bank_transfers';
+DELETE FROM auto_bank_transfers;
+DELETE FROM auto_bank_transfer_runs;
 CREATE FUNCTION pg_temp.id(p text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
   SELECT ('94200000-0000-0000-0000-' || lpad(p, 12, '0'))::uuid $$;
 INSERT INTO auth.users (id, email) SELECT pg_temp.id(u), '9420-user-' || u || '@example.com' FROM unnest(ARRAY['1','2','3','4','5','6']) u;
@@ -102,6 +104,8 @@ UPDATE auto_bank_transfer_runs SET last_run_at = now() + interval '20 minutes' W
 SELECT is(auto_bank_transfers_health(now() + interval '21 minutes'), false, 'one restaurant with no run is a failure');
 DELETE FROM auto_bank_transfer_runs WHERE restaurant_id = pg_temp.id('b1');
 SELECT is(auto_bank_transfers_health(now() + interval '21 minutes'), true, 'a restaurant that just linked its accounts is healthy');
+UPDATE auto_bank_transfer_runs SET waiting_since = now() - interval '3 days';
+SELECT is(auto_bank_transfers_health(now() + interval '9 minutes'), true, 'a failure from before the release does not count');
 UPDATE auto_bank_transfer_runs SET waiting_since = now();
 SELECT is(auto_bank_transfers_health(now() + interval '9 minutes'), true, 'pairs can wait for 10 minutes');
 SELECT is(auto_bank_transfers_health(now() + interval '11 minutes'), false, 'pairs that wait more than 10 minutes are a failure');

@@ -105,6 +105,21 @@ export function shouldStampLastSyncAt(results: AccountSyncResult[]): boolean {
   return results.some((r) => r.status === 'ok');
 }
 
+const FRESH_LIST_MS = 60 * 60 * 1000;
+
+/**
+ * True when Stripe finished a refresh of the account in the last hour. Read it
+ * from the account before this run starts a new refresh. While a refresh is
+ * pending, the list can miss the newest transactions, and the webhook starts
+ * this sync again when it ends.
+ */
+export function isTransactionListFresh(
+  refresh: { status: string; last_attempted_at: number } | null | undefined,
+  nowMs: number,
+): boolean {
+  return refresh?.status === 'succeeded' && nowMs - refresh.last_attempted_at * 1000 <= FRESH_LIST_MS;
+}
+
 /**
  * True when each account of the bank gave its transactions. The job for clear
  * transfers waits for this time (`connected_banks.transactions_synced_at`): one

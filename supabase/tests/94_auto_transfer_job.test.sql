@@ -4,6 +4,8 @@ SELECT plan(52);
 SET LOCAL role TO postgres;
 -- Rows of a different test can stay in a local database.
 DELETE FROM feature_releases WHERE feature_key = 'auto_bank_transfers';
+DELETE FROM auto_bank_transfers;
+DELETE FROM auto_bank_transfer_runs;
 CREATE FUNCTION pg_temp.id(p text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
   SELECT ('94100000-0000-0000-0000-' || lpad(p, 12, '0'))::uuid $$;
 INSERT INTO auth.users (id, email) SELECT pg_temp.id(u), '9410-user-' || u || '@example.com' FROM unnest(ARRAY['1','2','3','4','5','6']) u;

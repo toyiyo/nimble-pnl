@@ -4158,3 +4158,28 @@
 - **Mistake:** All E2E shards of PR #953 failed with "Playwright does not support chromium on ubuntu26.04-x64". Other pull requests passed on the same image, because their browser cache existed.
 - **Correction:** The E2E job uses `ubuntu-24.04`. The delete of `mermaid` changed `package-lock.json`, so the cache key was new and the install ran.
 - **Rule:** When only one pull request fails in a setup step, compare the "Cache hit" lines with a run that passed.
+
+---
+
+## Category: Payroll from each provider (2026-12-31)
+
+### [2026-12-31] A free choice of the source is also a new way to count two times
+- **Mistake:** The first design changed the identity of a payroll to "provider plus dates". A wrong provider selection then made a second payroll.
+- **Correction:** The same dates under a different provider need a decision of the user. The TLA+ config `LedgerPayroll_NoProviderMatch` shows the defect without this guard.
+- **Rule:** When a user can select a part of an identity key, ask what a wrong selection does. Add that actor to the model.
+
+### [2026-12-31] A privacy rule that depends on a column name fails with an unknown name
+- **Mistake:** The parser found the employee column only by known names. With "Team Member", two checks of one manager looked like two persons, and the pay of one person went to the books as a department.
+- **Correction:** Without an employee column, the parser sends no employee numbers. The server then posts one shared line.
+- **Rule:** When a protection cannot find its input, use the safe result. Do not continue as if the input is correct.
+
+### [2026-12-31] A sum check finds no error in an amount that is not in the sum
+- **Mistake:** The net pay check does not include employer taxes. A total column and its parts, all with the use "Employer Taxes", counted two times with no message.
+- **Correction:** The parser compares each such column with the sum of the others.
+- **Rule:** For each amount that a user can map, name the check that finds a wrong map. If there is none, add one.
+
+### [2026-12-31] `OFFSET 0` stops a slow filter only when both sorts are equal
+- **Mistake:** The outer `ORDER BY` used an expression that the inner query did not return. Postgres sorted again, so the slow function ran for each row (1,056 ms).
+- **Correction:** The inner query returns the sort value as a column, and both sorts use it (64 ms).
+- **Rule:** Measure a "sort first, filter later" query with a realistic number of rows.
+

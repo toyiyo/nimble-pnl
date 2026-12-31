@@ -50,7 +50,7 @@ export function ColumnMapForm({ header, uses: firstUses, dates: firstDates, miss
           </p>
         )}
         <p className="text-[13px] text-muted-foreground">
-          Say what each column holds. Two columns with the same use add up. If the file has only the gross pay, select
+          Say what each column holds. Two amount columns with the same use add up. A date or a department has one column. If the file has only the gross pay, select
           &quot;{columnLabel('other')}&quot; for it.
         </p>
       </div>

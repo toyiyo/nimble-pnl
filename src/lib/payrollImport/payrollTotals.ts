@@ -36,7 +36,7 @@ export interface PayrollTotalsInput extends ProviderChoice {
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** A short text with a number. The server uses the same rule. */
 const RUN_ID = /^(?=.*\d)[a-z0-9][a-z0-9 ._/#:-]{0,63}$/i;
-const TAX_NUMBER = /\d{3}[- ]\d{2}[- ]\d{4}/;
+const TAX_NUMBER = /\d{3}[^a-z0-9]+\d{2}[^a-z0-9]+\d{4}|^\d{9}$/i;
 
 const isPayrollId = (id: string, { provider }: ProviderChoice) =>
   (provider === 'gusto' ? UUID.test(id) : RUN_ID.test(id) && !TAX_NUMBER.test(id));
@@ -52,7 +52,7 @@ export function fromPayrollTotals(source: PayrollTotalsInput): { payroll: Normal
   if (!start || !end || start > end) errors.push('The pay period is not correct.');
   if (!source.check_date) errors.push('The check date is missing.');
   const payrollId = source.payroll_id?.trim() ?? '';
-  if (payrollId && !isPayrollId(payrollId, source)) errors.push(`The ${providerLabel(source) ?? ''} payroll id is not correct.`);
+  if (payrollId && !isPayrollId(payrollId, source)) errors.push(`The ${[providerLabel(source), 'payroll id'].filter(Boolean).join(' ')} is not correct.`);
 
   const amount = {} as Record<PayrollTotalField, number>;
   for (const { field, label, required } of PAYROLL_TOTALS) {

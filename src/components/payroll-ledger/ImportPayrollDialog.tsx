@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
@@ -60,9 +60,8 @@ export function ImportPayrollDialog({
   restaurantId, departments, canAddDepartment, open, onOpenChange,
 }: ImportPayrollDialogProps) {
   const importPayroll = useImportPayroll(restaurantId);
-  const { data: lastProvider, isLoading: isProviderLoading } = useLastPayrollProvider(open ? restaurantId : null);
-  const [selectedProvider, setSelectedProvider] = useState<ProviderChoice | null>(null);
-  const provider = selectedProvider ?? lastProvider ?? null;
+  const { data: lastProvider, isLoading: isProviderLoading, error: providerQueryError } = useLastPayrollProvider(open ? restaurantId : null);
+  const [provider, setProvider] = useState<ProviderChoice | null>(null);
   const [providerChanges, setProviderChanges] = useState(0);
   const [file, setFile] = useState<SelectedFile | null>(null);
   const [isMapOpen, setIsMapOpen] = useState(false);
@@ -74,6 +73,11 @@ export function ImportPayrollDialog({
   const [unmapped, setUnmapped] = useState<NormalizedPayroll[]>([]);
   // A preview that ends after a close, or after a newer one starts, is stale.
   const runId = useRef(0);
+
+  // Take the last provider one time. An import of a different user must not change an open form.
+  useEffect(() => {
+    if (open && lastProvider) setProvider((current) => current ?? lastProvider);
+  }, [open, lastProvider]);
 
   const reset = () => {
     runId.current += 1;
@@ -89,7 +93,7 @@ export function ImportPayrollDialog({
     if (!next) {
       reset();
       // The next import starts with the provider of the last import.
-      setSelectedProvider(null);
+      setProvider(null);
     }
     onOpenChange(next);
   };
@@ -124,7 +128,8 @@ export function ImportPayrollDialog({
       const { payrolls, errors, warnings, ...columns } = parsePayrollJournal(text, { ...provider, uses, dates });
       if (run !== runId.current) return;
       setFile({ text, columns, dates, readNumber });
-      setIsMapOpen(columns.missing.length > 0);
+      // A row that does not agree can have a cause in a column with no use.
+      setIsMapOpen(columns.missing.length > 0 || (errors.length > 0 && warnings.length > 0));
       // The column form names the missing columns.
       setMessages({ errors: columns.missing.length > 0 ? [] : errors, warnings });
       if (unknownDepartments(payrolls, departments).length > 0) setUnmapped(payrolls);
@@ -156,7 +161,7 @@ export function ImportPayrollDialog({
   const handleProvider = (choice: ProviderChoice) => {
     // A preview of the old provider is not correct after the change.
     reset();
-    setSelectedProvider(choice);
+    setProvider(choice);
     setProviderChanges((count) => count + 1);
   };
 
@@ -219,10 +224,13 @@ export function ImportPayrollDialog({
           {isProviderLoading ? <Skeleton className="h-16 w-full rounded-lg" /> : (
             <PayrollProviderFields value={provider} onChange={handleProvider} />
           )}
+          {providerQueryError && !provider && (
+            <p role="status" className="text-[13px] text-muted-foreground">The app cannot read your last provider. Select it here.</p>
+          )}
           {source === 'totals' ? (
             <PayrollTotalsForm
               provider={provider}
-              isPending={importPayroll.isPending}
+              isPending={importPayroll.isPending || isProviderLoading}
               onPayroll={handleTotals}
               onErrors={(errors) => { reset(); setMessages({ errors, warnings: [] }); }}
             />
@@ -359,7 +367,7 @@ function PayrollPreview({ item, isPending, onPost, onSecond }: PayrollPreviewPro
             ))}
             {isChoice && (
               <p className="text-[14px] font-medium text-foreground">
-                The books already have an off-cycle payroll with these dates. If this is the same payroll, close this window.
+                The books already have a payroll with these dates. If this is the same payroll, close this window.
               </p>
             )}
             {preview.lines && <EntryLines lines={preview.lines} />}

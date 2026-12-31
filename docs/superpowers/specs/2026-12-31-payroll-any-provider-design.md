@@ -17,8 +17,8 @@ All data in this work is invented.
 |---|---|---|
 | 1 | `provider` has a list of keys and `other`. `provider_name` has the name for `other`. The generated column `provider_key` is the identity. | One comparison serves the known and the typed providers. The case and the spaces of a name do not make a second provider. |
 | 2 | A known name under `other` becomes the known provider. | "Gusto" in the list and "Gusto" in the text field are one provider. |
-| 3 | `source_payroll_id` is text. A Gusto id must be a UUID. A different id has a number and 64 characters or less. A text with the shape of a social security number is refused. | A run number is not a UUID. The books hold no data about a person. |
-| 4 | A text id finds a row only when the pay periods overlap or the check date is equal. | A provider can use a run number again. Then the id does not prove that two payrolls are one. |
+| 3 | `source_payroll_id` is text. A Gusto id must be a UUID. A different id has a number and 64 characters or less. The server refuses nine digits, the shape of a social security number and an employee name. | A run number is not a UUID. The books hold no data about a person. |
+| 4 | A text id finds a row only when the pay periods overlap or the check date is equal. A regular payroll and a different run are two payrolls. | A provider can use a run number again. Then the id does not prove that two payrolls are one. |
 | 5 | The same dates and run type under a different provider need a decision of the person: replace, or a second payroll. | A wrong provider selection must not count a payroll two times. This is an addition to the first design. |
 | 6 | The CSV import finds known column names. The person selects the use of the other columns. Columns with the same use add up. The person can type dates. | A report can have many tax columns and no dates. |
 | 7 | `get_last_payroll_provider` reads the provider of the last import. | The browser keeps no copy. |
@@ -44,7 +44,7 @@ The network policy blocked the help pages of the providers. The texts come from 
 
 For `other`, the search uses the first 16 characters of the name. The company name of an ACH entry has 16 characters.
 
-No column name of a CSV file is confirmed by a provider.
+No provider confirmed a column name of a CSV file.
 
 ## TLA+ check
 
@@ -57,4 +57,5 @@ Result: 8/8 configs matched their EXPECT. The design config has 1,911,395 distin
 - The app does not read a report in PDF or Excel format. The person types the totals.
 - The CSV file must have one row for each employee or check, and its net pay must agree in each row.
 - The app does not remember the column selection for the next file.
+- With two amount columns that are equal in each row, the import gives a warning. Nobody knows which one is the sum.
 - When a person replaces the provider of a payroll, the close check no longer knows the old name.

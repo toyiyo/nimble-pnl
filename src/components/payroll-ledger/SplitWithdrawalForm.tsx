@@ -43,6 +43,12 @@ export function SplitWithdrawalForm({ line, payrolls, isPending, onMatch }: Spli
   const paysPayroll = entered.some(({ kind, cents }) => kind !== 'fees' && cents);
   const rest = lineCents - entered.reduce((sum, { cents }) => sum + (cents ?? 0), 0);
 
+  const statusText = () => {
+    if (hasError) return 'An amount is not correct, or it is more than the open amount.';
+    if (rest === 0 && !paysPayroll) return 'A line with only a fee needs a category on the Banking page.';
+    return `${formatCurrency(rest / 100)} left to match`;
+  };
+
   return (
     <div className="w-full space-y-3 pt-3 border-t border-border/40">
       {parts.map(({ key, payroll, kind, open }) => (
@@ -65,7 +71,7 @@ export function SplitWithdrawalForm({ line, payrolls, isPending, onMatch }: Spli
       ))}
       <div className="flex items-center justify-between gap-3">
         <p role="status" className={`text-[13px] ${hasError ? 'text-destructive' : 'text-muted-foreground'}`}>
-          {hasError ? 'An amount is not correct, or it is more than the open amount.' : `${formatCurrency(rest / 100)} left to match`}
+          {statusText()}
         </p>
         <Button
           disabled={isPending || hasError || rest !== 0 || !paysPayroll}

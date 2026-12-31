@@ -25,7 +25,7 @@ const DATES = [
 ] as const;
 
 export function PayrollTotalsForm({ provider, isPending, onPayroll, onErrors }: PayrollTotalsFormProps) {
-  const label = providerLabel(provider);
+  const providerName = providerLabel(provider);
   const [dates, setDates] = useState({ start: '', end: '', check: '' });
   const [offCycle, setOffCycle] = useState(false);
   const [payrollId, setPayrollId] = useState('');
@@ -97,7 +97,7 @@ export function PayrollTotalsForm({ provider, isPending, onPayroll, onErrors }: 
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="payroll-id" className="text-[13px] text-foreground">
-          {label ? `${label} payroll id` : 'Payroll id'}<span className="text-muted-foreground"> (optional)</span>
+          {providerName ? `${providerName} payroll id` : 'Payroll id'}<span className="text-muted-foreground"> (optional)</span>
         </Label>
         <Input
           id="payroll-id"

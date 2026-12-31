@@ -59,7 +59,7 @@ describe('fromPayrollTotals', () => {
   });
 
   it('refuses an id with no number, a long id and a social security number', () => {
-    for (const payroll_id of ['Zelda Quill', `1${'x'.repeat(64)}`, '000-00-0000', '<b>1']) {
+    for (const payroll_id of ['Zelda Quill', `1${'x'.repeat(64)}`, '000-00-0000', '000.00/0000', '000000000', '<b>1']) {
       expect(fromPayrollTotals({ ...SOURCE, provider: 'adp', payroll_id }).errors).toEqual(['The ADP payroll id is not correct.']);
     }
   });
@@ -124,6 +124,50 @@ describe('parsePayrollJournal for each provider', () => {
     ].join('\n'), OTHER);
     expect(errors).toEqual([]);
     expect(payrolls[0].totals.net_pay).toBe(270);
+  });
+
+  const HEADER = 'Employee,Department,Pay Period,Check Date,Regular Earnings,Employee Taxes,Net Pay';
+  const row = (name: string, department: string, more: string) => `${name},${department},2026-03-02 - 2026-03-15,2026-03-20,100,10,90,${more}`;
+
+  it('sends no employee when no column holds the names, so the pay of one person stays hidden', () => {
+    const csv = [`${HEADER.replace('Employee,', 'Team Member,')},Employer Taxes`, row('Zelda', 'Manager', '5'), row('Zelda', 'Manager', '5'), row('Otto', 'Bar', '5')].join('\n');
+    const { payrolls, warnings } = parsePayrollJournal(csv, OTHER);
+    expect(payrolls[0].departments.map(({ employees }) => employees)).toEqual([[], []]);
+    expect(warnings).toContain('No column holds the employee names. The departments post under "Other departments". Change the columns to select it.');
+    const named = parsePayrollJournal(csv.replace('Team Member', 'Employee'), OTHER);
+    expect(named.payrolls[0].departments.map(({ employees }) => employees)).toEqual([[2], [1]]);
+  });
+
+  it('refuses an employer tax column that has the sum of the other columns', () => {
+    const csv = [`${HEADER},Employer FICA,Employer FUTA,Employer Taxes`, row('A', 'Bar', '7,1,8'), row('B', 'Bar', '14,2,16')].join('\n');
+    const uses = { 0: 'employee', 1: 'department', 2: 'period', 3: 'check_date', 4: 'regular', 5: 'employee_taxes', 6: 'net_pay' } as const;
+    expect(parsePayrollJournal(csv, { ...OTHER, uses: { ...uses, 7: 'employer_taxes', 8: 'employer_taxes', 9: 'employer_taxes' } }).errors)
+      .toEqual(['The column "Employer Taxes" has the sum of the other columns for "Employer Taxes". The amount can count two times. Select "Not used" for it.']);
+    const { payrolls, errors } = parsePayrollJournal(csv, { ...OTHER, uses: { ...uses, 7: 'employer_taxes', 8: 'employer_taxes' } });
+    expect(errors).toEqual([]);
+    expect(payrolls[0].totals.employer_taxes).toBe(24);
+  });
+
+  it('warns about two employer columns that are equal in each row', () => {
+    const csv = [`${HEADER},Medical,Dental,Employer Taxes`, row('A', 'Bar', '50,50,5')].join('\n');
+    const { payrolls, warnings } = parsePayrollJournal(csv, {
+      ...OTHER, uses: { 0: 'employee', 2: 'period', 3: 'check_date', 4: 'regular', 5: 'employee_taxes', 6: 'net_pay', 7: 'employer_contributions', 8: 'employer_contributions', 9: 'employer_taxes' },
+    });
+    expect(payrolls).toHaveLength(1);
+    expect(warnings[0]).toContain('The amount can count two times.');
+  });
+
+  it('accepts a department with a name such as "Total Wine"', () => {
+    const { payrolls, errors } = parsePayrollJournal([`${HEADER},Employer Taxes`, row('A', 'Total Wine', '5')].join('\n'), { provider: 'gusto' });
+    expect(errors).toEqual([]);
+    expect(payrolls[0].departments[0].department).toBe('Total Wine');
+  });
+
+  it('names the unused column when the net pay does not agree', () => {
+    const { errors, warnings } = parsePayrollJournal(
+      [`${HEADER.replace('Regular Earnings', 'Base')},Employer Taxes`, row('A', 'Bar', '5')].join('\n'), OTHER);
+    expect(errors).toEqual(['Row 2: the net pay does not agree with the other amounts.']);
+    expect(warnings).toEqual(['The import does not use the column "Base". Check that it is not part of the pay.']);
   });
 
   it('refuses typed dates in the wrong order', () => {

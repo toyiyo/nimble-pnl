@@ -18,7 +18,7 @@ This page works with each payroll provider. If your provider is not in the list,
 
 Process the payroll with your provider first. Then get one of these:
 
-- The totals of the payroll: gross pay, employee taxes, employer taxes and net pay. Each provider shows them in a payroll summary.
+- The totals of the payroll: gross pay, employee taxes, employer taxes and net pay. Look for them in the payroll summary of your provider.
 - A CSV file with one row for each employee. Many providers call it a payroll journal or a payroll register.
 
 ## Import a payroll
@@ -34,10 +34,12 @@ Process the payroll with your provider first. Then get one of these:
 
 Each provider uses its own column names. The app finds the names that it knows. When a necessary column is missing, the app shows all columns of the file.
 
-1. Say what each column holds, for example **Net Pay** or **Employee Taxes**.
-2. If the file has more than one tax column, give each one the same use. The app adds them up.
+1. Say what each column holds, for example **Net Pay** or **Employee Taxes**. Select the employee names too. They stay in your browser, and they help the app hide the pay of one person.
+2. If the file has more than one tax column, give each one the same use. The app adds them up. Do not select a column that already has the sum.
 3. If the file has no dates, type them.
 4. Select **Read the file again**.
+
+To see the columns again, select **Change the columns**.
 
 The app checks each row. The net pay must agree with the wages, the taxes and the deductions. If the file has no employer taxes, type the totals of the payroll.
 

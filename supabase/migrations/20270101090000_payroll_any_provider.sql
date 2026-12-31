@@ -8,31 +8,32 @@
 -- ---------------------------------------------------------------------------
 
 -- The known providers. src/lib/payrollImport/providers.ts has the same keys and names.
--- bank_pattern finds the provider in the text of a bank line. The provider publishes
--- the text for ADP ("ADP TAX", "ADP WAGE PAY"), Toast Payroll ("Toast Payroll TOAST PAYR",
--- "Toast Payroll Tax Collect") and Patriot ("Patriot Software PAYROLLTAX"). One sample
--- statement shows "Paychex Tps" for taxes and "Paychex Eib" for the invoice. For the
--- other providers no text is confirmed. The pattern is only the name.
--- fee_pattern finds a line that is a cost and not the payment of a payroll.
+-- bank_pattern finds the provider in the text of a bank line. Three providers publish
+-- their text. ADP: "ADP TAX", "ADP WAGE PAY". Toast Payroll: "Toast Payroll TOAST PAYR",
+-- "Toast Payroll Tax Collect". Patriot: "Patriot Software PAYROLLTAX".
+-- One sample statement of Paychex shows "Paychex Tps" for taxes and "Paychex Eib" for
+-- the invoice. No source confirms a text for the other providers. Their pattern is the name.
+-- fee_pattern finds a line that is a cost and not the payment of a payroll. NULL uses
+-- the default of payroll_bank_words.
 -- is_payroll_only: false when the same name also sells a different product.
 CREATE FUNCTION public.payroll_known_providers()
 RETURNS TABLE (provider text, label text, bank_pattern text, fee_pattern text, is_payroll_only boolean)
 LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
   VALUES
-    ('gusto',       'Gusto',              'gusto',                             '\m(fees?|subscription)\M', true),
     ('adp',         'ADP',                '\madp\M',                           '\m(fees?|subscription|invoices?|billing|pay-by-pay)\M', true),
-    ('homebase',    'Homebase Payroll',   '\mhomebase\M',                      '\m(fees?|subscription|invoices?|billing)\M', false),
-    ('onpay',       'OnPay',              '\monpay\M',                         '\m(fees?|subscription|invoices?|billing)\M', true),
-    ('patriot',     'Patriot Software',   '\mpatriot software\M',              '\m(fees?|subscription|invoices?|billing)\M', true),
+    ('gusto',       'Gusto',              'gusto',                             '\m(fees?|subscription)\M', true),
+    ('homebase',    'Homebase Payroll',   '\mhomebase\M',                      NULL, false),
+    ('onpay',       'OnPay',              '\monpay\M',                         NULL, true),
+    ('patriot',     'Patriot Software',   '\mpatriot software\M',              NULL, true),
     ('paychex',     'Paychex',            '\mpaychex\M',                       '\m(fees?|subscription|invoices?|billing|eib)\M', true),
-    ('paycom',      'Paycom',             '\mpaycom\M',                        '\m(fees?|subscription|invoices?|billing)\M', true),
-    ('paycor',      'Paycor',             '\mpaycor\M',                        '\m(fees?|subscription|invoices?|billing)\M', true),
-    ('paylocity',   'Paylocity',          '\mpaylocity\M',                     '\m(fees?|subscription|invoices?|billing)\M', true),
-    ('quickbooks',  'QuickBooks Payroll', '\m(quickbooks|intuit) *payroll\M',  '\m(fees?|subscription|invoices?|billing)\M', true),
-    ('rippling',    'Rippling',           '\mrippling\M',                      '\m(fees?|subscription|invoices?|billing)\M', true),
-    ('square',      'Square Payroll',     '\msquare *payroll\M',               '\m(fees?|subscription|invoices?|billing)\M', true),
-    ('surepayroll', 'SurePayroll',        '\msurepayroll\M',                   '\m(fees?|subscription|invoices?|billing)\M', true),
-    ('toast',       'Toast Payroll',      '\mtoast *payr(oll)?\M',             '\m(fees?|subscription|invoices?|billing)\M', true);
+    ('paycom',      'Paycom',             '\mpaycom\M',                        NULL, true),
+    ('paycor',      'Paycor',             '\mpaycor\M',                        NULL, true),
+    ('paylocity',   'Paylocity',          '\mpaylocity\M',                     NULL, true),
+    ('quickbooks',  'QuickBooks Payroll', '\m(quickbooks|intuit) *payroll\M',  NULL, true),
+    ('rippling',    'Rippling',           '\mrippling\M',                      NULL, true),
+    ('square',      'Square Payroll',     '\msquare *payroll\M',               NULL, true),
+    ('surepayroll', 'SurePayroll',        '\msurepayroll\M',                   NULL, true),
+    ('toast',       'Toast Payroll',      '\mtoast *payr(oll)?\M',             NULL, true);
 $$;
 
 -- The identity of a provider. "Blue Harbor Pay" and "blue-harbor pay" are one provider.
@@ -48,19 +49,20 @@ RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
 $$;
 
 -- The pattern for the bank text of one provider. A bank transfer (ACH) shows 16
--- characters of a company name, so the pattern uses only these. A name with only
--- common words, for example "Payroll", finds too many lines and has no pattern.
+-- characters of a company name, so the pattern uses only these. When they hold only
+-- common words, for example "Payroll", they find too many lines and give no pattern.
+-- "Joe's Pay" also finds "JOES PAY", so a mark between two words is optional.
 CREATE FUNCTION public.payroll_bank_pattern(p_provider text, p_name text)
 RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
   SELECT CASE
     WHEN p_provider <> 'other' THEN (SELECT k.bank_pattern FROM payroll_known_providers() k WHERE k.provider = p_provider)
-    WHEN NOT payroll_name_words(p_name) <@ ARRAY[
+    WHEN NOT payroll_name_words(left(btrim(p_name), 16)) <@ ARRAY[
       'ach', 'bank', 'by', 'cash', 'check', 'checks', 'company', 'debit', 'deposit', 'direct', 'hand', 'house', 'in', 'inc',
       'manual', 'my', 'none', 'other', 'our', 'pay', 'payment', 'payments', 'payroll', 'provider', 'service', 'services',
-      'staff', 'tax', 'taxes', 'the', 'transfer', 'wages']
+      'software', 'staff', 'tax', 'taxes', 'the', 'transfer', 'wages']
       THEN '\m' || array_to_string(ARRAY(
              SELECT w.word FROM regexp_split_to_table(lower(left(btrim(p_name), 16)), '[^[:alnum:]]+') WITH ORDINALITY AS w(word, n)
-             WHERE w.word <> '' ORDER BY w.n), '[^[:alnum:]]+')
+             WHERE w.word <> '' ORDER BY w.n), '[^[:alnum:]]*')
            || CASE WHEN length(btrim(p_name)) > 16 THEN '' ELSE '\M' END
   END;
 $$;
@@ -90,7 +92,7 @@ CREATE UNIQUE INDEX payroll_imports_source_uniq
   ON public.payroll_imports (restaurant_id, provider_key, source_payroll_id)
   WHERE source_payroll_id IS NOT NULL AND provider = 'gusto';
 CREATE UNIQUE INDEX payroll_imports_source_dates_uniq
-  ON public.payroll_imports (restaurant_id, provider_key, source_payroll_id, period_start, period_end, check_date)
+  ON public.payroll_imports (restaurant_id, provider_key, source_payroll_id, period_start, period_end, check_date, run_type)
   WHERE source_payroll_id IS NOT NULL AND provider <> 'gusto';
 CREATE UNIQUE INDEX payroll_imports_file_uniq
   ON public.payroll_imports (restaurant_id, provider_key, period_start, period_end, check_date, run_type, copy_number)
@@ -104,6 +106,15 @@ ALTER TABLE public.payroll_bank_matches
 -- ---------------------------------------------------------------------------
 -- 3. Helpers. Clients cannot call them, except get_last_payroll_provider.
 -- ---------------------------------------------------------------------------
+
+-- A text that holds all the words of an employee name.
+CREATE FUNCTION public.payroll_has_employee_name(p_restaurant_id uuid, p_text text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT EXISTS (SELECT 1 FROM employees e
+                 WHERE e.restaurant_id = p_restaurant_id
+                   AND payroll_name_words(e.name) <@ payroll_name_words(p_text)
+                   AND (cardinality(payroll_name_words(e.name)) > 1 OR payroll_name_words(e.name) = payroll_name_words(p_text)));
+$$;
 
 -- The provider that a payload names. A known name under "other" is that provider, so
 -- "gusto" and Other with the name "Gusto" cannot be two providers. No row: not correct.
@@ -119,8 +130,9 @@ BEGIN
     RETURN;
   END IF;
   IF COALESCE(jsonb_typeof(p_payroll->'provider_name'), '') <> 'string' OR length(v_name) > 60
-     OR v_name !~ '[[:alpha:]]' OR length(regexp_replace(v_name, '[^[:alnum:]]', '', 'g')) < 2 THEN
-    RAISE EXCEPTION 'The payroll provider needs a name of 2 to 60 characters' USING ERRCODE = 'LG001';
+     OR v_name !~ '[[:alpha:]]' OR length(regexp_replace(v_name, '[^[:alnum:]]', '', 'g')) < 3 THEN
+    -- A shorter name finds bank lines of other companies.
+    RAISE EXCEPTION 'The payroll provider needs a name of 3 to 60 characters' USING ERRCODE = 'LG001';
   END IF;
   SELECT k.provider INTO v_known FROM payroll_known_providers() k
   WHERE payroll_provider_key('other', regexp_replace(k.label, '\s*\mpayroll\M', '', 'gi'))
@@ -133,17 +145,15 @@ BEGIN
   IF length(regexp_replace(v_name, '\D', '', 'g')) >= 4 THEN
     RAISE EXCEPTION 'The name of the payroll provider cannot have four or more digits' USING ERRCODE = 'LG001';
   END IF;
-  IF EXISTS (SELECT 1 FROM employees e
-             WHERE e.restaurant_id = p_restaurant_id
-               AND payroll_name_words(e.name) <@ payroll_name_words(v_name)
-               AND (cardinality(payroll_name_words(e.name)) > 1 OR payroll_name_words(e.name) = payroll_name_words(v_name))) THEN
+  IF payroll_has_employee_name(p_restaurant_id, v_name) THEN
     RAISE EXCEPTION 'The payroll provider has the name of an employee' USING ERRCODE = 'LG001';
   END IF;
   RETURN QUERY SELECT 'other'::text, v_name;
 END $$;
 
 -- The payroll id in one fixed form. Gusto gives a UUID. The id of a different
--- provider is a short text with a number. It cannot be a social security number.
+-- provider is a short text with a number. It cannot have the shape of a social security
+-- number, so a run number with only nine digits is also refused.
 CREATE FUNCTION public.payroll_source_id(p_provider text, p_value jsonb)
 RETURNS text LANGUAGE plpgsql IMMUTABLE SET search_path TO 'public', 'pg_temp' AS $$
 DECLARE
@@ -152,7 +162,7 @@ BEGIN
   IF v_id IS NULL THEN RETURN NULL; END IF;
   IF (CASE WHEN p_provider = 'gusto' THEN v_id !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
           ELSE jsonb_typeof(p_value) <> 'string' OR length(v_id) > 64 OR v_id !~ '^[a-z0-9][a-z0-9 ._/#:-]*$'
-               OR v_id !~ '\d' OR v_id ~ '\d{3}[- ]\d{2}[- ]\d{4}' END) THEN
+               OR v_id !~ '\d' OR v_id ~ '\d{3}[^a-z0-9]+\d{2}[^a-z0-9]+\d{4}' OR v_id ~ '^\d{9}$' END) THEN
     RAISE EXCEPTION 'The payroll id of the source is not correct' USING ERRCODE = 'LG001';
   END IF;
   RETURN v_id;
@@ -160,6 +170,7 @@ END $$;
 
 -- The row with the id of the source. A Gusto id is unique. A run number of a different
 -- provider can come again, so the pay periods must also overlap, or the check date is equal.
+-- A regular payroll and a bonus can have one run number.
 CREATE FUNCTION public.payroll_row_of_source(p_restaurant_id uuid, p_payroll jsonb)
 RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT p.id
@@ -168,10 +179,11 @@ RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', '
                (p_payroll->>'check_date')::date AS check_date) n
   WHERE p.restaurant_id = p_restaurant_id AND p.provider_key = p_payroll->>'provider_key'
     AND p.source_payroll_id = p_payroll->>'source_payroll_id'
-    AND (p.provider = 'gusto' OR p.check_date = n.check_date
-         OR (p.period_start <= n.period_end AND p.period_end >= n.period_start))
+    AND (p.provider = 'gusto' OR (
+      (p.run_type = 'regular') = (p_payroll->>'run_type' = 'regular')
+      AND (p.check_date = n.check_date OR (p.period_start <= n.period_end AND p.period_end >= n.period_start))))
   ORDER BY (p.period_start = n.period_start AND p.period_end = n.period_end) DESC, p.check_date = n.check_date DESC,
-           p.status = 'posted' DESC, p.id
+           p.run_type = p_payroll->>'run_type' DESC, p.status = 'posted' DESC, p.id
   LIMIT 1;
 $$;
 
@@ -220,22 +232,25 @@ BEGIN
     AND (p.run_type = p_payroll->>'run_type'
          OR (p.run_type <> 'regular' AND p_payroll->>'run_type' <> 'regular' AND p.totals = p_payroll->'totals'))
     AND (p.provider_key <> p_payroll->>'provider_key'
-         OR (p.totals = p_payroll->'totals' AND (v_source IS NULL OR p.source_payroll_id IS NULL)))
+         -- The undone row holds the id, so the posted row of the same payroll has none.
+         OR (v_source IS NOT NULL AND p.source_payroll_id IS NULL)
+         OR (v_source IS NULL AND p.totals = p_payroll->'totals'))
   ORDER BY p.totals = p_payroll->'totals' DESC, p.run_type = p_payroll->>'run_type' DESC, p.id
   LIMIT 1;
   RETURN COALESCE(v_other, v_id);
 END $$;
 
 -- The bank words that the close check and the report look for: the known payroll
--- companies, and each provider that the restaurant used.
+-- companies, and each provider that the restaurant used. is_certain: false when the same
+-- name can also stand on a line that is not payroll, for example a card deposit.
 CREATE FUNCTION public.payroll_bank_words(p_restaurant_id uuid)
-RETURNS TABLE (bank_pattern text, fee_pattern text)
+RETURNS TABLE (bank_pattern text, fee_pattern text, is_certain boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT k.bank_pattern, k.fee_pattern FROM payroll_known_providers() k
+  SELECT k.bank_pattern, COALESCE(k.fee_pattern, '\m(fees?|subscription|invoices?|billing)\M'), k.is_payroll_only FROM payroll_known_providers() k
   WHERE k.is_payroll_only
      OR EXISTS (SELECT 1 FROM payroll_imports p WHERE p.restaurant_id = p_restaurant_id AND p.provider = k.provider)
   UNION
-  SELECT payroll_bank_pattern(p.provider, p.provider_name), '\m(fees?|subscription|invoices?|billing)\M'
+  SELECT payroll_bank_pattern(p.provider, p.provider_name), '\m(fees?|subscription|invoices?|billing)\M', false
   FROM payroll_imports p
   WHERE p.restaurant_id = p_restaurant_id AND p.provider = 'other'
     AND payroll_bank_pattern(p.provider, p.provider_name) IS NOT NULL;
@@ -294,6 +309,9 @@ BEGIN
     RAISE EXCEPTION 'The payroll provider or the run type is not correct' USING ERRCODE = 'LG001';
   END IF;
   v_source := payroll_source_id(v_provider, p_payroll->'source_payroll_id');
+  IF v_provider <> 'gusto' AND payroll_has_employee_name(p_restaurant_id, v_source) THEN
+    RAISE EXCEPTION 'The payroll id has the name of an employee' USING ERRCODE = 'LG001';
+  END IF;
   IF COALESCE(p_payroll->>'period_start', '') !~ c_date OR COALESCE(p_payroll->>'period_end', '') !~ c_date
      OR COALESCE(p_payroll->>'check_date', '') !~ c_date
      OR (p_payroll->>'period_start')::date > (p_payroll->>'period_end')::date THEN
@@ -448,6 +466,15 @@ BEGIN
       RETURN jsonb_build_object('action', 'needs_choice', 'import_id', NULL, 'revision', 0, 'changes', v_changes);
     END IF;
     v_id := find_payroll_import(p_restaurant_id, v_new);
+    -- The row belongs to a different provider, and it is one of many. Nothing shows which one.
+    IF EXISTS (SELECT 1 FROM payroll_imports WHERE id = v_id AND status = 'posted'
+                 AND provider_key <> v_new->>'provider_key' AND totals <> v_totals)
+       AND (SELECT count(*) > 1 FROM payroll_imports p
+            WHERE p.restaurant_id = p_restaurant_id AND p.status = 'posted' AND p.run_type = v_new->>'run_type'
+              AND p.period_start = (v_new->>'period_start')::date AND p.period_end = (v_new->>'period_end')::date
+              AND p.check_date = v_check) THEN
+      RETURN jsonb_build_object('action', 'needs_choice', 'import_id', NULL, 'revision', 0, 'changes', v_changes);
+    END IF;
   END IF;
   SELECT * INTO v_row FROM payroll_imports WHERE id = v_id FOR UPDATE;
   -- An entry that somebody reversed on a different screen is not active.
@@ -465,7 +492,8 @@ BEGIN
              WHERE p.restaurant_id = p_restaurant_id AND p.provider_key = v_new->>'provider_key'
                AND p.source_payroll_id = v_keep_source AND p.id IS DISTINCT FROM v_id
                AND (p.provider = 'gusto' OR (p.period_start = (v_new->>'period_start')::date
-                    AND p.period_end = (v_new->>'period_end')::date AND p.check_date = v_check))) THEN
+                    AND p.period_end = (v_new->>'period_end')::date AND p.check_date = v_check
+                    AND p.run_type = v_new->>'run_type'))) THEN
     v_keep_source := NULL;
   END IF;
 
@@ -880,7 +908,12 @@ BEGIN
     SELECT o.n, s.side, s.kinds || o.kind, s.amount + o.amount
     FROM sets s JOIN open_amounts o ON o.n > s.last_n AND o.side = s.side
   )
-  SELECT t.id, bank_txn_entry_day(t.transaction_date, v_timezone), t.description, abs(t.amount), t.amount > 0, x.kinds
+  -- The match check of a line is slow. OFFSET 0 sorts first, so the check stops at the limit.
+  SELECT c.id, bank_txn_entry_day((c.line).transaction_date, v_timezone), (c.line).description, abs((c.line).amount),
+         (c.line).amount > 0, c.kinds
+  FROM (
+  SELECT t.id, t AS line, x.kinds, x.kinds IS NULL AS has_no_kind, (x.kinds IS NOT NULL OR n.is_named) AS is_likely,
+         abs(t.transaction_date::date - v_row.check_date) AS distance
   FROM bank_transactions t
   CROSS JOIN LATERAL (SELECT COALESCE(concat_ws(' ', t.description, t.merchant_name) ~* v_words, false) AS is_named) n
   LEFT JOIN LATERAL (
@@ -902,9 +935,12 @@ BEGIN
              AND -t.amount <= (SELECT max(o.amount) FROM open_amounts o WHERE o.side = 1 AND o.kind IN ('net_pay', 'paper_checks'))
              AND t.amount < 0)
          -- The person looks for a line with a different name and a different amount.
-         OR (p_show_all AND t.transaction_date < v_row.check_date + 46 AND bank_feed_match(t) IS NULL))
-  ORDER BY (x.kinds IS NULL), abs(t.transaction_date::date - v_row.check_date), t.id
-  LIMIT CASE WHEN p_show_all THEN 200 ELSE 50 END;
+         OR (p_show_all AND t.transaction_date < v_row.check_date + 46))
+  ORDER BY has_no_kind, distance, t.id
+  OFFSET 0) c
+  WHERE NOT p_show_all OR c.is_likely OR bank_feed_match(c.line) IS NULL
+  ORDER BY c.has_no_kind, c.distance, c.id
+  LIMIT CASE WHEN p_show_all THEN 90 ELSE 50 END;
 END $$;
 
 -- ---------------------------------------------------------------------------
@@ -914,9 +950,11 @@ END $$;
 -- The payroll bank lines that a cost account holds. An older entry can move a line
 -- to a different account, so this uses the net amount of all the active entries.
 -- is_payment: the line pays a payroll. A fee or a contractor is a correct cost.
-CREATE OR REPLACE FUNCTION public.payroll_cost_lines(p_restaurant_id uuid)
+-- p_start and p_end keep the close check of one month away from the full history.
+DROP FUNCTION public.payroll_cost_lines(uuid);
+CREATE FUNCTION public.payroll_cost_lines(p_restaurant_id uuid, p_start date DEFAULT NULL, p_end date DEFAULT NULL)
 RETURNS TABLE (bank_transaction_id uuid, entry_date date, description text, amount numeric,
-               account_name text, line_kind text, is_payment boolean)
+               account_name text, line_kind text, is_payment boolean, is_fee boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
   SELECT x.id, x.entry_date, x.description, x.amount, x.account_name, x.line_kind,
          x.amount > 0 AND NOT x.is_fee AND (
@@ -928,7 +966,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
                    AND x.amount <= greatest(p.net_pay - payroll_paid_amount(p.id, 'net_pay'),
                                             p.taxes - payroll_paid_amount(p.id, 'taxes'),
                                             p.net_pay + p.taxes - payroll_paid_amount(p.id, 'net_pay')
-                                              - payroll_paid_amount(p.id, 'taxes')))))
+                                              - payroll_paid_amount(p.id, 'taxes'))))), x.is_fee
   FROM (
     SELECT t.id, min(e.entry_date) AS entry_date, t.description, a.account_name, a.account_subtype::text AS account_subtype,
            sum(l.debit_amount - l.credit_amount) AS amount,
@@ -942,6 +980,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $
     JOIN chart_of_accounts a ON a.id = l.account_id AND a.account_type IN ('expense', 'cogs')
     WHERE t.restaurant_id = p_restaurant_id
       AND concat_ws(' ', t.description, t.merchant_name) ~* named.pattern
+      -- The entry of a line has the day of the line. The caller compares the exact day.
+      AND (p_start IS NULL OR t.transaction_date >= p_start - 31) AND (p_end IS NULL OR t.transaction_date < p_end + 32)
       -- The fee part of a match is a correct cost.
       AND NOT EXISTS (SELECT 1 FROM payroll_active_matches m
                       WHERE m.bank_transaction_id = t.id AND m.kind = 'fees' AND m.account_id = a.id)
@@ -956,6 +996,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' 
 DECLARE
   v_timezone text;
   v_words    text;
+  v_names    text;
   v_estimate jsonb;
   v_items    text[];
   v_total    integer;
@@ -968,7 +1009,8 @@ DECLARE
   v_known    boolean;
 BEGIN
   SELECT timezone INTO v_timezone FROM restaurants WHERE id = p_restaurant_id;
-  SELECT string_agg(bank_pattern, '|') INTO v_words FROM payroll_bank_words(p_restaurant_id);
+  SELECT string_agg(bank_pattern, '|') FILTER (WHERE is_certain), string_agg(bank_pattern, '|') FILTER (WHERE NOT is_certain)
+    INTO v_words, v_names FROM payroll_bank_words(p_restaurant_id);
   SELECT count(*) INTO v_lost
   FROM payroll_imports p LEFT JOIN journal_entries e ON e.id = p.journal_entry_id
   WHERE p.restaurant_id = p_restaurant_id AND p.status = 'posted' AND p.check_date BETWEEN p_start AND p_end
@@ -978,7 +1020,8 @@ BEGIN
   WHERE t.restaurant_id = p_restaurant_id AND NOT t.is_categorized AND NOT t.is_transfer AND t.excluded_reason IS NULL
     AND t.transaction_date >= p_start - 1 AND t.transaction_date < p_end + 2
     AND bank_txn_entry_day(t.transaction_date, v_timezone) BETWEEN p_start AND p_end
-    AND concat_ws(' ', t.description, t.merchant_name) ~* v_words;
+    AND (concat_ws(' ', t.description, t.merchant_name) ~* v_words
+         OR (t.amount < 0 AND concat_ws(' ', t.description, t.merchant_name) ~* v_names));
   -- A bank line that pays a payroll that somebody undid.
   SELECT count(DISTINCT m.bank_transaction_id) INTO v_orphans
   FROM payroll_active_matches m JOIN payroll_imports p ON p.id = m.payroll_import_id
@@ -1006,7 +1049,7 @@ BEGIN
   -- The payroll has the cost. A payment in a cost account counts it two times.
   IF v_known THEN
     SELECT count(DISTINCT c.bank_transaction_id) INTO v_cost
-    FROM payroll_cost_lines(p_restaurant_id) c WHERE c.is_payment AND c.entry_date BETWEEN p_start AND p_end;
+    FROM payroll_cost_lines(p_restaurant_id, p_start, p_end) c WHERE c.is_payment AND c.entry_date BETWEEN p_start AND p_end;
   END IF;
   v_estimate := payroll_accrual_estimate(p_restaurant_id, p_end);
   v_accrual := CASE
@@ -1030,6 +1073,23 @@ BEGIN
          ELSE 'This restaurant has no payroll near this month.' END;
 END $$;
 
+-- The bank lines that pay a payroll and went to a cost account. A provider fee is a
+-- correct cost, so it is not in the list. The report changes nothing.
+CREATE OR REPLACE FUNCTION public.report_old_payroll_lines(p_restaurant_id uuid, p_limit integer DEFAULT 500)
+RETURNS TABLE (bank_transaction_id uuid, entry_date date, description text, amount numeric,
+               account_name text, line_kind text, total_count bigint, total_amount numeric)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+BEGIN
+  PERFORM payroll_assert_access(p_restaurant_id, 'view:transactions');
+  RETURN QUERY
+  SELECT c.bank_transaction_id, c.entry_date, c.description, c.amount, c.account_name, c.line_kind,
+         count(*) OVER (), sum(c.amount) OVER ()
+  FROM payroll_cost_lines(p_restaurant_id) c
+  WHERE NOT c.is_fee
+  ORDER BY c.entry_date DESC, c.bank_transaction_id
+  LIMIT least(greatest(p_limit, 1), 1000);
+END $$;
+
 -- ---------------------------------------------------------------------------
 -- 7. Grants of the new functions
 -- ---------------------------------------------------------------------------
@@ -1042,7 +1102,7 @@ BEGIN
            WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN (
              'get_payroll_imports', 'suggest_payroll_withdrawals', 'get_last_payroll_provider',
              'payroll_known_providers', 'payroll_provider_key', 'payroll_provider_label', 'payroll_bank_pattern',
-             'payroll_find_provider', 'payroll_source_id', 'payroll_row_of_source', 'payroll_bank_words')
+             'payroll_find_provider', 'payroll_has_employee_name', 'payroll_cost_lines', 'payroll_source_id', 'payroll_row_of_source', 'payroll_bank_words')
   LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f.signature);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f.signature);

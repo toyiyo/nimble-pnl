@@ -166,6 +166,9 @@ export function usePayrollWithdrawals(restaurantId: string | null, importId: str
     queryFn: () => callRpc<WithdrawalSuggestion[]>('suggest_payroll_withdrawals',
       { p_import_id: importId, ...(showAll ? { p_show_all: true } : {}) }),
     enabled: Boolean(restaurantId && importId),
+    // "Show all" keeps the short list on the screen until the full list arrives.
+    placeholderData: (previous: WithdrawalSuggestion[] | undefined, query) =>
+      (query?.queryKey[1] === restaurantId && query?.queryKey[3] === importId ? previous : undefined),
     ...QUERY_OPTIONS,
   });
 }

@@ -1,7 +1,7 @@
 -- Payroll from each provider. Design: docs/superpowers/specs/2026-12-31-payroll-any-provider-design.md.
 -- Invented data only.
 BEGIN;
-SELECT plan(93);
+SELECT plan(109);
 SET LOCAL role TO postgres;
 
 CREATE FUNCTION pg_temp.id(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('93000000-0000-0000-0000-00000000' || k)::uuid $$;
@@ -114,6 +114,28 @@ SELECT is(pg_temp.imp(pg_temp.pay('paychex', 2000, '2026-04-01') || '{"check_dat
 SELECT reverse_payroll_import(pg_temp.row_on('2026-04-21'), 'test');
 SELECT is(import_payroll(pg_temp.a1(), pg_temp.pay('adp', 2000, '2026-04-01') || '{"check_date":"2026-04-21"}', NULL, true)->>'similar_check_date', '2026-04-19', 'the preview warns about the same period under a different provider');
 
+-- a third payroll when a different provider has two with the same dates
+SELECT pg_temp.imp(pg_temp.pay('gusto', 500, '2026-09-01', '{"run_type":"off_cycle"}'));
+SELECT pg_temp.imp(pg_temp.pay('gusto', 900, '2026-09-01', '{"run_type":"off_cycle"}'), NULL, pg_temp.id('00f2'));
+SELECT is(pg_temp.imp(pg_temp.pay('adp', 950, '2026-09-01', '{"run_type":"off_cycle"}')) - 'changes', '{"action":"needs_choice","import_id":null,"revision":0}'::jsonb, 'nothing shows which of the two payrolls is the same, so there is no replace');
+SELECT is(pg_temp.imp(pg_temp.pay('adp', 900, '2026-09-01', '{"run_type":"off_cycle"}'))->>'import_id', pg_temp.id('00f2')::text, 'equal totals show which one');
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id = pg_temp.a1() AND check_date = '2026-09-19';
+
+-- a regular payroll and a bonus with one run number
+SELECT pg_temp.imp(pg_temp.pay('adp', 1000, '2026-10-01', '{"source_payroll_id":"1"}'));
+SELECT is(pg_temp.imp(pg_temp.pay('adp', 200, '2026-10-01', '{"source_payroll_id":"1","run_type":"bonus"}'))->>'action', 'posted', 'a bonus with the run number of a regular payroll is a new payroll');
+SELECT is(pg_temp.imp(pg_temp.pay('adp', 200, '2026-10-01', '{"source_payroll_id":"1","run_type":"bonus"}'))->>'action', 'unchanged', 'the bonus again changes nothing');
+SELECT is(pg_temp.imp(pg_temp.pay('adp', 1000, '2026-10-01', '{"source_payroll_id":"1"}'))->>'action', 'unchanged', 'the regular payroll again changes nothing');
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id = pg_temp.a1() AND check_date = '2026-10-19';
+
+-- an undone id, the wrong provider, the id again, and then a correction
+SELECT pg_temp.imp(pg_temp.pay('gusto', 700, '2026-11-01', '{"source_payroll_id":"93000000-0000-0000-0000-0000000000f7"}'));
+SELECT reverse_payroll_import(pg_temp.row_on('2026-11-19'), 'test');
+SELECT pg_temp.imp(pg_temp.pay('adp', 700, '2026-11-01'), NULL, pg_temp.id('00fa'));
+SELECT is(pg_temp.imp(pg_temp.pay('gusto', 700, '2026-11-01', '{"source_payroll_id":"93000000-0000-0000-0000-0000000000f7"}'), 1)->>'action', 'replaced', 'the user corrects the provider');
+SELECT is(pg_temp.imp(pg_temp.pay('gusto', 750, '2026-11-01', '{"source_payroll_id":"93000000-0000-0000-0000-0000000000f7"}'))->>'action', 'needs_confirm', 'a correction with the id finds the posted row');
+SELECT reverse_payroll_import(pg_temp.id('00fa'), 'test');
+
 -- an undone id, then a file, then the id again
 SELECT pg_temp.imp(pg_temp.pay('gusto', 500, '2026-08-01', '{"source_payroll_id":"93000000-0000-0000-0000-0000000000f8"}'));
 SELECT reverse_payroll_import(pg_temp.row_on('2026-08-19'), 'test');
@@ -136,12 +158,20 @@ FROM (VALUES
   ('other', '{"provider_name":["x"]}', 'a name that is not text is refused'),
   ('other', '{"provider_name":"Quill, Zelda"}', 'the name of an employee is refused'),
   ('other', '{"provider_name":"Blue 12345"}', 'a name with a long number is refused'),
+  ('other', '{"provider_name":"AB"}', 'a name that is too short for a safe search is refused'),
   ('adp', '{"source_payroll_id":"000-00-0000"}', 'a social security number is not an id'),
+  ('adp', '{"source_payroll_id":"000/00.0000"}', 'different marks do not hide a social security number'),
+  ('adp', '{"source_payroll_id":"000000000"}', 'nine digits are not an id'),
+  ('adp', '{"source_payroll_id":"zelda quill 2"}', 'an id with the name of an employee is refused'),
   ('adp', '{"source_payroll_id":"Zelda Quill"}', 'an id with no number is refused'),
   ('adp', '{"source_payroll_id":7}', 'an id that is not text is refused'),
   ('gusto', '{"source_payroll_id":"Week 10"}', 'a Gusto id must be a UUID')) x(p, m, t);
 SELECT is(payroll_bank_pattern('other', 'Payroll Service'), NULL, 'a name with only common words has no bank pattern');
-SELECT is(payroll_bank_pattern('other', 'A.B. Pay (West)'), '\ma[^[:alnum:]]+b[^[:alnum:]]+pay[^[:alnum:]]+west\M', 'a name cannot put a pattern into the search');
+SELECT is(payroll_bank_pattern('other', 'A.B. Pay (West)'), '\ma[^[:alnum:]]*b[^[:alnum:]]*pay[^[:alnum:]]*west\M', 'a name cannot put a pattern into the search');
+SELECT is(payroll_bank_pattern('other', 'Payroll Services Harbor'), NULL, 'common words in the first 16 characters give no pattern');
+SELECT is(payroll_bank_pattern('other', '---------------- Harbor'), NULL, 'a name with no word in the first 16 characters gives no pattern');
+SELECT ok('JOES PAYMASTERS TAX' ~* payroll_bank_pattern('other', 'Joe''s Paymasters') AND 'JOE''S PAYMASTERS TAX' ~* payroll_bank_pattern('other', 'Joe''s Paymasters'), 'an apostrophe does not hide a bank line');
+SELECT ok('AB CO 100' !~* payroll_bank_pattern('other', '100%_Pay'), 'the marks of a LIKE pattern have no effect');
 SELECT is((SELECT array_agg(k.provider ORDER BY k.provider) FROM payroll_known_providers() k WHERE t ~* k.bank_pattern), w, t)
 FROM (VALUES ('ADP TAX', array['adp']), ('ADP WAGE PAY', array['adp']), ('Toast Payroll TOAST PAYR', array['toast']),
              ('Toast Payroll Tax Collect', array['toast']), ('Patriot Software PAYROLLTAX', array['patriot']),
@@ -184,7 +214,9 @@ SELECT pg_temp.line('d031', '2026-04-20', 'PAYCHEX TPS TAXES', -60), pg_temp.lin
 SELECT post_bank_transaction_entry(pg_temp.id(k), jsonb_build_array(jsonb_build_object('account_id', pg_temp.id('ac04'), 'debit', 60))) FROM unnest(array['d031', 'd032']) k;
 UPDATE bank_transactions SET is_categorized = true WHERE id IN (pg_temp.id('d031'), pg_temp.id('d032'));
 SELECT ok(pg_temp.detail('2026-04-01') LIKE '%1 payroll bank lines in a cost account%', 'a tax line in a cost account counts two times, and the invoice does not');
-SELECT is((SELECT array_agg(description ORDER BY description) FROM report_old_payroll_lines(pg_temp.a1())), array['BLUE HARBOR PAYM FEE', 'PAYCHEX EIB INVOICE', 'PAYCHEX TPS TAXES'], 'the report finds the lines of each provider');
+SELECT is((SELECT array_agg(description ORDER BY description) FROM report_old_payroll_lines(pg_temp.a1())), array['PAYCHEX TPS TAXES'], 'the report finds the payment and not the two fee lines');
+SELECT pg_temp.line('d041', '2026-12-10', 'BLUE HARBOR PAYM CARD DEP', 500), pg_temp.line('d042', '2026-12-10', 'BLUE HARBOR PAYM DD', -500);
+SELECT ok(pg_temp.detail('2026-12-01') LIKE '%1 payroll bank lines with no match%', 'a deposit with a typed name is not a payroll line');
 SELECT ok(NOT EXISTS (SELECT 1 FROM payroll_bank_words(pg_temp.a1()) WHERE bank_pattern LIKE '%homebase%'), 'a name that sells other products is not in the search');
 SELECT pg_temp.imp(pg_temp.pay('homebase', 100, '2026-10-01'));
 SELECT ok(EXISTS (SELECT 1 FROM payroll_bank_words(pg_temp.a1()) WHERE bank_pattern LIKE '%homebase%'), 'it is in the search after the restaurant uses it');

@@ -3,8 +3,8 @@
  * has the same keys and names, and the words that find the provider in a bank line.
  */
 export const PAYROLL_PROVIDERS = [
-  { key: 'gusto', label: 'Gusto' },
   { key: 'adp', label: 'ADP' },
+  { key: 'gusto', label: 'Gusto' },
   { key: 'homebase', label: 'Homebase Payroll' },
   { key: 'onpay', label: 'OnPay' },
   { key: 'patriot', label: 'Patriot Software' },

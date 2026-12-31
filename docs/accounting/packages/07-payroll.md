@@ -70,7 +70,7 @@ Two adapters make the shape:
 
 | Adapter | Input | State |
 |---|---|---|
-| `payrollTotals.ts` | The payroll totals of each provider, with the names of its API. The user types them today. An API reader can use the same function later. | Relations checked by the other chat, only for payrolls with no benefits, deductions or reimbursements |
+| `payrollTotals.ts` | The payroll totals of each provider. The field names come from the API of Gusto. The user types them today. An API reader can use the same function later. | Relations checked by the other chat, only for payrolls with no benefits, deductions or reimbursements |
 | `payrollJournal.ts` | The payroll journal CSV of each provider | Column names not confirmed |
 
 `payrollTotals.ts` uses `wages = gross_pay - employee_paycheck_tips` and

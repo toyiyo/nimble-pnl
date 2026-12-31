@@ -173,9 +173,9 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit
             {hasOpenAmount && !showAll && (
               <Button variant="ghost" onClick={() => setShowAll(true)} className={GHOST_CLASS}>Show all bank lines near this date</Button>
             )}
-            {showAll && (
+            {showAll && Boolean(suggestions?.length) && (
               <p className="text-[13px] text-muted-foreground">
-                This list has each bank line near the check date with no other match. Use Split for a line with a different amount.
+                This list has up to 90 free bank lines, with the nearest dates first. Use Split for a line with a different amount.
               </p>
             )}
           </section>

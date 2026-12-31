@@ -80,8 +80,11 @@ const RUN_TYPES: Record<string, RunType> = {
   dismissal: 'termination',
   termination: 'termination',
 };
-/** "Total", "Grand Total:", "Kitchen Total" and "Totals for the company". */
-const TOTAL_ROW = /^totals?\b|\btotals?:?$/i;
+const TOTAL_ROW = /^(grand |payroll |company )?totals?:?$/i;
+/** "Kitchen Total" and "Totals for the company". A department can also have such a name. */
+const SUBTOTAL_ROW = /^totals?\b|\btotals?:?$/i;
+/** The net pay does not depend on these amounts, so the net pay check cannot find an error in them. */
+const NOT_IN_NET_PAY: readonly MoneyField[] = ['employer_taxes', 'employer_contributions', 'cash_tips'];
 const FIELDS = Object.keys(COLUMN_NAMES) as Field[];
 const NO_DEPARTMENT = 'No department';
 
@@ -189,6 +192,13 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
       if (words.length > 0) names.set(words.join(' '), words);
     }
   }
+  const isTotalRow = (row: string[]) => {
+    if (row.some((value) => TOTAL_ROW.test(value.trim()))) return true;
+    // A row with the name of an employee is not a subtotal.
+    const isEmployee = columns.employee.some((column) => row[column]?.trim() && !SUBTOTAL_ROW.test(row[column].trim()));
+    return !isEmployee && row.some((value) => SUBTOTAL_ROW.test(value.trim()));
+  };
+  const dataRows: string[][] = [];
   // `starts` has the file sum at the start of the file and after each total row.
   // A total row is the sum of all rows after one of these points.
   const fileTotals = emptyCents();
@@ -199,7 +209,7 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
     const row = rows[index];
     if (row.every((value) => value.trim() === '')) continue;
     const line = index + 1;
-    if (row.some((value) => TOTAL_ROW.test(value.trim()))) {
+    if (isTotalRow(row)) {
       endsWithTotal = true;
       const wrongFields = (start: Cents) => moneyFields.filter((field) =>
         columns[field].some((column) => (row[column] ?? '').trim() !== '')
@@ -219,6 +229,7 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
       errors.push(`Row ${line}: the row has more cells than the header.`);
       continue;
     }
+    dataRows.push(row);
     const rowErrors: string[] = [];
 
     const combined = cell(row, 'period').split(/\s+(?:-|–|to)\s+/);
@@ -273,22 +284,50 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
     payroll.departments.set(departmentKey, group);
   }
 
-  if (errors.length > 0) return fail(...new Set(errors));
+  for (const field of NOT_IN_NET_PAY) {
+    const sum = sumColumn(dataRows, columns[field]);
+    if (sum === undefined) continue;
+    const text = `The column "${header[sum]}" has the sum of the other columns for "${columnLabel(field)}". The amount can count two times.`;
+    // With two equal columns, nobody knows which one is the sum. They can be two real costs.
+    if (columns[field].length > 2) errors.push(`${text} Select "Not used" for it.`);
+    else warnings.push(text);
+  }
+  const unused = [...unknownWithAmount].map((column) =>
+    `The import does not use the column "${header[column]}". Check that it is not part of the pay.`);
+  if (errors.length > 0) {
+    // A column with no use can be the cause of the error.
+    warnings.push(...unused);
+    return fail(...new Set(errors));
+  }
   if (payrolls.size === 0) return fail('The file has no payroll rows.');
 
   if (!endsWithTotal) warnings.push('The file does not end with a total row. Check that the file is complete.');
-  for (const column of unknownWithAmount) {
-    warnings.push(`The import does not use the column "${header[column]}". Check that it is not part of the pay.`);
+  warnings.push(...unused);
+  // Without names, two checks of one person look like two persons. The server hides the pay of
+  // one person, so it gets no employee and posts one shared line.
+  const knowsEmployees = columns.employee.length > 0;
+  if (!knowsEmployees && hasColumn('department')) {
+    warnings.push('No column holds the employee names. The departments post under "Other departments". Change the columns to select it.');
   }
-  return { payrolls: [...payrolls.values()].map(toPayroll), errors, warnings, header, uses, missing };
+  return { payrolls: [...payrolls.values()].map((payroll) => toPayroll(payroll, knowsEmployees)), errors, warnings, header, uses, missing };
 }
 
-function toPayroll({ departments, ...payroll }: PayrollTotals): NormalizedPayroll {
+/** The column that has the sum of the other columns in each row, or undefined. */
+function sumColumn(rows: string[][], columns: number[]): number | undefined {
+  if (columns.length < 2) return undefined;
+  const amounts = rows.map((row) => columns.map((column) => toCents(row[column] ?? '') ?? 0));
+  if (amounts.every((cells) => cells.every((cents) => cents === 0))) return undefined;
+  const index = columns.findIndex((_, i) =>
+    amounts.every((cells) => 2 * cells[i] === cells.reduce((sum, cents) => sum + cents, 0)));
+  return columns[index];
+}
+
+function toPayroll({ departments, ...payroll }: PayrollTotals, knowsEmployees: boolean): NormalizedPayroll {
   const totals = emptyCents();
   for (const { cents } of departments.values()) for (const field of MONEY_FIELDS) totals[field] += cents[field];
   const split = [...departments.values()]
     .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .map(({ name, cents, employees }) => ({ department: name, employees: [...employees], ...toAmounts(cents) }));
+    .map(({ name, cents, employees }) => ({ department: name, employees: knowsEmployees ? [...employees] : [], ...toAmounts(cents) }));
   const isSplit = split.length > 1 || split[0].department !== NO_DEPARTMENT;
   return { ...payroll, totals: toAmounts(totals), departments: isSplit ? split : [] };
 }

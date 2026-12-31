@@ -1,0 +1,84 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { COLLABORATOR_ROUTES } from '@/App';
+import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
+import type { Role } from '@/lib/permissions/types';
+import { redactKpiSales, redactRecipeSales, SALES_HIDDEN_TOOL_HINT } from '../../supabase/functions/_shared/salesHidden';
+import {
+  getTools,
+  hasSalesViewCapability,
+  needsSalesView,
+  SALES_ONLY_TOOLS,
+  SALES_VIEW_CAPABILITIES,
+} from '../../supabase/functions/_shared/tools-registry';
+
+const client = (role: Role) => ({
+  rpc: vi.fn(async (_fn: string, args: { p_restaurant_id: string; p_capability: string }) => ({
+    data: (ROLE_CAPABILITIES[role] as readonly string[]).includes(args.p_capability), error: null,
+  })),
+});
+
+describe('hasSalesViewCapability', () => {
+  it.each([
+    ['owner', true], ['manager', true], ['operations_manager', true], ['chef', true],
+    ['collaborator_accountant', true], ['collaborator_operations_manager', true],
+    ['collaborator_inventory', false], ['collaborator_chef', false], ['staff', false], ['kiosk', false],
+  ] as const)('gives %s: %s', async (role, expected) => {
+    expect(await hasSalesViewCapability('r-1', client(role))).toBe(expected);
+  });
+
+  it('refuses when the check fails, and logs it', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await hasSalesViewCapability('r-1', { rpc: async () => ({ data: true, error: { message: 'down' } }) })).toBe(false);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it('asks for the capabilities of the two pages that show sales, for the restaurant of the call', async () => {
+    const supabase = client('collaborator_chef');
+    await hasSalesViewCapability('r-2', supabase);
+    expect(supabase.rpc.mock.calls.map(([, args]) => args)).toEqual(
+      SALES_VIEW_CAPABILITIES.map((p_capability) => ({ p_restaurant_id: 'r-2', p_capability })),
+    );
+  });
+
+  it('agrees with the app: a built-in collaborator with sales can open a sales page', () => {
+    for (const role of ['collaborator_accountant', 'collaborator_operations_manager', 'collaborator_inventory', 'collaborator_chef'] as const) {
+      const holds = SALES_VIEW_CAPABILITIES.some((c) => (ROLE_CAPABILITIES[role] as readonly string[]).includes(c));
+      const opens = ['/pos-sales', '/financial-statements'].some((path) => COLLABORATOR_ROUTES[role].allowed.includes(path));
+      expect(opens, role).toBe(holds);
+    }
+  });
+});
+
+describe('the tools that give only sales', () => {
+  it('are these three', () => {
+    expect([...SALES_ONLY_TOOLS].sort()).toEqual(['get_daily_sales_totals', 'get_hourly_sales', 'get_sales_summary']);
+    expect(needsSalesView('get_sales_summary')).toBe(true);
+    expect(needsSalesView('get_inventory_status')).toBe(false);
+  });
+
+  it.each(['get_kpis', 'get_recipe_analytics'])('%s tells the model about sales_hidden', (name) => {
+    expect(getTools('', 'owner').find((t) => t.name === name)?.description).toContain(SALES_HIDDEN_TOOL_HINT);
+  });
+});
+
+describe('redactKpiSales', () => {
+  it('keeps the costs in dollars and leaves out each value that gives the revenue', () => {
+    const result = redactKpiSales({
+      food_cost: 300, food_cost_percentage: 30, labor_cost: 250, labor_cost_percentage: 25, prime_cost: 550, prime_cost_percentage: 55,
+    });
+    expect(result).toEqual({ food_cost: 300, labor_cost: 250, prime_cost: 550 });
+  });
+
+  it('keeps labor out when the labor is hidden too', () => {
+    expect(redactKpiSales({ food_cost: 300, food_cost_percentage: 30 })).toEqual({ food_cost: 300 });
+  });
+});
+
+describe('redactRecipeSales', () => {
+  it('leaves out the total and the quantity, and keeps the price and the margin', () => {
+    const recipe = { id: 'x', name: 'Burger', selling_price: 10, margin: 70, total_sales: 500, total_quantity_sold: 50 };
+    expect(redactRecipeSales(recipe)).toEqual({ id: 'x', name: 'Burger', selling_price: 10, margin: 70 });
+  });
+});

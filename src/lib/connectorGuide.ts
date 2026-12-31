@@ -5,7 +5,6 @@ import type { Capability } from '@/lib/permissions/types';
  * the real decision. A role that can call a tool but gets no rows does not see the line.
  */
 export type ConnectorGate =
-  | { kind: 'all' }
   | { kind: 'roles'; roles: readonly string[] }
   | { kind: 'capability'; anyOf: readonly Capability[]; except?: readonly string[] };
 
@@ -17,14 +16,16 @@ export interface ConnectorToolGroup {
 }
 
 const OWNER_MANAGER: ConnectorGate = { kind: 'roles', roles: ['owner', 'manager'] };
+// The rule of hasSalesViewCapability (tools-registry.ts).
+const SEES_SALES: ConnectorGate = { kind: 'capability', anyOf: ['view:pos_sales', 'view:financial_statements'] };
 const EDIT_SCHEDULING: ConnectorGate = { kind: 'capability', anyOf: ['edit:scheduling'] };
 
 export const CONNECTOR_READS: readonly (ConnectorToolGroup & { question?: string })[] = [
   {
     text: 'Sales and the number of orders',
     question: 'How many orders did we have last week, and what was the average order?',
-    gate: { kind: 'all' },
-    tools: ['get_sales_summary', 'get_daily_sales_totals'],
+    gate: SEES_SALES,
+    tools: ['get_sales_summary', 'get_daily_sales_totals', 'get_hourly_sales'],
   },
   { text: 'The sales of each menu item', gate: { kind: 'capability', anyOf: ['view:pos_sales'] }, tools: ['get_item_sales'] },
   {
@@ -35,12 +36,12 @@ export const CONNECTOR_READS: readonly (ConnectorToolGroup & { question?: string
   },
   {
     text: 'Recipes and their cost',
-    question: 'Which recipes have the lowest margin?',
+    question: 'Which recipes cost the most to make?',
     gate: { kind: 'capability', anyOf: ['view:recipes'] },
     tools: ['get_recipe_analytics'],
   },
   {
-    text: 'Food cost. Labor cost and profit show only if you can see pay',
+    text: 'Food cost. Labor cost shows only if you can see pay, and profit only if you can also see sales',
     question: 'What was our food cost last month?',
     // canUseTool refuses get_kpis for this role.
     gate: { kind: 'capability', anyOf: ['view:inventory'], except: ['collaborator_operations_manager'] },
@@ -52,8 +53,8 @@ export const CONNECTOR_READS: readonly (ConnectorToolGroup & { question?: string
     gate: { kind: 'capability', anyOf: ['view:scheduling', 'view:payroll'] },
     tools: [
       'get_schedule_overview', 'get_scheduling_context', 'get_availability', 'find_coverage', 'get_labor_costs',
-      'get_hourly_sales', 'simulate_schedule_change', 'list_shift_templates', 'list_week_templates',
-      'get_week_template', 'list_shift_trades',
+      'simulate_schedule_change', 'list_shift_templates', 'list_week_templates', 'get_week_template',
+      'list_shift_trades',
     ],
   },
   {
@@ -123,7 +124,6 @@ export function forRole<T extends ConnectorToolGroup>(
 ): T[] {
   if (!role) return [];
   return groups.filter(({ gate }) => {
-    if (gate.kind === 'all') return true;
     if (gate.kind === 'roles') return gate.roles.includes(role);
     return !gate.except?.includes(role) && gate.anyOf.some(hasCapability);
   });

@@ -78,6 +78,17 @@ Every tool except `list_restaurants` requires `restaurant_id`. The schema lists
 it in `required`. A call without it fails, also for a user with one restaurant.
 No call falls back to a restaurant that the caller did not name.
 
+### Sales access
+
+A role gets sales from the connector only when it sees sales in the app: with
+`view:pos_sales` (POS Sales) or `view:financial_statements` (Profit & Loss).
+The check is `hasSalesViewCapability` in `tools-registry.ts`. It asks
+`user_has_capability`, so a custom role follows its own areas.
+
+- `get_sales_summary`, `get_daily_sales_totals`, and `get_hourly_sales` are refused (`SALES_ONLY_TOOLS`).
+- `get_kpis` leaves out the revenue, the profit, and each percent. `get_recipe_analytics` leaves out the sales total and the quantity. Both add `sales_hidden` (`_shared/salesHidden.ts`).
+- Add a new tool that gives only sales to `SALES_ONLY_TOOLS`.
+
 ### Order count
 
 - `order_count` is the number of distinct (`pos_system`, `external_order_id`) pairs of each day. The Sales Trends panel uses the same rule.

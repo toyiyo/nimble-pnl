@@ -34,7 +34,7 @@ import {
 import { minStaffFromCrew, recommendForSlots, recommendStaffForHour, type HourlySlotSales } from '../_shared/hourlyStaffing.ts';
 import { corsHeaders } from "../_shared/cors.ts";
 import { asPagedRows, fetchAllRows } from '../_shared/labor/fetchAllRows.ts';
-import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGatedTool, hasEditSchedulingCapability, hasPayRatesCapability, missingRequiredArgs, nonBooleanFlagArgs } from "../_shared/tools-registry.ts";
+import { canUseTool, requiredRoleFor, isCapabilityGatedTool, canUseCapabilityGatedTool, hasEditSchedulingCapability, hasPayRatesCapability, hasSalesViewCapability, missingRequiredArgs, needsSalesView, nonBooleanFlagArgs, SALES_VIEW_CAPABILITIES } from "../_shared/tools-registry.ts";
 import { isMcpOnlyTool, runScheduleWriteTool } from "../_shared/mcpScheduleWriteTools.ts";
 import { isWebTool, runWebTool, webToolGateDenial } from "../_shared/mcpWebTools.ts";
 import { MODELS } from "../_shared/model-router.ts";
@@ -62,8 +62,9 @@ import {
   redactPayrollSummary,
   redactTimePunchShifts,
 } from "../_shared/payHidden.ts";
-import { fetchNetSales, sumMonthlyFoodCost } from "../_shared/financialAggregates.ts";
-import { fetchDailySales, orderChange, type DailySalesDay } from "../_shared/dailySales.ts";
+import { fetchNetSales, sumMonthlyFoodCost, type NetSalesTotals } from "../_shared/financialAggregates.ts";
+import { fetchDailySales, orderChange, type DailySales, type DailySalesDay } from "../_shared/dailySales.ts";
+import { redactKpiSales, redactRecipeSales, salesHidden } from "../_shared/salesHidden.ts";
 import { addTransactionSegments, runSegmentIncomeStatementTool } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
 import { ACCOUNT_TYPES, CATEGORY_COLUMNS, filterCategories, isAccountType, normalizeAccountType, resolveCategoryRef, type CategoryRow } from "../_shared/categoryLookup.ts";
@@ -181,21 +182,29 @@ async function executeGetKpis(
   // front of an already-sequential fetch chain in a CPU-limited edge function.
   // ====== FETCH DATA FROM DATABASE ======
 
-  const [hasLaborCapability, hasPayRates, salesTotals, usageResult, dailySales] = await Promise.all([
+  // With no sales access, the sales are not read at all.
+  const salesP = hasSalesViewCapability(restaurantId, supabase).then((canSeeSales) =>
+    canSeeSales
+      ? Promise.all([
+          // Net sales for the period (gross - discounts - refunds), from the shared RPC.
+          fetchNetSales(supabase, restaurantId, startDateStr, endDateStr),
+          // The orders and the order lines of the period.
+          fetchDailySales(supabase, restaurantId, startDateStr, endDateStr),
+        ])
+      : null
+  );
+  const [hasLaborCapability, hasPayRates, sales, usageResult] = await Promise.all([
     hasSchedulingOrPayrollCapability(restaurantId, supabase),
     // employees_secure returns NULL pay without view:pay_rates, so labor would
     // compute as $0. Omit it instead (see _shared/payHidden.ts).
     hasPayRatesCapability(restaurantId, supabase),
-    // Net sales for the period (gross - discounts - refunds), from the shared RPC.
-    fetchNetSales(supabase, restaurantId, startDateStr, endDateStr),
+    salesP,
     // Fetch food costs (COGS) as a monthly-usage aggregate from the SQL side.
     supabase.rpc('get_inventory_usage_by_month', {
       p_restaurant_id: restaurantId,
       p_start_date: startDateStr,
       p_end_date: endDateStr,
     }),
-    // The orders and the order lines of the period.
-    fetchDailySales(supabase, restaurantId, startDateStr, endDateStr),
   ]);
 
   const { data: usageRows, error: usageError } = usageResult;
@@ -277,10 +286,12 @@ async function executeGetKpis(
 
   // Revenue now comes from the shared net-sales RPC (gross - discounts -
   // refunds), so cost/profitability/benchmarks are computed directly against
-  // salesTotals.net instead of going through calculatePeriodMetrics (which
-  // would need the raw sale rows this fetch replaced).
-  const rawCosts = calculateCostBreakdown([{ total_cost: totalCogs }], laborCostData, salesTotals.net);
-  const rawProfitability = calculateProfitability(salesTotals.net, rawCosts.prime_cost);
+  // the net sales instead of going through calculatePeriodMetrics (which
+  // would need the raw sale rows this fetch replaced). With no sales access the
+  // net is 0, and each value that uses it is left out below.
+  const netSales = sales?.[0].net ?? 0;
+  const rawCosts = calculateCostBreakdown([{ total_cost: totalCogs }], laborCostData, netSales);
+  const rawProfitability = calculateProfitability(netSales, rawCosts.prime_cost);
   const rawBenchmarks = calculateBenchmarks(rawCosts);
 
   // laborCostData is [] when !hasLaborAccess, so costs/profitability/
@@ -294,18 +305,24 @@ async function executeGetKpis(
     pickLaborOmittedReason({ hasPayRates, hasLaborCapability })
   );
 
-  const revenue = {
-    gross_revenue: salesTotals.gross,
-    discounts: salesTotals.discounts,
-    refunds: salesTotals.refunds,
-    net_revenue: salesTotals.net,
-    total_collected_at_pos: salesTotals.gross + salesTotals.salesTax + salesTotals.tips + salesTotals.otherLiabilities,
-    sales_tax: salesTotals.salesTax,
-    tips: salesTotals.tips,
-    other_liabilities: salesTotals.otherLiabilities,
-    order_count: dailySales.total_orders,
-    line_item_count: dailySales.total_line_items,
-  };
+  const salesFields = ([totals, daily]: [NetSalesTotals, DailySales]) => ({
+    revenue: {
+      gross_revenue: totals.gross,
+      discounts: totals.discounts,
+      refunds: totals.refunds,
+      net_revenue: totals.net,
+      total_collected_at_pos: totals.gross + totals.salesTax + totals.tips + totals.otherLiabilities,
+      sales_tax: totals.salesTax,
+      tips: totals.tips,
+      other_liabilities: totals.otherLiabilities,
+      order_count: daily.total_orders,
+      line_item_count: daily.total_line_items,
+    },
+    costs,
+    profitability,
+    liabilities: { sales_tax: totals.salesTax, tips: totals.tips, other_liabilities: totals.otherLiabilities },
+    benchmarks,
+  });
 
   return {
     ok: true,
@@ -314,12 +331,7 @@ async function executeGetKpis(
       start_date: startDateStr,
       end_date: endDateStr,
 
-      // All metrics from shared calculation module
-      revenue,
-      costs,
-      profitability,
-      liabilities: { sales_tax: salesTotals.salesTax, tips: salesTotals.tips, other_liabilities: salesTotals.otherLiabilities },
-      benchmarks,
+      ...(sales ? salesFields(sales) : { costs: redactKpiSales(costs), sales_hidden: salesHidden() }),
       labor_omitted: laborOmittedReason ? { reason: laborOmittedReason } : undefined,
       pay_hidden: hasPayRates ? undefined : payHidden(),
 
@@ -328,7 +340,9 @@ async function executeGetKpis(
       bank_transaction_count: transactionCount || 0,
     },
     evidence: [
-      { table: 'unified_sales', date: startDateStr, summary: `Sales data ${startDateStr} to ${endDateStr}` },
+      ...(sales
+        ? [{ table: 'unified_sales', date: startDateStr, summary: `Sales data ${startDateStr} to ${endDateStr}` }]
+        : []),
       { table: 'inventory_transactions', date: startDateStr, summary: `Food cost (usage) ${startDateStr} to ${endDateStr}` },
       // Omitted when !hasLaborAccess — time_punches was never fetched in that case.
       ...(hasLaborAccess
@@ -479,12 +493,14 @@ async function executeGetRecipeAnalytics(
   const { calculateRecipeProfitability, buildRecipeDeductions } = await import('../_shared/recipeAnalytics.ts');
 
   try {
+    // With no sales access, the order by sales would show the best sellers.
+    const canSeeSales = await hasSalesViewCapability(restaurantId, supabase);
     const summary = await calculateRecipeProfitability(supabase, {
       restaurantId,
       recipeId: recipe_id,
       daysBack: days_back,
       includeZeroSales: include_zero_sales,
-      sortBy: sort_by
+      sortBy: canSeeSales || sort_by !== 'sales' ? sort_by : 'margin'
     });
 
     // Limit to top 20 for AI responses. The ingredient fetch below runs
@@ -558,7 +574,7 @@ async function executeGetRecipeAnalytics(
     const recipesWithDeductions = topRecipes.map((recipe) => {
       const deduction = deductionsByRecipeId.get(recipe.id);
       return {
-        ...recipe,
+        ...(canSeeSales ? recipe : redactRecipeSales(recipe)),
         portion_cost: deduction?.portion_cost ?? null,
         loaded_cost: deduction?.loaded_cost ?? null,
         waste_cost: deduction?.waste_cost ?? null,
@@ -584,7 +600,8 @@ async function executeGetRecipeAnalytics(
           margin: summary.lowestMargin.margin,
           selling_price: summary.lowestMargin.selling_price
         } : null,
-        analysis_period_days: days_back
+        analysis_period_days: days_back,
+        sales_hidden: canSeeSales ? undefined : salesHidden()
       },
       evidence: [
         { table: 'recipes', summary: `Recipe profitability for ${summary.totalRecipes} recipes (${days_back} days back)` },
@@ -3566,6 +3583,16 @@ serve(async (req) => {
         message: `You don't have permission to use ${tool_name}.`,
         tool: tool_name,
         required_role: requiredRole,
+      });
+    }
+
+    // A second gate for the tools that give only sales, after the gate of the tool.
+    if (needsSalesView(tool_name) && !(await hasSalesViewCapability(restaurant_id, supabase))) {
+      return toolErrorResponse(403, {
+        code: 'TOOL_PERMISSION_DENIED',
+        message: `You don't have permission to use ${tool_name}. Your role cannot see sales.`,
+        tool: tool_name,
+        required_capability: SALES_VIEW_CAPABILITIES.join(' or '),
       });
     }
 

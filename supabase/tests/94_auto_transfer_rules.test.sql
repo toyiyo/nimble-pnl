@@ -1,7 +1,7 @@
 -- The rules of a clear bank transfer, one line pair for each rule. Invented data only.
 -- Design: docs/superpowers/specs/2026-12-31-auto-bank-transfers-design.md, sections 2 and 3.
 BEGIN;
-SELECT plan(69);
+SELECT plan(71);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('94000000-0000-0000-0000-000000000001', 'auto-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES
@@ -85,8 +85,11 @@ SELECT ok(NOT pg_temp.clear(105), 'an inflow account with no link waits for a pe
 SELECT pg_temp.line('1071', 'c4', -107); SELECT pg_temp.line('1072', 'c2', 107);
 SELECT ok(NOT pg_temp.clear(107), 'an outflow account with no link waits for a person');
 SELECT pg_temp.pair(108); UPDATE chart_of_accounts SET is_active = false WHERE id = pg_temp.id('ac02');
-SELECT ok(NOT pg_temp.clear(108), 'an account that is not active waits for a person');
-UPDATE chart_of_accounts SET is_active = true WHERE id = pg_temp.id('ac02');
+SELECT ok(NOT pg_temp.clear(108), 'an inflow account that is not active waits for a person');
+UPDATE chart_of_accounts SET is_active = (id <> pg_temp.id('ac01')) WHERE id IN (pg_temp.id('ac01'), pg_temp.id('ac02'));
+SELECT ok(NOT pg_temp.clear(108), 'an outflow account that is not active waits for a person');
+UPDATE chart_of_accounts SET is_active = true WHERE id = pg_temp.id('ac01');
+SELECT ok(pg_temp.clear(108), 'with two active accounts the pair is clear');
 SELECT pg_temp.line('1061', 'c1', -106); SELECT pg_temp.line('1062', 'c9', 106, p_restaurant => 'b1');
 SELECT ok(NOT pg_temp.clear(106), 'a line of a different restaurant is not the other side');
 SELECT is((SELECT count(*)::int FROM clear_bank_transfers(pg_temp.id('b1'), 'on')), 0, 'the other restaurant has no pair');

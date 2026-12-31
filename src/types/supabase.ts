@@ -14548,6 +14548,7 @@ export type Database = {
       accept_bank_feed_change: {
         Args: {
           p_bank_transaction_id: string
+          p_copy_id?: string
           p_new_amount: number
           p_new_status: string
           p_split_key?: string
@@ -14841,7 +14842,12 @@ export type Database = {
         Returns: Json
       }
       bank_feed_apply_line: {
-        Args: { p_line_id: string; p_mode: string; p_stripe: Json }
+        Args: {
+          p_copy_id?: string
+          p_line_id: string
+          p_mode: string
+          p_stripe: Json
+        }
         Returns: string
       }
       bank_feed_assert_review: {
@@ -14859,8 +14865,21 @@ export type Database = {
         }
         Returns: {
           can_accept: boolean
+          copy_id: string
           detail: string
           reason: string
+        }[]
+      }
+      bank_feed_copies: {
+        Args: {
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: {
+          copy_id: string
+          description: string
+          entry_date: string
+          unclear: boolean
+          usable: boolean
         }[]
       }
       bank_feed_facts: { Args: { p_stripe: Json }; Returns: Json }
@@ -14875,12 +14894,31 @@ export type Database = {
         }
         Returns: undefined
       }
+      bank_feed_is_copy_reason: { Args: { p_reason: string }; Returns: boolean }
+      bank_feed_lock: {
+        Args: { p_canceled_ids: string[]; p_ids: string[] }
+        Returns: string[]
+      }
+      bank_feed_match: {
+        Args: {
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: string
+      }
+      bank_feed_newest: {
+        Args: {
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: Json
+      }
       bank_feed_repair_rows: {
         Args: { p_restaurant_id: string }
         Returns: {
           amount: number
           bank_name: string
           bank_transaction_id: string
+          copy_date: string
+          copy_description: string
           description: string
           entry_date: string
           new_amount: number
@@ -14891,6 +14929,23 @@ export type Database = {
           row_key: string
         }[]
       }
+      bank_feed_same_amount: {
+        Args: {
+          p_line: Database["public"]["Tables"]["bank_transactions"]["Row"]
+        }
+        Returns: {
+          connected_bank_id: string
+          day: string
+          description: string
+          excluded_reason: string
+          id: string
+          is_void: boolean
+        }[]
+      }
+      bank_feed_split_key: {
+        Args: { p_bank_transaction_id: string }
+        Returns: string
+      }
       bank_feed_step: {
         Args: {
           p_amount: number
@@ -14898,6 +14953,15 @@ export type Database = {
           p_status: Database["public"]["Enums"]["transaction_status_enum"]
         }
         Returns: string
+      }
+      bank_feed_swap: {
+        Args: {
+          p_copy_id: string
+          p_line_id: string
+          p_source: string
+          p_stripe: Json
+        }
+        Returns: undefined
       }
       bank_feed_void_reason: { Args: never; Returns: string }
       bank_ledger_account_type: {

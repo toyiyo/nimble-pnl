@@ -61,18 +61,30 @@ Once a transaction is categorized it appears on the **Categorized** tab. You can
 
 ## Changes from the bank
 
-A bank can change a transaction after it shows as pending. The final amount can be different, or the bank can cancel it. The sync applies these changes for you:
+A bank can change a transaction after it shows as pending. The final amount can be different, or the bank can cancel it.
 
-- A new amount replaces the old amount. The category stays, and your books use the new amount.
-- A canceled transaction goes to the **Excluded** tab and leaves your books. You cannot undo this exclude.
+- **A new amount:** the sync replaces the old amount. The category stays, and your books use the new amount.
+- **A canceled transaction with a good copy:** some banks send one payment two times, and then cancel one copy. If the canceled copy is in your books, the good copy takes its place. The category, the split and each match stay. Your totals do not change.
+- **A canceled transaction with no good copy:** it stays in your books until you decide.
 
-Some transactions need your decision first, for example a split, a transfer, a reconciled transaction, or a transaction in a closed month. They show under **Changes from the bank** in the **For Review** tab:
+Transactions that need your decision show under **Changes from the bank** in the **For Review** tab. Examples are a canceled transaction, a split, a transfer, a reconciled transaction, or a transaction in a closed month.
 
 1. Read the change and the next step on the row.
 2. If the row tells you to undo something first, do that step.
-3. Click **Accept** to use the values of the bank, or **Keep as is** to keep the transaction. For a split with a new amount, **Accept** deletes the split, and you split the new amount again. For a canceled split, **Accept** excludes the full transaction.
+3. For a new amount, click **Accept** to use the amount of the bank, or **Keep as is**. For a split, **Accept** deletes the split, and you split the new amount again.
+4. For a canceled transaction, look at your bank statement:
+   - If the row shows one or more copies, click **Use this copy** on the correct one.
+   - If there is no copy and the payment is on the statement, click **Keep it**.
+   - You cannot undo the next step. If there is no copy and the payment is not on the statement, click **Take it out**.
 
-If older transactions differ from the bank, the owner sees a **Check** button in the same tab. It opens a report. Nothing changes until the owner confirms the report.
+If older transactions differ from the bank, the owner sees a **Check** button in the same tab. It opens a report with these groups. Nothing changes until the owner confirms the report.
+
+| Group | What occurs |
+|---|---|
+| **Swap to the good copy** | The good copy takes the place of the canceled copy. Your totals do not change. |
+| **Get a new amount** | Your books get the new amount of the bank. |
+| **Needs your decision** | Nothing changes now. You decide each one under **Changes from the bank**. |
+| **Status only** | We save the values of the bank. Your books do not change. |
 
 ## Auto-categorize all uncategorized transactions with AI
 
@@ -217,7 +229,7 @@ When you disconnect, EasyShiftHQ asks whether you want to keep or delete the exi
 A transaction is in **Excluded** for one of these reasons:
 
 - It is a transfer between your own accounts.
-- Your bank canceled it.
+- Your bank canceled it, and you took it out, or a good copy took its place.
 - A user excluded it from your profit and loss.
 
 You can review the excluded transactions there at any time.

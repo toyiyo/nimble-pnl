@@ -8,7 +8,8 @@ import { runRepairParts, type RepairPart } from '@/lib/runRepairParts';
 
 export type BankFeedReason =
   | 'closed_period' | 'reconciled' | 'transfer' | 'expense_match' | 'payroll' | 'loan' | 'asset'
-  | 'deposit' | 'split' | 'entry_differs' | 'not_posted' | 'returned';
+  | 'deposit' | 'split' | 'entry_differs' | 'not_posted' | 'returned'
+  | 'no_copy' | 'other_line' | 'copy_ready' | 'copy_choice' | 'copy_in_use';
 
 export interface BankFeedChange {
   bank_transaction_id: string;
@@ -21,18 +22,20 @@ export interface BankFeedChange {
   step: 'void' | 'amount' | 'returned';
   /** null: nothing stops the change now. */
   reason: BankFeedReason | null;
-  /** The month, the state of the reconciliation, or an error text. */
+  /** The month, the state of the reconciliation, the date and text of the other line, or an error text. */
   detail: string | null;
   can_accept: boolean;
   /** The version of the split that the user sees. null: no split. */
   split_key: string | null;
+  /** The good copies that can take the place of a canceled line. */
+  copies: Array<{ id: string; entry_date: string; description: string }>;
 }
 
 export interface BankFeedRepairPreview {
   token: string;
   total: number;
+  swap_count: number;
   amount_count: number;
-  void_count: number;
   status_count: number;
   review_count: number;
   rows: Array<{
@@ -42,7 +45,10 @@ export interface BankFeedRepairPreview {
     bank_name: string;
     amount: number;
     new_amount: number;
-    result: 'amount' | 'void' | 'facts' | 'review';
+    result: 'swap' | 'amount' | 'facts' | 'review';
+    /** The good copy of a swap. */
+    copy_date: string | null;
+    copy_description: string | null;
   }>;
 }
 
@@ -107,17 +113,20 @@ export function useBankFeedMutations() {
   const refreshList = () => void queryClient.invalidateQueries({ queryKey: ['bank-feed-changes'] });
 
   const accept = useMutation({
-    mutationFn: async (change: BankFeedChange) => {
+    mutationFn: async ({ change, copyId }: { change: BankFeedChange; copyId?: string }) => {
       const { data, error } = await supabase.rpc('accept_bank_feed_change', {
         ...seenChange(change),
         // The user confirms the end of this split in a dialog. A later split needs a new confirm.
         p_split_key: change.split_key ?? undefined,
+        p_copy_id: copyId,
       });
       if (error) throw error;
       return data as { action: string; needs_category: boolean };
     },
     onSuccess: ({ action, needs_category }) => {
-      if (needs_category) {
+      if (action === 'swapped') {
+        toast.success('The good copy is in your books now', { description: 'Your totals did not change.' });
+      } else if (needs_category) {
         toast.info('The transaction has the bank values', { description: 'It is in the review list. Give it a category.' });
       } else {
         toast.success(action === 'excluded' ? 'The transaction is out of your books' : 'The transaction has the bank values');

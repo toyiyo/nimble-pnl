@@ -6,7 +6,7 @@ import { ROLE_CAPABILITIES } from '@/lib/permissions/definitions';
 import type { Capability, Role } from '@/lib/permissions/types';
 import { buildMcpTools } from '../../supabase/functions/_shared/mcpHandler';
 import { WEB_TOOL_GATES } from '../../supabase/functions/_shared/mcpWebToolDefs';
-import { canUseTool, isCapabilityGatedTool, WRITE_TOOLS } from '../../supabase/functions/_shared/tools-registry';
+import { canUseTool, isCapabilityGatedTool, SALES_ONLY_TOOLS, SALES_VIEW_CAPABILITIES, WRITE_TOOLS } from '../../supabase/functions/_shared/tools-registry';
 
 const textsFor = (groups: typeof CONNECTOR_WRITES, role: Role) =>
   forRole(groups, role, (c: Capability) => ROLE_CAPABILITIES[role].includes(c)).map((g) => g.text);
@@ -33,6 +33,12 @@ describe('the lists on the page and the connector', () => {
   it('has view:scheduling or view:payroll for the schedule reads', () => {
     expect(CONNECTOR_READS.find((g) => g.tools.includes('get_labor_costs'))?.gate).toEqual({ kind: 'capability', anyOf: ['view:scheduling', 'view:payroll'] });
     expect(isCapabilityGatedTool('get_labor_costs') && isCapabilityGatedTool('get_schedule_overview')).toBe(true);
+  });
+
+  it('has the sales gate of the server for the tools that give only sales', () => {
+    for (const name of SALES_ONLY_TOOLS) {
+      expect(CONNECTOR_READS.find((g) => g.tools.includes(name))?.gate, name).toEqual({ kind: 'capability', anyOf: [...SALES_VIEW_CAPABILITIES] });
+    }
   });
 
   it('has the gate of the connector for each web tool', () => {
@@ -84,6 +90,11 @@ describe('forRole', () => {
     expect(textsFor(CONNECTOR_WRITES, 'collaborator_chef')).toEqual([]);
     expect(textsFor(CONNECTOR_READS, 'collaborator_chef').join()).not.toMatch(/Profit and loss|Schedules|Employees/);
   });
+
+  it.each([['chef', true], ['collaborator_accountant', true], ['collaborator_inventory', false], ['collaborator_chef', false]] as const)(
+    'shows the sales line to %s: %s', (role, shows) => {
+      expect(textsFor(CONNECTOR_READS, role).includes('Sales and the number of orders')).toBe(shows);
+    });
 
   it('shows no stock, recipe or food cost line to an accountant, because the table rules give no rows', () => {
     expect(textsFor(CONNECTOR_READS, 'collaborator_accountant').join()).not.toMatch(/Stock|Recipes|Food cost|menu item/);

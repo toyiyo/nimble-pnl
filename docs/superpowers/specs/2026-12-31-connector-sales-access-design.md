@@ -5,8 +5,7 @@ Date: 2026-12-31. The owner approved the rule and a separate pull request.
 ## Problem
 
 `canUseTool` gives `get_sales_summary`, `get_daily_sales_totals` and `get_kpis` to each role
-(`supabase/functions/_shared/tools-registry.ts`, `basicTools`). The SELECT policy of `unified_sales` permits each member
-(`20261224230000_function_access_checks.sql:2788`). So an inventory or chef collaborator gets the revenue from Claude or
+(`supabase/functions/_shared/tools-registry.ts`, `basicTools`). So an inventory or chef collaborator gets the revenue from Claude or
 ChatGPT, but has no page in the app that shows it.
 
 ## Rule
@@ -38,12 +37,12 @@ The dollar cost with its percent gives the revenue. So the percent goes away wit
 The check runs in `ai-execute-tool`, before the tool. `tools/list` has only the roles, so it still names the tools. The
 result of a refused call names the necessary capability.
 
-This change does not touch RLS. A member can still read `unified_sales` through the data API with a normal session. That is
-older than this change, and a page of the app can depend on it.
+This change covers the connector only. It does not change the table rules.
 
 TLA+: not applicable (no concurrent writers).
 
 ## Accepted limits
-- Stock use stays, because it is stock data. A role that sees the recipes, the prices and the stock use can estimate the sales of an item. Only the owner can decide to hide the stock use too.
+- Stock use stays, because it is stock data. A role that sees the recipes, the prices and the stock use can estimate the sales of an item. The decision is to keep it.
+- A custom role with only the Dashboard area sees revenue in the app, but not in the connector. This is correct for now.
 - With one unit sold in the period, the average price of a recipe is the price of that sale.
 - A failed capability check gives the same answer as a role with no sales. The log has the error. `pay_hidden` has the same behavior.

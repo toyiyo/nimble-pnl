@@ -1,5 +1,5 @@
 /**
- * The response of the public `punch-reminders-health` endpoint.
+ * The response of the public `punch-reminders-health` and `auto-bank-transfers-health` endpoints.
  * Design: docs/superpowers/specs/2026-12-24-punch-reminders-design.md, 6.3.
  *
  * The body is `{"ok": boolean}` only: no counts, ids, names or error text.

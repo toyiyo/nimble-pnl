@@ -1,7 +1,7 @@
 -- The rules of a clear bank transfer, one line pair for each rule. Invented data only.
 -- Design: docs/superpowers/specs/2026-12-31-auto-bank-transfers-design.md, sections 2 and 3.
 BEGIN;
-SELECT plan(65);
+SELECT plan(66);
 SET LOCAL role TO postgres;
 INSERT INTO auth.users (id, email) VALUES ('94000000-0000-0000-0000-000000000001', 'auto-owner@example.com');
 INSERT INTO restaurants (id, name, timezone) VALUES
@@ -81,7 +81,9 @@ SELECT ok(NOT pg_temp.clear(103), 'a different currency is not a transfer');
 SELECT pg_temp.line('1041', 'c1', -104); SELECT pg_temp.line('1042', 'c1', 104);
 SELECT ok(NOT pg_temp.clear(104), 'two lines of one account are not a transfer');
 SELECT pg_temp.line('1051', 'c1', -105); SELECT pg_temp.line('1052', 'c4', 105);
-SELECT ok(NOT pg_temp.clear(105), 'a bank account with no link waits for a person');
+SELECT ok(NOT pg_temp.clear(105), 'an inflow account with no link waits for a person');
+SELECT pg_temp.line('1071', 'c4', -107); SELECT pg_temp.line('1072', 'c2', 107);
+SELECT ok(NOT pg_temp.clear(107), 'an outflow account with no link waits for a person');
 SELECT pg_temp.line('1061', 'c1', -106); SELECT pg_temp.line('1062', 'c9', 106, p_restaurant => 'b1');
 SELECT ok(NOT pg_temp.clear(106), 'a line of a different restaurant is not the other side');
 SELECT is((SELECT count(*)::int FROM clear_bank_transfers(pg_temp.id('b1'), 'on')), 0, 'the other restaurant has no pair');

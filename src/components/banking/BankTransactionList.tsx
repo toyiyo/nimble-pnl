@@ -10,7 +10,7 @@ import { TransactionTableSkeleton } from "./TransactionSkeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChartAccount } from "@/hooks/useChartOfAccounts";
 import { useAcceptProposal, useUndoAutomation } from "@/hooks/useBankProposals";
-import { canAccept, postedLabel, proposalTitle } from "@/lib/bankProposals";
+import { canAccept, isAutoTransfer, postedLabel, proposalTitle } from "@/lib/bankProposals";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useDateFormat } from "@/hooks/useDateFormat";
@@ -117,7 +117,7 @@ export function BankTransactionList({
   const undoAutomation = useUndoAutomation();
   const deleteTransaction = useDeleteTransaction();
   const { confirmMatch } = usePendingOutflowMutations();
-  const { mutate: undoTransfer } = useBankTransferMutations().undo;
+  const { mutate: undoTransfer, isPending: isUndoingTransfer } = useBankTransferMutations().undo;
   const { mutate: undoExclude } = useBankReviewMutations().undoExclude;
   // Match suggestions show only on the For Review tab. The other tabs
   // never read these values, so they skip both queries (the match RPC
@@ -169,6 +169,7 @@ export function BankTransactionList({
         currentCategoryName: currentCategory?.account_name,
         hasSuggestion: canAccept(proposal),
         postedLabel: postedLabel(proposal),
+        isAutoTransfer: isAutoTransfer(proposal),
         linkedInfo: computeLinkedInfo(txn),
         pendingOutflowMatch: matchedOutflow
           ? {
@@ -356,6 +357,7 @@ export function BankTransactionList({
                       // would race on that outflow.
                       confirmMatch.isPending
                     }
+                    isUndoingTransfer={isUndoingTransfer}
                     onSelectionToggle={handleSelectionToggle}
                     onQuickAccept={handleQuickAccept}
                     onUndo={handleUndo}

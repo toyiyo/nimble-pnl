@@ -1,0 +1,23 @@
+{
+  "apiVersion": "syntheticmonitoring.ext.grafana.app/v1alpha1",
+  "kind": "Check",
+  "metadata": {
+    "name": "auto-bank-transfers-health"
+  },
+  "spec": {
+    "job": "auto-bank-transfers-health",
+    "target": "https://ncdujvdgqtaunuyigflp.supabase.co/functions/v1/auto-bank-transfers-health",
+    "enabled": true,
+    "frequency": 300000,
+    "timeout": 10000,
+    "probes": ["NorthVirginia"],
+    "basicMetricsOnly": true,
+    "alertSensitivity": "none",
+    "settings": {
+      "http": {
+        "method": "GET",
+        "validStatusCodes": [200]
+      }
+    }
+  }
+}

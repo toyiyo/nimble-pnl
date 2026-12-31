@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
-import { createGateReportResponder, SEND_SECRETS } from '../../supabase/functions/_shared/factoryGateReport';
+import { createGateReportResponder, FEATURES, SEND_SECRETS } from '../../supabase/functions/_shared/factoryGateReport';
 
 // The report endpoint gives gate counts of production to a session with no
 // database access. It must give counts, times and one restaurant id only.
@@ -141,7 +141,7 @@ describe('factory gate report: output', () => {
   it('reads all restaurants in mode record for the step record', async () => {
     const { respond, fetchCounts } = setup();
     await respond(request(RECORD));
-    expect(fetchCounts).toHaveBeenCalledWith({
+    expect(fetchCounts).toHaveBeenCalledWith('punch_reminders', {
       p_window_start: RECORD.window_start,
       p_window_end: RECORD.window_end,
       p_restaurant_id: null,
@@ -153,14 +153,14 @@ describe('factory gate report: output', () => {
     const { respond, fetchCounts, fetchModeRows } = setup();
     const response = await respond(request({ ...RECORD, step: 'all' }));
     expect(response.status).toBe(200);
-    expect(fetchCounts).toHaveBeenCalledWith(expect.objectContaining({ p_restaurant_id: null, p_mode: 'on' }));
-    expect(fetchModeRows).toHaveBeenCalledWith(null);
+    expect(fetchCounts).toHaveBeenCalledWith('punch_reminders', expect.objectContaining({ p_restaurant_id: null, p_mode: 'on' }));
+    expect(fetchModeRows).toHaveBeenCalledWith('punch_reminders', null);
   });
 
   it.each(['demo', 'first'])('reads one restaurant in mode on for the step %s', async (step) => {
     const { respond, fetchCounts } = setup();
     await respond(request({ ...ON, step }));
-    expect(fetchCounts).toHaveBeenCalledWith(expect.objectContaining({ p_restaurant_id: DEMO, p_mode: 'on' }));
+    expect(fetchCounts).toHaveBeenCalledWith('punch_reminders', expect.objectContaining({ p_restaurant_id: DEMO, p_mode: 'on' }));
   });
 
   it('gives the counts and mode_since only', async () => {
@@ -206,6 +206,35 @@ describe('factory gate report: output', () => {
     expect(await response.json()).toEqual({ error: 'report_failed' });
     expect(log).toHaveBeenCalled();
     log.mockRestore();
+  });
+});
+
+describe('factory gate report: the feature', () => {
+  it('reads the counts and the mode of the feature in the request', async () => {
+    const { respond, fetchCounts, fetchModeRows } = setup();
+    const response = await respond(request({ ...RECORD, feature: 'auto_bank_transfers' }));
+    expect(response.status).toBe(200);
+    expect(fetchCounts).toHaveBeenCalledWith('auto_bank_transfers', expect.objectContaining({ p_mode: 'record' }));
+    expect(fetchModeRows).toHaveBeenCalledWith('auto_bank_transfers', null);
+    expect(FEATURES.auto_bank_transfers.rpc).toBe('auto_bank_transfers_gate_report');
+  });
+
+  it.each(['', 'toString', '__proto__', 'x'])('refuses the feature "%s"', async (feature) => {
+    const { respond, fetchCounts } = setup();
+    const response = await respond(request({ ...RECORD, feature }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'invalid_feature' });
+    expect(fetchCounts).not.toHaveBeenCalled();
+  });
+
+  it('does not ask for an email secret for a feature that sends nothing', async () => {
+    const env: Record<string, string> = { SUPABASE_URL: 'x', SUPABASE_SERVICE_ROLE_KEY: 'x' };
+    const respond = createGateReportResponder({
+      secret: SECRET, fetchCounts: async () => counts, fetchModeRows: async () => [], readEnv: (name) => env[name],
+    });
+    const secretsOk = async (feature: string) => (await (await respond(request({ ...RECORD, feature }))).json()).secrets_ok;
+    expect(await secretsOk('auto_bank_transfers')).toBe(true);
+    expect(await secretsOk('punch_reminders')).toBe(false);
   });
 });
 
@@ -266,6 +295,6 @@ describe('factory gate report: the round trip of mode_since', () => {
     const windowEnd = new Date(Date.parse(since) + 86_400_000).toISOString();
     const response = await second.respond(request({ step: 'record', window_start: since, window_end: windowEnd }));
     expect(response.status).toBe(200);
-    expect(second.fetchCounts).toHaveBeenCalledWith(expect.objectContaining({ p_window_start: since }));
+    expect(second.fetchCounts).toHaveBeenCalledWith('punch_reminders', expect.objectContaining({ p_window_start: since }));
   });
 });

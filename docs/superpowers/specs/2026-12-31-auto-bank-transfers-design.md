@@ -32,14 +32,17 @@ A pair is clear when all of these are true:
 |---|---|
 | 1 | The amounts are opposite, the currency is the same, and the local day is the same (`days_apart = 0`). |
 | 2 | No other open line fits one of the two lines within 5 days (`other_choices = 0`). |
-| 3 | No other line that names a transfer fits, also when it has a category or waits for its other side. A line in a complete pair does not count. |
+| 3 | No other line that names a transfer fits, also when it has a category or waits for its other side. A line in a complete pair does not count, and rule 12 is the exception. |
 | 4 | Both bank rows have a link to a ledger account, and the two accounts are different. |
 | 5 | The bank text of both lines names a transfer (section 3). |
 | 6 | Both lines are `posted`, in the column and in the Stripe copy. No change of the bank waits for a person. |
 | 7 | No line has a category, a split, an entry, a match (expense, payroll, loan, asset, deposit), a reconciliation mark or an exclude. No line waits for a card deposit. |
 | 8 | The outflow has no open expense that fits exactly. Such an expense is a second possible match. |
 | 9 | The day is not in a closed month. |
-| 10 | No line has `automation_hold`, and the job has no earlier record of this pair in this mode. |
+| 10 | No line has `automation_hold` or a transfer entry, also a reversed one. The job has no earlier record of this pair in this mode. |
+| 11 | Each connected bank had a sync after the two lines came. After 12 hours the pair does not wait more. |
+| 12 | No second line of the same account, amount and day exists. Some banks send two copies of one payment, and a copy can come after the record. |
+| 13 | No recorded transfer waits for one of the two lines (`find_waiting_transfer`). |
 
 ## 3. The text rule
 
@@ -64,12 +67,14 @@ restaurant, so the locks are short. It stops after 60 seconds. The restaurant wi
 2. Read the mode and the setting after the lock. If the mode is `off` or the setting is off, record nothing.
 3. Find the clear pairs. Take 20 at most, the oldest first.
 4. Lock the rows of all these pairs in id order, with `SKIP LOCKED`. A row that a different writer holds waits for the next run.
-5. Find the clear pairs again. Use only the pairs that are still clear and have both locks.
-6. For each pair, in its own block: add one row in `auto_bank_transfers`. In the mode `on`, also add one posted proposal for
+5. In the mode `on`, take the shared period lock, then lock the bank accounts of the batch in id order. Without this, two pairs of one
+   batch can deadlock with a different post.
+6. Find the clear pairs again. Use only the pairs that are still clear and have both locks.
+7. For each pair, in its own block: add one row in `auto_bank_transfers`. In the mode `on`, also add one posted proposal for
    each line, and call `accept_bank_transfer(..., 'rule')`. An error rolls back this pair only.
-7. Write the result of the run in `auto_bank_transfer_runs`.
+8. Write the result of the run in `auto_bank_transfer_runs`.
 
-In the mode `record`, step 6 writes the row only.
+In the mode `record`, step 7 writes the row only.
 
 **Why cron and not the sync.** The sync and the file import both bring bank lines. One cron job reads the result of both. It also finds a pair whose second bank synced later. The sync function does not change.
 
@@ -80,7 +85,8 @@ only when the request has no user. A client can thus not use this label.
 
 ### Lock order
 
-The transfer lock, all bank rows in id order, the period, the reference, the entry, the accounts. This is the order of the package.
+The transfer lock, all bank rows in id order, the period, the accounts of the batch in id order, then the kernel. No other writer waits for a
+bank row or for the transfer lock while it holds an account.
 
 ## 5. Tables
 
@@ -96,19 +102,20 @@ Thus after its commit no run records one more pair.
 
 ## 6. Undo
 
-Both undo functions work: `undo_bank_transfer` and `undo_bank_automation`. Each one opens both lines and closes both proposals.
-A person sets `automation_hold` on both lines. The row in `auto_bank_transfers` also stops the same pair, for an undo by a caller
-with no user.
+The screens use `undo_bank_transfer`. It opens both lines, closes both proposals and refreshes each ledger query.
+`undo_bank_automation` also works, because the job writes `prior` and the entry on each proposal.
+A person sets `automation_hold` on both lines. For an undo by a caller with no user, the reversed entry stops the pair. TLC found this case.
 
 ## 7. Screens
 
 | Place | Change |
 |---|---|
-| Line in the list (`src/components/banking/MemoizedTransactionRow.tsx`) | The text "Recorded automatically" below the description, with the button "Undo". |
-| Card on a phone and the detail sheet (`src/components/banking/ProposalPanel.tsx`) | The heading "Recorded automatically", the reason, and "Undo this transfer". |
+| Line in the list (`src/components/banking/MemoizedTransactionRow.tsx`) | The text "Recorded automatically" below the description, with the button "Undo". The menu keeps "Undo Transfer". |
+| Card on a phone and the detail sheet (`src/components/banking/AutoTransferPanel.tsx`) | The heading "Recorded automatically", the reason, and "Undo this transfer". |
 | Banks, Rules (`src/components/banking/EnhancedCategoryRulesDialog.tsx`) | The switch "Record clear transfers automatically", on the tab for bank transactions. |
 
 The proposal has `candidate_kind = 'auto_transfer'`. The list already reads this column, so the query does not change.
+A reconciled line keeps the label and has no Undo, because the server refuses it. The switch keeps the saved value until the server answers.
 The switch shows only when the mode is `on`. Before that, it would control nothing. A role that cannot change rules sees it, but cannot change it.
 
 ## 8. Health and gate
@@ -119,7 +126,8 @@ The switch shows only when the mode is `on`. Before that, it would control nothi
 - `auto_bank_transfers_gate_report(...)` gives the same fields as the report for `punch_reminders`. `records` counts the rows,
   `sent` counts the posted transfers, and `no_channel` is always 0.
 - `factory-gate-report` gets the parameter `feature`. With no value it reads `punch_reminders`, as before.
-- `ops/grafana/auto-bank-transfers/` has the check, the SLO and the alert.
+- `ops/grafana/auto-bank-transfers/` has the check, the SLO and the alert. One probe runs each 5 minutes. A copy of the first check
+  (two probes, each minute) goes above the free tier of Grafana.
 
 | Verdict | Mode `record` | Mode `on` |
 |---|---|---|
@@ -129,8 +137,10 @@ The switch shows only when the mode is `on`. Before that, it would control nothi
 
 ## 9. Limits
 
-- Two transfers of the same amount on the same day between four accounts can join in the wrong pairs, when the banks sync at different
-  times. The balance of each account is still correct.
+- When a bank does not sync for 12 hours, the job can join a pair before the true other side comes.
+- A transfer to an account that is not in the app can look like the other side of a different transfer. Both must name a transfer and have the
+  same amount and day. The label with Undo is the control.
+- An owner who tests Undo in the step `demo` makes the gate count 1 wrong record.
 - A transfer that arrives on two different days stays in the list for a person.
 - The setting stops new transfers. It does not undo the old ones.
 - The job does not change the old bank rules or the transfer clearing account.
@@ -139,3 +149,21 @@ The switch shows only when the mode is `on`. Before that, it would control nothi
 
 `specs/tla/ledger-auto-transfers/LedgerAutoTransfers.tla`. Actors: two overlapping runs of the job, a person (accept, undo,
 category, setting), a month close, the bank sync (cancel) and a new line that also fits.
+
+The first run of the planned design failed. A caller with no user undid a transfer that a person recorded by hand, and the job recorded it
+again. The design got the guard `CheckReversed` (rule 10).
+
+| Invariant | Meaning |
+|---|---|
+| `CountsOnce` | No line counts two times |
+| `NoBadCommit` | No commit of the job has a bad outcome: no text, more matches, the setting off, an undone pair, a cleared line, a canceled line, the work of a person, a closed month, or a transfer in the mode `record` |
+| `OneRow` | One row for each pair and mode |
+| `FlagHasEntry` | A transfer has an entry, and an entry has a transfer |
+
+`tlc.sh all specs/tla/ledger-auto-transfers`: 15 of 15 configurations give the expected result. The design passes with 108184 states. Each
+of the 14 guards has a counterexample.
+
+## 11. Speed
+
+One restaurant with 20,000 open lines and 100 clear pairs: 3.7 s for a run that records 20 pairs. The locks last for this time.
+With the mode `off`, the cron job reads no bank line.

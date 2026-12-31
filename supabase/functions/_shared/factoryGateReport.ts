@@ -3,7 +3,7 @@
  * a session that has no access to the database.
  *
  * The response holds counts, times, one restaurant id and `secrets_ok` only: no
- * candidate list, shift id, employee id, name, secret value or error text.
+ * candidate list, shift id, bank line id, employee id, name, secret value or error text.
  *
  * No Deno imports: the unit tests run this file in Node.
  */
@@ -25,9 +25,9 @@ export interface ModeRow {
 
 interface Dependencies {
   secret: string | undefined;
-  fetchCounts: (args: GateCountsArgs) => Promise<unknown>;
+  fetchCounts: (feature: Feature, args: GateCountsArgs) => Promise<unknown>;
   /** The global row, and the row of the restaurant when the id is not null. */
-  fetchModeRows: (restaurantId: string | null) => Promise<ModeRow[]>;
+  fetchModeRows: (feature: Feature, restaurantId: string | null) => Promise<ModeRow[]>;
   /** One variable of the function environment. */
   readEnv: (name: string) => string | undefined;
 }
@@ -44,6 +44,20 @@ export const SEND_SECRETS = [
   'VAPID_PRIVATE_KEY',
   'VAPID_SUBJECT',
 ] as const;
+
+/** The features of the report. `rpc` gives the counts. `secrets` are the variables that the feature needs. */
+export const FEATURES = {
+  punch_reminders: { rpc: 'punch_reminders_gate_report', secrets: SEND_SECRETS },
+  // The job runs in the database and sends nothing. The health endpoint needs these two.
+  auto_bank_transfers: {
+    rpc: 'auto_bank_transfers_gate_report',
+    secrets: ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'],
+  },
+} as const;
+
+export type Feature = keyof typeof FEATURES;
+
+const isFeature = (value: string): value is Feature => Object.hasOwn(FEATURES, value);
 
 const MIN_SECRET_LENGTH = 32;
 const MAX_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
@@ -141,18 +155,22 @@ export function createGateReportResponder({ secret, fetchCounts, fetchModeRows, 
     if (!isAllowed) return new Response(null, { status: 401 });
     if (req.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
 
-    const args = readInput(new URL(req.url).searchParams);
+    const params = new URL(req.url).searchParams;
+    // The daily session of the first feature sends no feature.
+    const feature = params.get('feature') ?? 'punch_reminders';
+    if (!isFeature(feature)) return json(400, { error: 'invalid_feature' });
+    const args = readInput(params);
     if (typeof args === 'string') return json(400, { error: `invalid_${args}` });
 
     try {
-      const [result, rows] = await Promise.all([fetchCounts(args), fetchModeRows(args.p_restaurant_id)]);
+      const [result, rows] = await Promise.all([fetchCounts(feature, args), fetchModeRows(feature, args.p_restaurant_id)]);
       if (typeof result !== 'object' || result === null) throw new Error('the query gave no row');
       const counts = result as Record<string, unknown>;
       return json(200, {
         ...Object.fromEntries(COUNT_FIELDS.map((field) => [field, counts[field]])),
         mode_since: modeSince(rows, args),
         // A boolean only. Do not give a value, a part of it or its length.
-        secrets_ok: SEND_SECRETS.every((name) => Boolean(readEnv(name))),
+        secrets_ok: FEATURES[feature].secrets.every((name) => Boolean(readEnv(name))),
       });
     } catch (error) {
       console.error('factory-gate-report: failed:', (error as Error).message.slice(0, 500));

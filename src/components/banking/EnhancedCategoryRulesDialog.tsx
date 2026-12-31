@@ -27,6 +27,7 @@ import { SearchableSupplierSelector } from "@/components/SearchableSupplierSelec
 import { SearchableAccountSelector } from "@/components/banking/SearchableAccountSelector";
 import { SplitRuleNote } from "@/components/accounting-guide/BankLineHint";
 import { SplitCategoryInput } from "@/components/banking/SplitCategoryInput";
+import { AutoTransferSetting } from "@/components/banking/AutoTransferSetting";
 import { Badge } from "@/components/ui/badge";
 import { canChangeRules } from "@/lib/ruleAccess";
 import { useConnectedBanks } from "@/hooks/useConnectedBanks";
@@ -495,6 +496,13 @@ export const EnhancedCategoryRulesDialog = ({
               <p className="text-[13px] text-muted-foreground p-3 rounded-lg bg-muted/30 border border-border/40">
                 Only an owner or a manager can change rules. You can read them here.
               </p>
+            )}
+            {activeTab === 'bank' && selectedRestaurant?.restaurant_id && (
+              <AutoTransferSetting
+                key={selectedRestaurant.restaurant_id}
+                restaurantId={selectedRestaurant.restaurant_id}
+                canEdit={canEdit}
+              />
             )}
             {/* Action bar */}
             <div className="flex items-center justify-between gap-3 flex-wrap">

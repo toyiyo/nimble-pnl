@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Sidebar,
@@ -18,6 +19,8 @@ import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { AppLogo } from '@/components/AppLogo';
 import {
+  activeNavPath,
+  FEATURE_GATED_PATHS,
   getNavigationForRole,
 } from '@/components/AppSidebar.nav';
 import { ViewModeSwitch } from '@/components/ViewModeSwitch';
@@ -43,24 +46,6 @@ import { shiftsUpForGrabsText } from '@/lib/claimableTrades';
 import { MARKETPLACE_PATH } from '@/lib/tradeDeepLink';
 
 /**
- * Map paths to subscription feature keys for tier badge display
- * Growth = AI-powered features, Pro = Stripe-powered features
- */
-const FEATURE_GATED_PATHS: Record<string, keyof typeof SUBSCRIPTION_FEATURES> = {
-  // Growth tier (AI features)
-  '/financial-intelligence': 'financial_intelligence',
-  '/scheduling': 'scheduling',
-  '/receipt-import': 'inventory_automation',
-  // Pro tier (Stripe features)
-  '/banking': 'banking',
-  '/invoices': 'invoicing',
-  '/expenses': 'expenses',
-  '/print-checks': 'expenses',
-  '/assets': 'assets',
-  '/payroll': 'payroll',
-};
-
-/**
  * The claimable trade count on the "Shift Marketplace" item. It is a child
  * component, so the sidebar reads trades only when the nav holds that item.
  * In the collapsed icon rail, the badge sits on the icon.
@@ -77,6 +62,29 @@ function MarketplaceTradeCount({ variant }: { variant: 'inline' | 'icon' }) {
       />
       <span className="sr-only">{shiftsUpForGrabsText(count)}</span>
     </>
+  );
+}
+
+/** A menu group that opens and closes. It opens when a link shows one of its pages. */
+function NavGroupSection({ label, isActive, children }: Readonly<{ label: string; isActive: boolean; children: ReactNode }>) {
+  const [isOpen, setIsOpen] = useState(isActive);
+  useEffect(() => {
+    if (isActive) setIsOpen(true);
+  }, [isActive]);
+
+  return (
+    <Collapsible open={isOpen} onOpenChange={setIsOpen} className="group/collapsible">
+      <SidebarGroup>
+        <SidebarGroupLabel asChild>
+          {/* A group and one of its pages can have the same name, so the name says "pages". */}
+          <CollapsibleTrigger aria-label={`${label} pages`} className="w-full hover:bg-accent/50 transition-colors duration-200">
+            {label}
+            <ChevronDown className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-180" aria-hidden="true" />
+          </CollapsibleTrigger>
+        </SidebarGroupLabel>
+        <CollapsibleContent>{children}</CollapsibleContent>
+      </SidebarGroup>
+    </Collapsible>
   );
 }
 
@@ -105,10 +113,8 @@ export function AppSidebar() {
     if (isMobile) setOpenMobile(false);
   };
 
-  const isActivePath = (path: string) => {
-    if (path === '/') return location.pathname === '/';
-    return location.pathname === path || location.pathname.startsWith(path + '/');
-  };
+  const activePath = activeNavPath(filteredNavigationGroups, location.pathname);
+  const isActivePath = (path: string) => path === activePath;
 
   // Check if any item in a group is active
   const isGroupActive = (items: NavGroup['items']) => {
@@ -191,66 +197,52 @@ export function AppSidebar() {
               const groupIsActive = isGroupActive(group.items);
 
               return (
-                <Collapsible
-                  key={group.label}
-                  defaultOpen={groupIsActive}
-                  className="group/collapsible"
-                >
-                  <SidebarGroup>
-                    <CollapsibleTrigger asChild>
-                      <SidebarGroupLabel className="cursor-pointer hover:bg-accent/50 transition-colors duration-200">
-                        {group.label}
-                        <ChevronDown className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-180" />
-                      </SidebarGroupLabel>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <SidebarGroupContent>
-                        <SidebarMenu>
-                          {group.items.map((item) => {
-                            const Icon = item.icon;
-                            const isActive = isActivePath(item.path);
-                            const featureKey = FEATURE_GATED_PATHS[item.path];
-                            const needsUpgrade = featureKey && !hasFeature(featureKey);
-                            const requiredTier = featureKey ? SUBSCRIPTION_FEATURES[featureKey].requiredTier : null;
+                <NavGroupSection key={group.label} label={group.label} isActive={groupIsActive}>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        const isActive = isActivePath(item.path);
+                        const featureKey = FEATURE_GATED_PATHS[item.path];
+                        const needsUpgrade = featureKey && !hasFeature(featureKey);
+                        const requiredTier = featureKey ? SUBSCRIPTION_FEATURES[featureKey].requiredTier : null;
 
-                            return (
-                              <SidebarMenuItem key={item.path}>
-                                <SidebarMenuButton
-                                  onClick={() => handleNavigate(item.path)}
-                                  isActive={isActive}
-                                  className={
-                                    isActive
-                                      ? 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-md transition-all duration-200'
-                                      : 'hover:bg-sidebar-accent hover:translate-x-0.5 transition-all duration-200'
-                                  }
+                        return (
+                          <SidebarMenuItem key={item.path}>
+                            <SidebarMenuButton
+                              onClick={() => handleNavigate(item.path)}
+                              isActive={isActive}
+                              className={
+                                isActive
+                                  ? 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-md transition-all duration-200'
+                                  : 'hover:bg-sidebar-accent hover:translate-x-0.5 transition-all duration-200'
+                              }
+                            >
+                              <Icon className="h-4 w-4" />
+                              <span className="flex-1">{item.label}</span>
+                              {item.path === MARKETPLACE_PATH && (
+                                <MarketplaceTradeCount variant="inline" />
+                              )}
+                              {needsUpgrade && requiredTier && (
+                                <Badge
+                                  variant="secondary"
+                                  className={`ml-auto text-[9px] px-1 py-0 capitalize ${
+                                    requiredTier === 'pro'
+                                      ? 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200'
+                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
+                                  }`}
                                 >
-                                  <Icon className="h-4 w-4" />
-                                  <span className="flex-1">{item.label}</span>
-                                  {item.path === MARKETPLACE_PATH && (
-                                    <MarketplaceTradeCount variant="inline" />
-                                  )}
-                                  {needsUpgrade && requiredTier && (
-                                    <Badge
-                                      variant="secondary"
-                                      className={`ml-auto text-[9px] px-1 py-0 capitalize ${
-                                        requiredTier === 'pro'
-                                          ? 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200'
-                                          : 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
-                                      }`}
-                                    >
-                                      <Sparkles className="h-2 w-2 mr-0.5" />
-                                      {requiredTier}
-                                    </Badge>
-                                  )}
-                                </SidebarMenuButton>
-                              </SidebarMenuItem>
-                            );
-                          })}
-                        </SidebarMenu>
-                      </SidebarGroupContent>
-                    </CollapsibleContent>
-                  </SidebarGroup>
-                </Collapsible>
+                                  <Sparkles className="h-2 w-2 mr-0.5" />
+                                  {requiredTier}
+                                </Badge>
+                              )}
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        );
+                      })}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </NavGroupSection>
               );
             })}
           </>

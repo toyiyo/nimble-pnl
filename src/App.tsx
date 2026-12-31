@@ -49,12 +49,15 @@ const ReviewPage = lazy(() => import("./pages/ReviewPage"));
 const ReturningGuests = lazy(() => import("./pages/ReturningGuests"));
 const Goals = lazy(() => import("./pages/Goals"));
 const TaxPackage = lazy(() => import("./pages/TaxPackage"));
+const Accounting = lazy(() => import("./pages/Accounting"));
+const Loans = lazy(() => import("./pages/Loans"));
+const Reconcile = lazy(() => import("./pages/Reconcile"));
+const MonthClose = lazy(() => import("./pages/MonthClose"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 import Transactions from "./pages/Transactions";
 import ChartOfAccounts from "./pages/ChartOfAccounts";
 import JournalEntries from "./pages/JournalEntries";
 import FinancialStatements from "./pages/FinancialStatements";
-import Accounting from "./pages/Accounting";
 import Banking from "./pages/Banking";
 import DepositMatch from "./pages/DepositMatch";
 import SalesPosting from "./pages/SalesPosting";
@@ -154,6 +157,22 @@ function RouteLoadingScreen() {
   );
 }
 
+/** The layout stays on the screen while the code of the page loads. */
+function LazyPage({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 max-w-6xl mx-auto space-y-4" role="status" aria-label="The page loads">
+          <Skeleton className="h-10 w-64 rounded-lg" />
+          <Skeleton className="h-56 rounded-xl" />
+        </div>
+      }
+    >
+      {children}
+    </Suspense>
+  );
+}
+
 // Protected Route Component with staff restrictions
 function ProtectedRoute({ children, allowStaff = false, noChrome = false }: { children: React.ReactNode; allowStaff?: boolean; noChrome?: boolean }) {
   const { user, loading } = useAuth();
@@ -212,8 +231,12 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
   collaborator_accountant: {
     landing: '/transactions',
     allowed: [
+      '/accounting',
       '/transactions',
       '/banking',
+      '/banking/sales-posting',
+      '/banking/reconcile',
+      '/banking/month-close',
       '/expenses',
       '/print-checks',
       '/invoices',
@@ -224,7 +247,9 @@ export const COLLABORATOR_ROUTES: Record<string, { landing: string; allowed: str
       '/tax-package',
       '/financial-intelligence',
       '/assets', // Asset management
+      '/loans',
       '/payroll', // Read-only for bookkeeping
+      '/payroll/books',
       '/employees', // View for payroll context
       '/settings',
       '/help',
@@ -456,8 +481,11 @@ const App = () => (
           <Route path="/expenses" element={<ProtectedRoute><Expenses /></ProtectedRoute>} />
           <Route path="/print-checks" element={<ProtectedRoute><PrintChecks /></ProtectedRoute>} />
           <Route path="/financial-intelligence" element={<ProtectedRoute><FinancialIntelligence /></ProtectedRoute>} />
-          <Route path="/accounting" element={<ProtectedRoute><Accounting /></ProtectedRoute>} />
-          <Route path="/accounting/banks" element={<ProtectedRoute><Accounting /></ProtectedRoute>} />
+          <Route path="/banking/reconcile" element={<ProtectedRoute><LazyPage><Reconcile /></LazyPage></ProtectedRoute>} />
+          <Route path="/banking/month-close" element={<ProtectedRoute><LazyPage><MonthClose /></LazyPage></ProtectedRoute>} />
+          <Route path="/accounting" element={<ProtectedRoute><LazyPage><Accounting /></LazyPage></ProtectedRoute>} />
+          <Route path="/accounting/banks" element={<Navigate to="/banking" replace />} />
+          <Route path="/loans" element={<ProtectedRoute><LazyPage><Loans /></LazyPage></ProtectedRoute>} />
           <Route path="/transactions" element={<ProtectedRoute><Transactions /></ProtectedRoute>} />
           <Route path="/chart-of-accounts" element={<ProtectedRoute><ChartOfAccounts /></ProtectedRoute>} />
           <Route path="/journal-entries" element={<ProtectedRoute><JournalEntries /></ProtectedRoute>} />

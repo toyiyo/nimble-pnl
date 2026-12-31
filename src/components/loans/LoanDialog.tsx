@@ -5,6 +5,7 @@ import { Landmark } from 'lucide-react';
 import { AccountField, ChoiceField, LedgerDialog, TextField } from '@/components/assets/LedgerFormParts';
 import { isAccumulatedAccount } from '@/hooks/useLedgerAccountOptions';
 import { parseMoney } from '@/lib/loanPaymentSplit';
+import { suggestLoanAccounts, type LoanStartValues } from '@/lib/loanStart';
 import type { LedgerAccountOption } from '@/hooks/useLedgerAccountOptions';
 import type { InterestMethod, Loan, LoanInput } from '@/hooks/useLoans';
 
@@ -20,25 +21,30 @@ interface LoanDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   loan: Loan | null;
+  /** What a bank line already says about a new loan. */
+  startValues?: LoanStartValues;
+  /** The balance accounts of the other loans. */
+  usedAccountIds?: readonly string[];
   accounts: readonly LedgerAccountOption[];
   defaultInterestAccountId?: string;
   onSave: (loan: LoanInput) => Promise<unknown>;
   isSaving: boolean;
 }
 
-export function LoanDialog({ open, onOpenChange, loan, accounts, defaultInterestAccountId, onSave, isSaving }: Readonly<LoanDialogProps>) {
+export function LoanDialog({ open, onOpenChange, loan, startValues, usedAccountIds = [], accounts, defaultInterestAccountId, onSave, isSaving }: Readonly<LoanDialogProps>) {
   const [id] = useState(() => loan?.loan_id ?? crypto.randomUUID());
+  const [suggested] = useState(() => suggestLoanAccounts(accounts, usedAccountIds));
   const [form, setForm] = useState({
-    lender: loan?.lender ?? '',
-    liability: loan?.liability_account_id ?? '',
-    interest: loan?.interest_account_id ?? defaultInterestAccountId ?? '',
+    lender: loan?.lender ?? startValues?.lender ?? '',
+    liability: loan?.liability_account_id ?? suggested.liability ?? '',
+    interest: loan?.interest_account_id ?? defaultInterestAccountId ?? suggested.interest ?? '',
     fee: loan?.fee_account_id ?? NO_ACCOUNT,
     escrow: loan?.escrow_account_id ?? NO_ACCOUNT,
     start: loan?.start_date ?? '',
     rate: loan ? String(loan.annual_rate_pct) : '',
     method: (loan?.interest_method ?? 'monthly') as string,
-    payment: loan?.payment_amount ? loan.payment_amount.toFixed(2) : '',
-    bankText: loan?.bank_text ?? '',
+    payment: (loan ? loan.payment_amount : startValues?.payment)?.toFixed(2) ?? '',
+    bankText: loan?.bank_text ?? startValues?.bankText ?? '',
     opening: loan?.opening_principal ? loan.opening_principal.toFixed(2) : '',
     openingDate: loan?.opening_date ?? '',
     status: loan?.status ?? 'active',
@@ -89,17 +95,17 @@ export function LoanDialog({ open, onOpenChange, loan, accounts, defaultInterest
       submitLabel="Save loan" canSubmit={canSubmit} isSaving={isSaving} onSubmit={submit}
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField id="loan-lender" label="Lender" value={form.lender} onChange={set('lender')} />
-        <TextField id="loan-start" label="Start date" type="date" value={form.start} onChange={set('start')} />
-        <AccountField id="loan-liability" label="Loan balance account" accounts={byType('liability')} value={form.liability} onChange={set('liability')} />
-        <AccountField id="loan-interest-account" label="Interest account" accounts={byType('expense')} value={form.interest} onChange={set('interest')} />
+        <TextField id="loan-lender" label="Lender" value={form.lender} onChange={set('lender')} hint="The bank or the company that gave you the money." />
+        <TextField id="loan-start" label="Start date" type="date" value={form.start} onChange={set('start')} hint="The day that you received the money." />
+        <AccountField id="loan-liability" label="Loan balance account" accounts={byType('liability')} value={form.liability} onChange={set('liability')} hint="The category that shows what you owe." />
+        <AccountField id="loan-interest-account" label="Interest account" accounts={byType('expense')} value={form.interest} onChange={set('interest')} hint="The category for the cost of the loan." />
         <TextField id="loan-rate" label="Annual rate (%)" value={form.rate} onChange={set('rate')} placeholder="7.5" />
         <ChoiceField id="loan-method" label="Interest calculation" value={form.method} onChange={set('method')} options={METHODS} hint="The loan agreement gives the method." />
         <TextField id="loan-payment" label="Usual payment" money value={form.payment} onChange={set('payment')} hint="Optional. Finds the bank line." />
         <TextField id="loan-bank-text" label="Text on the bank line" value={form.bankText} onChange={set('bankText')} hint="Optional. Empty uses the lender name." />
         <ChoiceField id="loan-fee-account" label="Fee account" value={form.fee} onChange={set('fee')} options={optional('expense')} />
-        <ChoiceField id="loan-escrow-account" label="Escrow account" value={form.escrow} onChange={set('escrow')} options={optional('asset')} />
-        <TextField id="loan-opening" label="Balance before this record" money value={form.opening} onChange={set('opening')} hint="Only for an older loan. This does not post an entry." />
+        <ChoiceField id="loan-escrow-account" label="Escrow account" value={form.escrow} onChange={set('escrow')} options={optional('asset')} hint="Escrow is money that the lender keeps for you, for example for taxes." />
+        <TextField id="loan-opening" label="Balance before this record" money value={form.opening} onChange={set('opening')} hint="For a loan from before these books: the balance on the last statement of the lender. The app needs it to calculate the interest. This does not post an entry." />
         <TextField id="loan-opening-date" label="Date of that balance" type="date" value={form.openingDate} onChange={set('openingDate')} />
         {loan && (
           <ChoiceField

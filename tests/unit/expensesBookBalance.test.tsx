@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 // The Expenses page cards split open outflows by the 60-day rule
 // (design §3.4, §4.2): the Uncommitted Expenses card and the Book Balance
@@ -16,7 +17,8 @@ vi.mock('@/hooks/usePermissions', () => ({
   }),
 }));
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router-dom', async (original) => ({
+  ...(await original<typeof import('react-router-dom')>()),
   useNavigate: () => vi.fn(),
 }));
 
@@ -91,7 +93,7 @@ describe('Expenses page – book balance 60-day rule', () => {
       { amount: 300, status: 'cleared', issue_date: '2026-09-25' },
     ];
 
-    render(<Expenses />);
+    render(<Expenses />, { wrapper: MemoryRouter });
 
     expect(screen.getByText('$500.00')).toBeInTheDocument();
     expect(screen.getByText('$9,500.00')).toBeInTheDocument();
@@ -106,7 +108,7 @@ describe('Expenses page – book balance 60-day rule', () => {
       { amount: 500, status: 'pending', issue_date: '2026-09-20' },
     ];
 
-    render(<Expenses />);
+    render(<Expenses />, { wrapper: MemoryRouter });
 
     expect(screen.getByText('$500.00')).toBeInTheDocument();
     expect(screen.getByText('$9,500.00')).toBeInTheDocument();

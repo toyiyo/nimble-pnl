@@ -5,7 +5,7 @@ summary: "Add, edit, and dispose of restaurant equipment and other fixed assets,
 audience: ["owner", "accountant"]
 order: 60
 keywords: ["assets", "depreciation", "equipment", "fixed assets", "dispose", "import", "net book value"]
-related: ["expenses-and-print-checks", "financial-statements", "chart-of-accounts-and-intelligence"]
+related: ["loans", "expenses-and-print-checks", "financial-statements", "chart-of-accounts-and-intelligence"]
 ---
 
 # Track Fixed Assets and Depreciation
@@ -18,7 +18,7 @@ You must be signed in with an Owner or Accountant role to add, edit, or delete a
 
 ## Navigate to Assets & Equipment
 
-1. In the main navigation, select **Assets & Equipment**.
+1. In the menu, open **Books** and select **Assets & Equipment**.
 2. At the top of the page you will see four summary cards:
    - **Total Assets** — the total number of asset units across all records, with a note showing how many are active. If a record has a quantity greater than one, each unit is counted individually.
    - **Total Cost** — the original purchase value of all assets.
@@ -118,12 +118,9 @@ For equipment from before your books, open **Run Depreciation** and fill in **St
 
 ## Track a loan
 
-1. Open the **Loans** tab and click **Add loan**. Type the lender, the start date and the rate. Select the accounts.
-2. If the lender paid vendors directly, click **Record a draw**. Select the equipment or account for each amount.
-3. When a payment arrives, it shows under **Payments to split**. Click **Split**.
-4. Check the interest and the principal. If you have the lender's statement, type its amounts. The statement is correct.
+Loans have their own page now. In the menu, open **Books** and select **Loans**. The **Loans** tab on this page shows the same list.
 
-Only the interest goes on the profit and loss statement. The principal lowers the loan balance.
+Refer to [Record a Loan and Split Its Payments](/help/loans).
 
 ## Spread a cost or a landlord allowance
 

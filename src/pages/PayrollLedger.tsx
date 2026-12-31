@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { PagePurpose } from '@/components/accounting-guide/PagePurpose';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -152,6 +153,8 @@ export default function PayrollLedger() {
         )}
       />
 
+      <PagePurpose page="/payroll/books" />
+
       <section aria-label="Payrolls" className="space-y-3">
         {isLoading && <Skeleton className="h-32 w-full rounded-xl" />}
         {error && (
@@ -163,7 +166,7 @@ export default function PayrollLedger() {
         {payrolls?.length === 0 && (
           <div className="rounded-xl border border-border/40 bg-muted/30 p-8 text-center">
             <p className="text-[14px] font-medium text-foreground">No payroll is in the books.</p>
-            <p className="text-[13px] text-muted-foreground mt-1">Import a processed payroll from Gusto to start.</p>
+            <p className="text-[13px] text-muted-foreground mt-1">{canSetUp && 'First, select Set up accounts. '}Then import a processed payroll from Gusto.</p>
           </div>
         )}
         <ul className="space-y-3">

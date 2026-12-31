@@ -24,6 +24,7 @@
  * it yet.
  */
 
+import { ACCOUNTING_HOME_PATH } from '@/components/AppSidebar.nav.data';
 import { AREA_DEFINITIONS, AREA_PRIORITY, AREA_LANDING_PATHS } from './areas';
 import type { AreaKey, AreaLevel } from './areas';
 
@@ -33,11 +34,13 @@ export interface AreaRoute {
   area: AreaKey;
   /** The level the role must hold in that area to reach it. */
   minLevel: AreaLevel;
+  /** More areas that the page reads. The role must hold each of them at view. */
+  alsoNeeds?: readonly AreaKey[];
 }
 
 /**
  * Path -> (area, level), derived from the catalog. One row per page area,
- * in sidebar order, plus the two paths that have an area but no catalog row.
+ * in sidebar order, plus the paths that have an area but no catalog row.
  *
  * Every route is `minLevel: 'view'` — the level a page needs to be *opened*.
  * Before the per-page re-cut, /tips, /time-punches, /inventory-audit and
@@ -51,6 +54,15 @@ export const AREA_ROUTES: readonly AreaRoute[] = [
   { path: '/receipt-import', area: 'inventory' as const, minLevel: 'manage' as const },
   // The transactions area covers the whole ledger, so this page has no catalog row.
   { path: '/journal-entries', area: 'transactions' as const, minLevel: 'view' as const },
+  { path: ACCOUNTING_HOME_PATH, area: 'transactions' as const, minLevel: 'view' as const },
+  // These pages read two areas. `area` is the one that gives the edit right.
+  // With only one of the two, the page can only say that the role has no access.
+  { path: '/loans', area: 'transactions' as const, minLevel: 'view' as const, alsoNeeds: ['assets'] },
+  { path: '/banking/deposit-match', area: 'banking' as const, minLevel: 'view' as const, alsoNeeds: ['sales'] },
+  { path: '/banking/sales-posting', area: 'transactions' as const, minLevel: 'view' as const, alsoNeeds: ['banking'] },
+  { path: '/banking/reconcile', area: 'transactions' as const, minLevel: 'view' as const, alsoNeeds: ['banking'] },
+  { path: '/banking/month-close', area: 'transactions' as const, minLevel: 'view' as const, alsoNeeds: ['banking'] },
+  { path: '/payroll/books', area: 'transactions' as const, minLevel: 'view' as const, alsoNeeds: ['payroll'] },
 ];
 
 /** Reachable holding no areas at all, exactly as every collaborator nav has /help today. */
@@ -85,7 +97,9 @@ export function allowedPathsForAreas(grants: Partial<Record<AreaKey, AreaLevel>>
 
   for (const route of AREA_ROUTES) {
     if (excluded.has(route.path)) continue;
-    if (satisfies(grants[route.area], route.minLevel)) allowed.push(route.path);
+    if (!satisfies(grants[route.area], route.minLevel)) continue;
+    if (route.alsoNeeds?.some((area) => !satisfies(grants[area], 'view'))) continue;
+    allowed.push(route.path);
   }
 
   return allowed;

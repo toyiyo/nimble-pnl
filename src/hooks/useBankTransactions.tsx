@@ -64,6 +64,7 @@ export interface BankTransaction {
     id: string;
     account_name: string;
     account_type: string | null;
+    account_subtype: string | null;
   } | null;
   // Linked outflow data (pending_outflows via reverse FK)
   linked_outflows?: Array<{
@@ -149,7 +150,8 @@ const BANK_TRANSACTION_SELECT: string = `
   chart_account:chart_of_accounts!category_id(
     id,
     account_name,
-    account_type
+    account_type,
+    account_subtype
   ),
   linked_outflows:pending_outflows!linked_bank_transaction_id(
     vendor_name,

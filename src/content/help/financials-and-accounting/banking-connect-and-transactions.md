@@ -21,7 +21,7 @@ This article walks owners, managers, and accountants through every banking featu
 
 Linking a live account lets EasyShiftHQ pull in transactions automatically.
 
-1. Go to **Banking** in the main navigation.
+1. In the menu, open **Money In & Out** and select **Banks**.
 2. In the **Connected Banks** section, click **Connect Bank**.
 3. A secure Stripe Financial Connections window opens. Follow the prompts to search for your bank and sign in with your banking username and password.
 4. Select the account (or accounts) you want to share, then confirm.
@@ -140,7 +140,7 @@ To apply all active rules to your existing uncategorized transactions immediatel
 
 Reconcile proves that your books agree with one bank or card statement. Do it for each account, each month.
 
-1. Click **Reconcile** on the Banking page or on the Transactions page.
+1. In the menu, open **Books** and select **Reconcile**. Then click the **Reconcile** button.
 2. Select the **Account**. The start balance is the end balance of the last reconciliation.
 3. Enter the **Statement ending date** and the **Statement ending balance**. For a card, enter the balance that you owe.
 4. If the statement shows interest or fees that are not in your books yet, enter them. They post when you finish.
@@ -158,7 +158,7 @@ Some older bank lines can have a reconciled mark with no saved report. An owner 
 
 A closed month accepts no new entry, so your reports for that month do not change. Only an owner can close or reopen a month.
 
-1. Open the **Reconciliation** tab and find **Month close**.
+1. In the menu, open **Books** and select **Month Close**.
 2. Click **Review** next to the month. The checklist shows what is not done.
 3. Reconcile each bank account through the last day of the month. A card needs a statement with a date in that month. The trial balance must also agree. You cannot skip these items.
    - If a card has no statement in the month, but it has one from the last day of the month before, an owner can write a reason to use that statement.
@@ -181,7 +181,7 @@ Beyond **For Review** and **Categorized**, three additional tabs provide visibil
 
 You can download the currently visible transactions as a spreadsheet for use in external accounting tools or record-keeping.
 
-1. Go to **Banking** or navigate to **Transactions** in the main menu.
+1. Go to **Banking** or open **Bank Transactions** in the menu.
 2. Apply any search terms, filters, or sorting you want to capture in the export.
 3. Click **Export** (shown as a download icon on some screen sizes).
 4. A CSV file is downloaded to your computer containing the date, description, merchant, bank, amount, status, and category for each transaction that matched your current view.

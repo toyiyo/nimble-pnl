@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRestaurantContext } from "@/contexts/RestaurantContext";
 import { useStripeConnect } from "@/hooks/useStripeConnect";
 import { stripeConnectedAccountKey } from "@/lib/stripeConnectKeys";
+import { PagePurpose } from "@/components/accounting-guide/PagePurpose";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -43,11 +44,13 @@ export default function StripeAccountManagement() {
     return (
       <div className="space-y-6">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Stripe Account Management</h1>
+          <h1 className="text-3xl font-bold tracking-tight">Stripe Account</h1>
           <p className="text-muted-foreground">
             Manage your Stripe Connect account, payments, and financial operations
           </p>
         </div>
+
+        <PagePurpose page="/stripe-account" />
 
         <Card className="bg-gradient-to-br from-primary/5 via-accent/5 to-transparent border-primary/10">
           <CardHeader>
@@ -78,11 +81,13 @@ export default function StripeAccountManagement() {
     return (
       <div className="space-y-6">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Financial Account Management</h1>
+          <h1 className="text-3xl font-bold tracking-tight">Stripe Account</h1>
           <p className="text-muted-foreground">
             Complete your account setup to access all financial features
           </p>
         </div>
+
+        <PagePurpose page="/stripe-account" />
 
         <Alert>
           <AlertCircle className="h-4 w-4" />
@@ -117,7 +122,7 @@ export default function StripeAccountManagement() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Financial Account Management</h1>
+          <h1 className="text-3xl font-bold tracking-tight">Stripe Account</h1>
           <p className="text-muted-foreground">
             Manage your financial operations, payments, and account settings
           </p>
@@ -129,6 +134,8 @@ export default function StripeAccountManagement() {
           </Badge>
         </div>
       </div>
+
+      <PagePurpose page="/stripe-account" />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="grid w-full grid-cols-5">

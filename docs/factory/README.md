@@ -15,8 +15,9 @@ person or a session that reads the gates.
 | `all` | All restaurants | All restaurants, mode `on`, the last 48 hours |
 
 - The start is `updated_at` of the row, up to the next whole second. The result gives it as `mode_since`.
-- A step that is older than 31 days counts the last 31 days.
-- `mode_since` is null when the mode of the step is not on. Then the gate does not pass.
+- The step `all` counts the last 48 hours at most. Each other step counts the last 31 days at most.
+- The mode of the step `record` is `record`. The mode of each other step is `on`. When the row has a different mode,
+  `mode_since` is null and the gate does not pass.
 - `records` counts each case, also one that did not go out. `sent` counts the cases that went out.
 - `ok` is true when `problems` is empty. A count that is missing or not a whole number is a problem.
 - The report must be of the mode and the restaurant of the step.

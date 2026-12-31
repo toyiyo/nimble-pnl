@@ -24,7 +24,9 @@ All data in the tests and in this document is invented.
 ## 2. The clear pair
 
 `clear_bank_transfers(restaurant, mode)` is the one definition. The job uses it two times: to find the pairs, and again
-after the locks. It starts from `suggest_bank_transfers`, thus "one possible match" has the meaning of the outcome page.
+after the locks. It starts from `single_bank_transfer_pairs`. This function gives the pairs of `suggest_bank_transfers` with
+`other_choices = 0` and `days_apart = 0`, thus "one possible match" has the meaning of the outcome page. It counts the matches of each
+line before the join, so many equal lines do not make the job slow. A pgTAP test compares the two functions.
 
 A pair is clear when all of these are true:
 
@@ -40,7 +42,7 @@ A pair is clear when all of these are true:
 | 8 | The outflow has no open expense that fits exactly. Such an expense is a second possible match. |
 | 9 | The day is not in a closed month. |
 | 10 | No line has `automation_hold` or `transfer_undone`, or a transfer entry, also a reversed one. The job has no earlier record of this pair in this mode. |
-| 11 | Each bank of the pair had a full sync that started after its line came. Each other bank that is not disconnected finished a refresh after the two lines came. After 12 hours the pair does not wait more. |
+| 11 | Each bank of the pair had a full sync that started after its line came. Each other bank that is not disconnected finished a refresh after the two lines came. After 12 hours the pair does not wait more. A file account (`manual…` or `csv_import…`) has no sync, so no pair waits for it. |
 | 12 | No second line of the same account, amount and day exists. Some banks send two copies of one payment, and a copy can come after the record. |
 | 13 | No recorded transfer waits for one of the two lines (`find_waiting_transfer`). |
 
@@ -60,6 +62,7 @@ A text with no transfer word stays in the list for a person. This is the safe si
 
 `run_auto_bank_transfers()` is a procedure. The cron job `auto-bank-transfers` calls it each 5 minutes. It commits after each
 restaurant, so the locks are short. It stops after 60 seconds. The restaurant with the oldest run is first.
+The `statement_timeout` of the database (2 minutes in production) stops one long call. The job keeps this failure for the health check.
 
 `record_clear_bank_transfers(restaurant, limit = 20)` does one restaurant:
 
@@ -84,6 +87,8 @@ new columns of `connected_banks`. `last_sync_at` is not sufficient, because `str
   read each line that the earlier sync read, so no second match is on its way. Stripe normally starts this second sync, because each
   sync asks for a refresh and the end of the refresh starts a sync. If not, the limit of 12 hours applies.
 - `transactions_synced_at` is the time of the oldest finished refresh of the accounts, not the time of the sync.
+
+A client cannot write these two columns, `transfer_undone`, `automation_hold` or the text of a line. Triggers refuse it.
 
 The sync writes them only when each account gave its list, each new line was stored, and no re-key waits for the next run.
 

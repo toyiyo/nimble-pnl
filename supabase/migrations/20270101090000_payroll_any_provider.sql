@@ -466,9 +466,11 @@ BEGIN
       RETURN jsonb_build_object('action', 'needs_choice', 'import_id', NULL, 'revision', 0, 'changes', v_changes);
     END IF;
     v_id := find_payroll_import(p_restaurant_id, v_new);
-    -- The row belongs to a different provider, and it is one of many. Nothing shows which one.
-    IF EXISTS (SELECT 1 FROM payroll_imports WHERE id = v_id AND status = 'posted'
-                 AND provider_key <> v_new->>'provider_key' AND totals <> v_totals)
+    -- No id and no equal totals show that this row is the payroll, and it is one of many.
+    -- It has a different provider, or an undone row holds the id.
+    IF EXISTS (SELECT 1 FROM payroll_imports WHERE id = v_id AND status = 'posted' AND totals <> v_totals
+                 AND (provider_key <> v_new->>'provider_key'
+                      OR payroll_row_of_source(p_restaurant_id, v_new) <> v_id))
        AND (SELECT count(*) > 1 FROM payroll_imports p
             WHERE p.restaurant_id = p_restaurant_id AND p.status = 'posted' AND p.run_type = v_new->>'run_type'
               AND p.period_start = (v_new->>'period_start')::date AND p.period_end = (v_new->>'period_end')::date
@@ -912,7 +914,7 @@ BEGIN
   SELECT c.id, bank_txn_entry_day((c.line).transaction_date, v_timezone), (c.line).description, abs((c.line).amount),
          (c.line).amount > 0, c.kinds
   FROM (
-  SELECT t.id, t AS line, x.kinds, x.kinds IS NULL AS has_no_kind, (x.kinds IS NOT NULL OR n.is_named) AS is_likely,
+  SELECT t.id, t AS line, x.kinds, x.kinds IS NULL AS has_no_kind, s.is_likely,
          abs(t.transaction_date::date - v_row.check_date) AS distance
   FROM bank_transactions t
   CROSS JOIN LATERAL (SELECT COALESCE(concat_ws(' ', t.description, t.merchant_name) ~* v_words, false) AS is_named) n
@@ -923,23 +925,23 @@ BEGIN
     ORDER BY (t.description ~* '\m(payroll)?tax(es)?\M' AND s.kinds = ARRAY['taxes']) DESC, cardinality(s.kinds), s.last_n
     LIMIT 1
   ) x ON true
+  CROSS JOIN LATERAL (SELECT COALESCE(
+    ((x.kinds IS NOT NULL OR n.is_named) AND t.transaction_date < v_row.check_date + 12)
+    OR (concat_ws(' ', t.description, t.merchant_name) ~* '\m(check|chk)\M'
+        AND -t.amount <= (SELECT max(o.amount) FROM open_amounts o WHERE o.side = 1 AND o.kind IN ('net_pay', 'paper_checks'))
+        AND t.amount < 0), false) AS is_likely) s
   WHERE t.restaurant_id = v_row.restaurant_id AND t.amount <> 0
     AND NOT t.is_reconciled AND NOT t.is_transfer AND t.excluded_reason IS NULL
     AND t.transaction_date >= v_row.check_date - 11
     AND t.transaction_date <  v_row.check_date + 91
     AND NOT EXISTS (SELECT 1 FROM payroll_active_matches m WHERE m.bank_transaction_id = t.id)
     AND EXISTS (SELECT 1 FROM open_amounts o WHERE o.side = -sign(t.amount))
-    AND (((x.kinds IS NOT NULL OR n.is_named)
-          AND t.transaction_date < v_row.check_date + 12)
-         OR (concat_ws(' ', t.description, t.merchant_name) ~* '\m(check|chk)\M'
-             AND -t.amount <= (SELECT max(o.amount) FROM open_amounts o WHERE o.side = 1 AND o.kind IN ('net_pay', 'paper_checks'))
-             AND t.amount < 0)
-         -- The person looks for a line with a different name and a different amount.
-         OR (p_show_all AND t.transaction_date < v_row.check_date + 46))
-  ORDER BY has_no_kind, distance, t.id
+    -- With p_show_all, the person looks for a line with a different name and amount.
+    AND (s.is_likely OR (p_show_all AND t.transaction_date < v_row.check_date + 46))
+  ORDER BY has_no_kind, s.is_likely DESC, distance, t.id
   OFFSET 0) c
   WHERE NOT p_show_all OR c.is_likely OR bank_feed_match(c.line) IS NULL
-  ORDER BY c.has_no_kind, c.distance, c.id
+  ORDER BY c.has_no_kind, c.is_likely DESC, c.distance, c.id
   LIMIT CASE WHEN p_show_all THEN 90 ELSE 50 END;
 END $$;
 

@@ -60,8 +60,9 @@ export function ImportPayrollDialog({
   restaurantId, departments, canAddDepartment, open, onOpenChange,
 }: ImportPayrollDialogProps) {
   const importPayroll = useImportPayroll(restaurantId);
-  const { data: lastProvider, isLoading: isProviderLoading, error: providerQueryError } = useLastPayrollProvider(open ? restaurantId : null);
+  const { data: lastProvider, isFetching, error: providerQueryError } = useLastPayrollProvider(open ? restaurantId : null);
   const [provider, setProvider] = useState<ProviderChoice | null>(null);
+  const isProviderLoading = isFetching && !provider;
   const [providerChanges, setProviderChanges] = useState(0);
   const [file, setFile] = useState<SelectedFile | null>(null);
   const [isMapOpen, setIsMapOpen] = useState(false);
@@ -76,8 +77,9 @@ export function ImportPayrollDialog({
 
   // Take the last provider one time. An import of a different user must not change an open form.
   useEffect(() => {
-    if (open && lastProvider) setProvider((current) => current ?? lastProvider);
-  }, [open, lastProvider]);
+    // A value that the query reads again can be old, for example after an undo.
+    if (open && !isFetching && lastProvider) setProvider((current) => current ?? lastProvider);
+  }, [open, isFetching, lastProvider]);
 
   const reset = () => {
     runId.current += 1;

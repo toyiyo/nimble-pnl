@@ -1,7 +1,7 @@
 -- Payroll from each provider. Design: docs/superpowers/specs/2026-12-31-payroll-any-provider-design.md.
 -- Invented data only.
 BEGIN;
-SELECT plan(109);
+SELECT plan(112);
 SET LOCAL role TO postgres;
 
 CREATE FUNCTION pg_temp.id(k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('93000000-0000-0000-0000-00000000' || k)::uuid $$;
@@ -121,6 +121,14 @@ SELECT is(pg_temp.imp(pg_temp.pay('adp', 950, '2026-09-01', '{"run_type":"off_cy
 SELECT is(pg_temp.imp(pg_temp.pay('adp', 900, '2026-09-01', '{"run_type":"off_cycle"}'))->>'import_id', pg_temp.id('00f2')::text, 'equal totals show which one');
 SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id = pg_temp.a1() AND check_date = '2026-09-19';
 
+-- an undone id, and two other payrolls with the same dates and no id
+SELECT pg_temp.imp(pg_temp.pay('gusto', 100, '2026-09-01', '{"run_type":"off_cycle"}'));
+SELECT pg_temp.imp(pg_temp.pay('gusto', 200, '2026-09-01', '{"run_type":"off_cycle"}'), NULL, pg_temp.id('00f3'));
+SELECT pg_temp.imp(pg_temp.pay('gusto', 500, '2026-09-01', '{"run_type":"off_cycle","source_payroll_id":"93000000-0000-0000-0000-0000000000f4"}'), NULL, pg_temp.id('00f4'));
+SELECT reverse_payroll_import(pg_temp.id('00f4'), 'test');
+SELECT is(pg_temp.imp(pg_temp.pay('gusto', 500, '2026-09-01', '{"run_type":"off_cycle","source_payroll_id":"93000000-0000-0000-0000-0000000000f4"}'))->>'action', 'needs_choice', 'an undone id does not select one of two other payrolls');
+SELECT reverse_payroll_import(id, 'test') FROM payroll_imports WHERE restaurant_id = pg_temp.a1() AND check_date = '2026-09-19' AND status = 'posted';
+
 -- a regular payroll and a bonus with one run number
 SELECT pg_temp.imp(pg_temp.pay('adp', 1000, '2026-10-01', '{"source_payroll_id":"1"}'));
 SELECT is(pg_temp.imp(pg_temp.pay('adp', 200, '2026-10-01', '{"source_payroll_id":"1","run_type":"bonus"}'))->>'action', 'posted', 'a bonus with the run number of a regular payroll is a new payroll');
@@ -186,6 +194,12 @@ SELECT pg_temp.line('d021', '2026-06-18', 'Toast Payroll TOAST PAYR', -849), pg_
        pg_temp.line('d023', '2026-06-18', 'UNKNOWN CO 77', -800.5), pg_temp.line('d024', '2026-08-15', 'UNKNOWN CO 78', -90);
 SELECT ok(NOT EXISTS (SELECT 1 FROM suggest_payroll_withdrawals(pg_temp.row_on('2026-06-19')) WHERE bank_transaction_id = pg_temp.id('d023')), 'the short list has no unknown line');
 SELECT is((SELECT array_agg(right(bank_transaction_id::text, 2) ORDER BY bank_transaction_id) FROM suggest_payroll_withdrawals(pg_temp.row_on('2026-06-19'), true)), array['21', '22', '23'], 'the full list has each free line near the check date');
+INSERT INTO bank_transactions (restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount)
+SELECT pg_temp.a1(), pg_temp.id('00c1'), 'crowd_' || g, '2026-06-19 12:00+00', 'SHOP ' || g, -7 FROM generate_series(1, 100) g;
+SELECT pg_temp.line('d025', '2026-06-27', 'Toast Payroll TOAST PAYR', -11);
+SELECT ok(EXISTS (SELECT 1 FROM suggest_payroll_withdrawals(pg_temp.row_on('2026-06-19'), true) WHERE bank_transaction_id = pg_temp.id('d025')), 'a line of the provider comes before 100 nearer lines');
+SELECT is((SELECT count(*)::int FROM suggest_payroll_withdrawals(pg_temp.row_on('2026-06-19'), true)), 90, 'the full list stops at 90 lines');
+DELETE FROM bank_transactions WHERE restaurant_id = pg_temp.a1() AND (stripe_transaction_id LIKE 'crowd%' OR id = pg_temp.id('d025'));
 SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.id('d021'), jsonb_build_array(pg_temp.part(pg_temp.row_on('2026-06-19'), 'fees', 849)))$$, 'LG001', NULL, 'a line with only a fee is not a match');
 SELECT throws_ok($$SELECT match_payroll_bank_transaction(pg_temp.id('d021'), jsonb_build_array(pg_temp.part(pg_temp.row_on('2026-06-19'), 'net_pay', 849)))$$, 'LG001', NULL, 'the net pay cannot take the fee');
 SELECT lives_ok($$SELECT match_payroll_bank_transaction(pg_temp.id('d021'), jsonb_build_array(pg_temp.part(pg_temp.row_on('2026-06-19'), 'net_pay', 800), pg_temp.part(pg_temp.row_on('2026-06-19'), 'fees', 49)))$$, 'one line pays the net pay and a fee');

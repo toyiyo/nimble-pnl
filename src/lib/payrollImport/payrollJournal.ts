@@ -81,7 +81,7 @@ const RUN_TYPES: Record<string, RunType> = {
   termination: 'termination',
 };
 const TOTAL_ROW = /^(grand |payroll |company )?totals?:?$/i;
-/** "Kitchen Total" and "Totals for the company". A department can also have such a name. */
+/** "Employee Total", "Kitchen Total" and "Totals for the company". A department can also have such a name. */
 const SUBTOTAL_ROW = /^totals?\b|\btotals?:?$/i;
 /** The net pay does not depend on these amounts, so the net pay check cannot find an error in them. */
 const NOT_IN_NET_PAY: readonly MoneyField[] = ['employer_taxes', 'employer_contributions', 'cash_tips'];
@@ -127,7 +127,7 @@ function findHeader(rows: string[][]): number {
 }
 
 interface PayrollTotals extends Omit<NormalizedPayroll, 'departments' | 'totals'> {
-  departments: Map<string, { name: string; cents: Cents; employees: Set<number> }>;
+  departments: Map<string, { name: string; cents: Cents; employees: Set<number>; hasUnknownPerson: boolean }>;
 }
 
 /** The name of a use, for the screen and for messages. */
@@ -194,9 +194,10 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
   }
   const isTotalRow = (row: string[]) => {
     if (row.some((value) => TOTAL_ROW.test(value.trim()))) return true;
-    // A row with the name of an employee is not a subtotal.
+    // A department can have such a name when the row also has the name of an employee.
     const isEmployee = columns.employee.some((column) => row[column]?.trim() && !SUBTOTAL_ROW.test(row[column].trim()));
-    return !isEmployee && row.some((value) => SUBTOTAL_ROW.test(value.trim()));
+    return row.some((value, column) =>
+      SUBTOTAL_ROW.test(value.trim()) && !(isEmployee && columns.department.includes(column)));
   };
   const dataRows: string[][] = [];
   // `starts` has the file sum at the start of the file and after each total row.
@@ -273,23 +274,25 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
     };
     payrolls.set(key, payroll);
     const departmentKey = department.toLowerCase();
-    const group = payroll.departments.get(departmentKey) ?? { name: department, cents: emptyCents(), employees: new Set<number>() };
-    // With no name column, each row is one employee. A row with no pay hides nobody.
+    const group = payroll.departments.get(departmentKey) ?? { name: department, cents: emptyCents(), employees: new Set<number>(), hasUnknownPerson: false };
+    // A row with no pay hides nobody.
     if (moneyFields.some((field) => amounts[field] !== 0)) {
-      const person = nameWords(rowName(row)).join(' ') || `row ${line}`;
-      if (!personNumbers.has(person)) personNumbers.set(person, personNumbers.size + 1);
-      group.employees.add(personNumbers.get(person) as number);
+      const person = nameWords(rowName(row)).join(' ');
+      if (!person) group.hasUnknownPerson = true;
+      else if (!personNumbers.has(person)) personNumbers.set(person, personNumbers.size + 1);
+      if (person) group.employees.add(personNumbers.get(person) as number);
     }
     for (const field of moneyFields) group.cents[field] += amounts[field];
     payroll.departments.set(departmentKey, group);
   }
 
   for (const field of NOT_IN_NET_PAY) {
-    const sum = sumColumn(dataRows, columns[field]);
+    const withAmount = columns[field].filter((column) => dataRows.some((row) => toCents(row[column] ?? '')));
+    const sum = sumColumn(dataRows, withAmount);
     if (sum === undefined) continue;
     const text = `The column "${header[sum]}" has the sum of the other columns for "${columnLabel(field)}". The amount can count two times.`;
     // With two equal columns, nobody knows which one is the sum. They can be two real costs.
-    if (columns[field].length > 2) errors.push(`${text} Select "Not used" for it.`);
+    if (withAmount.length > 2) errors.push(`${text} Select "Not used" for it.`);
     else warnings.push(text);
   }
   const unused = [...unknownWithAmount].map((column) =>
@@ -303,31 +306,34 @@ export function parsePayrollJournal(text: string, options: JournalOptions): Jour
 
   if (!endsWithTotal) warnings.push('The file does not end with a total row. Check that the file is complete.');
   warnings.push(...unused);
-  // Without names, two checks of one person look like two persons. The server hides the pay of
-  // one person, so it gets no employee and posts one shared line.
-  const knowsEmployees = columns.employee.length > 0;
-  if (!knowsEmployees && hasColumn('department')) {
+  if (!hasColumn('employee') && hasColumn('department')) {
     warnings.push('No column holds the employee names. The departments post under "Other departments". Change the columns to select it.');
   }
-  return { payrolls: [...payrolls.values()].map((payroll) => toPayroll(payroll, knowsEmployees)), errors, warnings, header, uses, missing };
+  return { payrolls: [...payrolls.values()].map(toPayroll), errors, warnings, header, uses, missing };
 }
 
 /** The column that has the sum of the other columns in each row, or undefined. */
+/** `columns` has only the columns with an amount. */
 function sumColumn(rows: string[][], columns: number[]): number | undefined {
   if (columns.length < 2) return undefined;
   const amounts = rows.map((row) => columns.map((column) => toCents(row[column] ?? '') ?? 0));
-  if (amounts.every((cells) => cells.every((cents) => cents === 0))) return undefined;
   const index = columns.findIndex((_, i) =>
     amounts.every((cells) => 2 * cells[i] === cells.reduce((sum, cents) => sum + cents, 0)));
   return columns[index];
 }
 
-function toPayroll({ departments, ...payroll }: PayrollTotals, knowsEmployees: boolean): NormalizedPayroll {
+function toPayroll({ departments, ...payroll }: PayrollTotals): NormalizedPayroll {
   const totals = emptyCents();
   for (const { cents } of departments.values()) for (const field of MONEY_FIELDS) totals[field] += cents[field];
   const split = [...departments.values()]
     .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .map(({ name, cents, employees }) => ({ department: name, employees: knowsEmployees ? [...employees] : [], ...toAmounts(cents) }));
+    .map(({ name, cents, employees, hasUnknownPerson }) => ({
+      department: name,
+      // Without names, two checks of one person look like two persons. The server hides the pay
+      // of one person, so it gets no employee and posts one shared line.
+      employees: hasUnknownPerson ? [] : [...employees],
+      ...toAmounts(cents),
+    }));
   const isSplit = split.length > 1 || split[0].department !== NO_DEPARTMENT;
   return { ...payroll, totals: toAmounts(totals), departments: isSplit ? split : [] };
 }

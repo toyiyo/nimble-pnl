@@ -175,7 +175,7 @@ export function MatchWithdrawalDialog({ restaurantId, payroll, payrolls, canEdit
             )}
             {showAll && Boolean(suggestions?.length) && (
               <p className="text-[13px] text-muted-foreground">
-                This list has up to 90 free bank lines, with the nearest dates first. Use Split for a line with a different amount.
+                Use Split for a line with a different amount.{suggestions?.length === 90 && ' The list shows only 90 lines, with the nearest dates.'}
               </p>
             )}
           </section>

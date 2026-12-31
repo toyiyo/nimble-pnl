@@ -157,6 +157,31 @@ describe('parsePayrollJournal for each provider', () => {
     expect(warnings[0]).toContain('The amount can count two times.');
   });
 
+  it('does not refuse two equal costs when a third column is zero', () => {
+    const csv = [`${HEADER},Employer Taxes,Match,Health,Dental`, row('A', 'Bar', '5,100,100,0'), row('B', 'Bar', '5,50,50,0')].join('\n');
+    const { payrolls, errors, warnings } = parsePayrollJournal(csv, { ...OTHER, uses: {
+      0: 'employee', 2: 'period', 3: 'check_date', 4: 'regular', 5: 'employee_taxes', 6: 'net_pay', 7: 'employer_taxes',
+      8: 'employer_contributions', 9: 'employer_contributions', 10: 'employer_contributions',
+    } });
+    expect(errors).toEqual([]);
+    expect(payrolls[0].totals.employer_contributions).toBe(300);
+    expect(warnings[0]).toContain('The amount can count two times.');
+  });
+
+  it('does not count the subtotal of an employee as pay', () => {
+    const csv = [`${HEADER},Employer Taxes,Note`, row('Lee Kim', 'Bar', '5,'), row('Lee Kim', 'Bar', '5,'),
+      'Lee Kim,Bar,,,200,20,180,10,Employee Total', row('Ana Paz', 'Bar', '5,'), 'Grand Total,,,,300,30,270,15,'].join('\n');
+    const { payrolls, errors } = parsePayrollJournal(csv, OTHER);
+    expect(errors).toEqual([]);
+    expect(payrolls[0].totals.net_pay).toBe(270);
+  });
+
+  it('sends no employee for a department with a row that has pay and no name', () => {
+    const csv = [`${HEADER},Employer Taxes`, row('Lee Kim', 'Office', '5'), row('', 'Office', '5'), row('Ana Paz', 'Bar', '5')].join('\n');
+    expect(parsePayrollJournal(csv, OTHER).payrolls[0].departments.map(({ department, employees }) => [department, employees]))
+      .toEqual([['Bar', [2]], ['Office', []]]);
+  });
+
   it('accepts a department with a name such as "Total Wine"', () => {
     const { payrolls, errors } = parsePayrollJournal([`${HEADER},Employer Taxes`, row('A', 'Total Wine', '5')].join('\n'), { provider: 'gusto' });
     expect(errors).toEqual([]);

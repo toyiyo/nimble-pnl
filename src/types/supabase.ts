@@ -19888,6 +19888,17 @@ export type Database = {
       skip:
         | { Args: { how_many: number; why: string }; Returns: string }
         | { Args: { "": string }; Returns: string }
+      single_bank_transfer_pairs: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          amount: number
+          entry_day: string
+          inflow_description: string
+          inflow_id: string
+          outflow_description: string
+          outflow_id: string
+        }[]
+      }
       skip_ledger_occurrence: {
         Args: { p_occurrence_id: string; p_reason: string; p_version: number }
         Returns: Json

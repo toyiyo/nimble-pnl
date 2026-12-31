@@ -14,6 +14,8 @@ export interface BankFeedBatchResult {
   updated: number;
   reposted: number;
   excluded: number;
+  /** The good copy took the place of a canceled line. An older database does not send it. */
+  swapped?: number;
   review: number;
   held: number;
   remaining: string[];
@@ -45,7 +47,7 @@ export async function sendBankFeedUpdates(
         break;
       }
       const result = data as BankFeedBatchResult;
-      totals.updated += result.updated + result.reposted + result.excluded;
+      totals.updated += result.updated + result.reposted + result.excluded + (result.swapped ?? 0);
       totals.needsReview += result.review;
       totals.held += result.held;
 

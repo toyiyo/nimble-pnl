@@ -1,7 +1,7 @@
 -- A stored bank line follows its Stripe transaction.
 -- Design: docs/superpowers/specs/2026-12-26-bank-feed-follow-design.md. Invented data only.
 BEGIN;
-SELECT plan(128);
+SELECT plan(130);
 SET LOCAL role TO postgres;
 
 INSERT INTO auth.users (id, email) VALUES
@@ -147,7 +147,9 @@ SELECT is(pg_temp.state('0103'), 'pending -13.00', 'it has no entry');
 
 -- Void
 SELECT pg_temp.line('0104', -30, 'ac07');
-SELECT is(pg_temp.sync(pg_temp.stripe('0104', 'void', -30, 2)), '{"excluded":1}', 'a canceled hold leaves the books');
+SELECT is(pg_temp.sync(pg_temp.stripe('0104', 'void', -30, 2)), '{"review":1}', 'a canceled line in the books waits for a person');
+SELECT is(pg_temp.state('0104') || ' ' || (pg_temp.review('0104')->>'reason'), 'pending -30.00 entry -30.00,30.00 no_copy', 'its entry stays');
+SELECT is(pg_temp.accept('0104')->>'action', 'excluded', 'the person takes it out');
 SELECT is(pg_temp.state('0104'), 'void -30.00 excluded', 'it is excluded and has no entry');
 SELECT is(pg_temp.bal('ac07'), 0.00, 'it is not a cost');
 SELECT is((SELECT excluded_reason FROM bank_transactions WHERE id = pg_temp.id('0104')), 'The bank canceled this transaction (Stripe status: void)', 'the reason is clear');
@@ -208,7 +210,7 @@ UPDATE snap SET s = pg_temp.snapshot();
 SELECT pg_temp.sync(pg_temp.stripe('0201', 'posted', -30, 2), pg_temp.stripe('0205', 'posted', -120, 2));
 SELECT is(pg_temp.snapshot(), (SELECT s FROM snap), 'a second run does not write the review rows again');
 SELECT is((get_bank_feed_changes(pg_temp.id('a1'), 2)->>'total') || ' ' || jsonb_array_length(get_bank_feed_changes(pg_temp.id('a1'), 2)->'rows'), '7 2', 'the list has a limit and the full count');
-SELECT is(pg_temp.review('0205') - 'bank_transaction_id' - 'split_key', '{"entry_date":"2026-03-05","description":"Test line 0205","bank_name":"Test Bank ••0001","amount":-100.00,"new_amount":-120.00,"new_status":"posted","step":"amount","reason":"split","detail":null,"can_accept":true}', 'a row has all values for the screen');
+SELECT is(pg_temp.review('0205') - 'bank_transaction_id' - 'split_key', '{"entry_date":"2026-03-05","description":"Test line 0205","bank_name":"Test Bank ••0001","amount":-100.00,"new_amount":-120.00,"new_status":"posted","step":"amount","reason":"split","detail":null,"can_accept":true,"copies":[]}', 'a row has all values for the screen');
 SELECT is((pg_temp.review('0201')->>'detail') || ' ' || (pg_temp.review('0202')->>'detail') || ' ' || (pg_temp.review('0207')->>'detail'), '2026-02 old_mark old_status', 'the detail gives the next step');
 SELECT is(pg_temp.err($$SELECT pg_temp.accept('0204')$$), 'LG042', 'accept refuses while an expense is matched');
 SELECT is(pg_temp.err($$SELECT pg_temp.accept('0201')$$), 'LG042', 'accept refuses in a closed month');
@@ -416,12 +418,13 @@ SELECT pg_temp.id(v.p), t.restaurant_id, t.id, 'ai', 'transfer', o.id, 'high', b
 FROM (VALUES ('e4', '0321', '0320'), ('e5', '0323', '0322')) v(p, line, other)
 JOIN bank_transactions t ON t.id = pg_temp.id(v.line) JOIN bank_transactions o ON o.id = pg_temp.id(v.other);
 SELECT pg_temp.sync(pg_temp.stripe('0320', 'posted', -60, 2), pg_temp.stripe('0322', 'void', -62, 2));
+SELECT pg_temp.accept('0322');
 SELECT is((SELECT string_agg(status, ' ') FROM bank_transaction_proposals WHERE id IN (pg_temp.id('e4'), pg_temp.id('e5'))), 'superseded superseded',
   'a new amount and a cancel end the transfer suggestion of the other line');
 
 -- Rights
 SELECT is(has_function_privilege('authenticated', 'apply_bank_feed_updates(uuid,uuid,jsonb)', 'execute')
-       OR has_function_privilege('authenticated', 'bank_feed_apply_line(uuid,jsonb,text)', 'execute')
+       OR has_function_privilege('authenticated', 'bank_feed_apply_line(uuid,jsonb,text,uuid)', 'execute')
        OR has_table_privilege('authenticated', 'bank_feed_changes', 'select, insert, update, delete')
        OR has_table_privilege('anon', 'bank_feed_start', 'select, insert, update, delete'), false, 'a user cannot call the sync or read the tables');
 SELECT is(pg_temp.err($$SELECT apply_bank_feed_updates(pg_temp.id('a1'), pg_temp.id('c1'), (SELECT jsonb_agg('{}'::jsonb) FROM generate_series(1, 201)))$$), '22023', 'a batch has 200 transactions or fewer');

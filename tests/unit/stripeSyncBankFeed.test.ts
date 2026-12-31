@@ -19,7 +19,7 @@ const txn = (id: string, o: Partial<StripeTxn> = {}): StripeTxn => ({
 });
 const txns = (n: number) => Array.from({ length: n }, (_, i) => txn(`t${i}`));
 const result = (o = {}) => ({
-  data: { updated: 0, reposted: 0, excluded: 0, review: 0, held: 0, remaining: [], ...o }, error: null,
+  data: { updated: 0, reposted: 0, excluded: 0, swapped: 0, review: 0, held: 0, remaining: [], ...o }, error: null,
 });
 
 describe('sendBankFeedUpdates', () => {
@@ -33,9 +33,14 @@ describe('sendBankFeedUpdates', () => {
   });
 
   it('sends 200 at a time and adds the counts', async () => {
-    const apply = vi.fn().mockResolvedValue(result({ updated: 3, reposted: 2, excluded: 1, review: 4, held: 9 }));
-    expect(await sendBankFeedUpdates(txns(201), apply)).toEqual({ updated: 12, needsReview: 8, held: 18, failed: false });
+    const apply = vi.fn().mockResolvedValue(result({ updated: 3, reposted: 2, excluded: 1, swapped: 1, review: 4, held: 9 }));
+    expect(await sendBankFeedUpdates(txns(201), apply)).toEqual({ updated: 14, needsReview: 8, held: 18, failed: false });
     expect(apply.mock.calls.map(([batch]) => batch.length)).toEqual([BANK_FEED_BATCH_SIZE, 1]);
+  });
+
+  it('counts correctly with a database from before the swap', async () => {
+    const apply = vi.fn().mockResolvedValue(result({ updated: 3, swapped: undefined }));
+    expect((await sendBankFeedUpdates(txns(1), apply)).updated).toBe(3);
   });
 
   it('sends the remaining transactions again', async () => {

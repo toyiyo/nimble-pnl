@@ -45,16 +45,24 @@ export function nextStep({ reason, detail, step }: BankFeedChange, isOwner: bool
       return 'It is a purchase of an asset. Change its category first.';
     case 'deposit':
       return step === 'void'
-        ? 'It is matched to a card deposit. Exclude it from its menu, because the bank canceled it.'
+        ? 'It is matched to a card deposit. Check your bank statement. If the deposit is there, keep it. If it is not there, exclude it from its menu.'
         : 'It is matched to a card deposit. The app cannot undo that match. Keep it as it is, and add a journal entry for the difference.';
     case 'split':
       return step === 'void'
-        ? 'It has a split. Accept takes the full transaction out of your books.'
+        ? 'It has a split, and we found no other copy. Check your bank statement. "Take it out" removes the full transaction from your books.'
         : 'It has a split. Accept deletes the split, and you split the new amount again.';
     case 'entry_differs':
-      return step === 'void'
-        ? 'Its entry in your books is not the usual one. Accept reverses that entry.'
-        : 'Its entry in your books is different from its category. Choose a different category, and then the correct one.';
+      return 'Its entry in your books is different from its category. Choose a different category, and then the correct one.';
+    case 'no_copy':
+      return 'We found no other copy of this payment. Check your bank statement. If the payment is there, keep it. If it is not there, take it out.';
+    case 'other_line':
+      return `Your list also has ${detail}, with the same amount. If that is the same payment, take this one out. If it is a different payment, keep this one.`;
+    case 'copy_ready':
+      return 'We found the good copy. It takes the same place in your books, and your totals do not change.';
+    case 'copy_choice':
+      return 'We are not sure which transaction is the good copy. Compare the dates with your bank statement. Use one of these, or keep this one.';
+    case 'copy_in_use':
+      return 'It has an excluded copy, but we cannot use it. That copy has its own match, or it came from a file. Keep this one, so that your books have the payment one time.';
     case 'not_posted':
       return `The books refused this change: ${detail ?? 'unknown error'}. Fix the cause, then accept.`;
     case 'returned':

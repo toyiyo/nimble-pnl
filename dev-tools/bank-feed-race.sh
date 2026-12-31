@@ -39,10 +39,10 @@ hold() { q -c "BEGIN" -c "$1" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null; 
 L=$(uuid); M=$(uuid); line "$L"; line "$M"
 hold "$(sync "$(stripe "$L" posted -6000), $(stripe "$M" void -5000)")" & p=$!
 sleep 0.5; out=$(q -c "$(sync "$(stripe "$M" void -5000), $(stripe "$L" posted -6000)")->>'unchanged'"); wait $p
-check "the second sync finds equal lines" "$out" 2
+check "the second sync finds the changed line equal" "$out" 1
 check "the changed line has one entry" "$(entries "$L")" 1
 check "it was posted again one time" "$(all_entries "$L")" 3
-check "the canceled line has no entry" "$(entries "$M")" 0
+check "the canceled line stays and waits" "$(entries "$M") $(reason "$M")" "1 no_copy"
 
 # 2. A user splits the line while the sync waits.
 L=$(uuid); line "$L"
@@ -81,4 +81,37 @@ sleep 0.5; out=$(q -c "SELECT accept_bank_feed_change('$L', 'posted', -60, bank_
 case "$out" in *"changed this transaction again"*) out=refused ;; esac
 check "the accept waits, and then it is refused" "$out" refused
 check "the split line keeps its amount" "$(amount "$L")" -50.00
+
+# 6. The bank cancels the copy in the books. One line in the books and its excluded copy.
+bank() { q -c "SELECT concat_ws(' ', stripe_transaction_id, status, COALESCE(excluded_reason, 'in')) FROM bank_transactions WHERE id = '$1'"; }
+pair() { # line copy cents: both posted, each pair has its own amount
+  q -c "INSERT INTO bank_transactions (id, restaurant_id, connected_bank_id, stripe_transaction_id, transaction_date, description, amount, status, raw_data)
+        SELECT x::uuid, '$R', '$B', 'race_' || x, '2026-03-05 12:00+00', 'Race line', $3 / 100.0, 'posted',
+          jsonb_build_object('id', 'race_' || x, 'status', 'posted', 'amount', $3) FROM unnest(ARRAY['$1', '$2']) x" \
+    -c "SELECT categorize_bank_transaction('$1', '$C1')" -c "SELECT exclude_bank_transaction('$2', 'Duplicate')" >/dev/null; }
+L=$(uuid); M=$(uuid); pair "$L" "$M" -7100
+hold "$(sync "$(stripe "$L" void -7100)")" & p=$!
+sleep 0.5; q -c "$(sync "$(stripe "$M" posted -7100)")" >/dev/null; wait $p
+check "two syncs: the good copy is in the books" "$(bank "$L")" "race_$M posted in"
+check "two syncs: the canceled copy is out" "$(bank "$M")" "race_$L void Duplicate"
+check "two syncs: the first entry stays" "$(all_entries "$L")" 1
+
+# 7. A person puts the copy back while the sync waits. Then no copy is free.
+L=$(uuid); M=$(uuid); pair "$L" "$M" -7200
+hold "SELECT undo_exclude_bank_transaction('$M')" & p=$!
+sleep 0.5; q -c "$(sync "$(stripe "$L" void -7200)")" >/dev/null; wait $p
+check "the sync sees that the copy is in the books" "$(bank "$L") $(reason "$L")" "race_$L posted in other_line"
+
+# 8. The owner repair and the sync work on the same pair.
+U=$(uuid)
+q -c "INSERT INTO auth.users (id, email) VALUES ('$U', 'race-$U@example.com')" -c "INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES ('$U', '$R', 'owner')" >/dev/null
+L=$(uuid); M=$(uuid); pair "$L" "$M" -7300
+q -c "INSERT INTO bank_feed_changes (bank_transaction_id, restaurant_id, reason, stripe_data, new_status, new_amount)
+      SELECT '$L', '$R', 'older_line', $(stripe "$L" void -7300), 'void', -73" >/dev/null
+OWNER="SET LOCAL request.jwt.claims = '{\"sub\":\"$U\",\"role\":\"authenticated\"}'"
+q -c "BEGIN" -c "$OWNER" -c "SELECT apply_bank_feed_repair('$R', preview_bank_feed_repair('$R')->>'token', true)" -c "SELECT pg_sleep(1.5)" -c "COMMIT" >/dev/null & p=$!
+sleep 0.5; q -c "$(sync "$(stripe "$M" posted -7300), $(stripe "$L" void -7300)")" >/dev/null; wait $p
+check "repair and sync: the good copy is in the books" "$(bank "$L")" "race_$M posted in"
+check "repair and sync: the canceled copy is out" "$(bank "$M")" "race_$L void Duplicate"
+check "repair and sync: the first entry stays, and nothing waits" "$(all_entries "$L") $(reason "$L")" "1 none"
 exit $fail

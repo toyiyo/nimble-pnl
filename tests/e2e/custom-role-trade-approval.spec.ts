@@ -134,11 +134,18 @@ async function seedPendingTrade(page: Page, restaurantId: string): Promise<{ tra
       .from('shift_trades')
       .insert({
         restaurant_id: restId, offered_shift_id: shift.id,
-        offered_by_employee_id: offerer.id, accepted_by_employee_id: accepter.id,
-        target_employee_id: null, status: 'pending_approval',
+        offered_by_employee_id: offerer.id, target_employee_id: null, status: 'open',
       })
       .select('id').single();
     if (tErr) throw new Error(`trade insert: ${tErr.message}`);
+
+    // A direct insert can only be an open trade. The owner sets the accepter.
+    const { data: accepted, error: aErr } = await supabase
+      .from('shift_trades')
+      .update({ accepted_by_employee_id: accepter.id, status: 'pending_approval' })
+      .eq('id', trade.id)
+      .select('id');
+    if (aErr || accepted?.length !== 1) throw new Error(`trade accept: ${aErr?.message ?? 'no row'}`);
 
     return { tradeId: trade.id as string };
   }, restaurantId);

@@ -4,11 +4,16 @@ import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supa
 import { sendEmailResult, sendPaced } from "../_shared/emailQueue.ts";
 import { truncateError } from "../_shared/emailSendSummary.ts";
 import { sendWebPushToUser, sendWebPushToUsers } from '../_shared/webPushHelper.ts';
+import { NOTIFICATION_FROM } from '../_shared/notificationHelpers.ts';
 import { selectBroadcastPushUserIds } from '../_shared/webPushFanout.ts';
 import { resolveCreatedTradeEmailRecipients, type DirectedTarget } from '../_shared/tradeEmailAudience.ts';
 import { resolveChannels, type SupabaseLike } from '../_shared/resolveChannels.ts';
 import { TRADE_ACTION_TYPE } from '../_shared/notificationActionTypes.ts';
 import { tentativeEmailBlock, tentativePushBody } from '../_shared/draftTradeNote.ts';
+import { safeTz } from '../_shared/timezone.ts';
+import { deliverClaimed, emailResultToChannel, emptyClaimAnswer, pushResultToChannel, type LedgerLink } from '../_shared/scheduleNotificationDelivery.ts';
+import { makeDeliverDeps } from '../_shared/scheduleNotificationSenders.ts';
+import { approvalDeps, approvalEmailCounts, claimApproval, type ApprovalClient } from '../_shared/tradeApprovalNotice.ts';
 import {
   buildWithdrawnNotice,
   checkWithdrawnTrade,
@@ -420,6 +425,14 @@ const handler = async (req: Request): Promise<Response> => {
       }
     }
 
+    // The same rule for `approved`: the notice is true only for an approved trade.
+    if (action === 'approved' && trade.status !== 'approved') {
+      return new Response(
+        JSON.stringify({ error: 'The trade is not approved.' }),
+        { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     // Independent per-channel gating (email/push may be toggled separately).
     const ch = await resolveChannels(
       admin as unknown as SupabaseLike,
@@ -525,6 +538,96 @@ const handler = async (req: Request): Promise<Response> => {
     // the push channel, e.g. a directed trade whose target has no email on file).
     const content = action === 'withdrawn' ? withdrawnEmailContent(withdrawnFor('offerer')) : ACTION_CONTENT[action];
     const employeeName = action === 'accepted' ? acceptedByName : offeredByName;
+
+    // An approval also writes a schedule change. Send it through the
+    // notification ledger, so the next publish does not send it again and a
+    // failed send stays on the pending list. Null: no ledger row can carry
+    // this notice (for example, a draft shift), so the code below sends it.
+    // With both channels off, do not claim: the publish notice still goes out.
+    const approval = action === 'approved' && (ch.email || ch.push)
+      ? await claimApproval(admin as unknown as ApprovalClient, trade)
+      : null;
+    if (approval) {
+      const { changeLogId, claims } = approval;
+      let emailsTried = 0;
+      const base = makeDeliverDeps({
+        serviceClient: admin,
+        restaurantId: trade.restaurant_id,
+        restaurantName,
+        timeZone: safeTz(trade.restaurant?.timezone),
+        resendApiKey,
+        channels: { email: ch.email, push: ch.push },
+      });
+      const html = generateEmailHtml(content, employeeName, shiftDetails, restaurantName, trade.manager_note);
+      const deps = approvalDeps(
+        base,
+        {
+          sendEmail: async (employee, _lines, notificationId, remainingMs) => {
+            const [result] = await sendPaced(
+              [employee],
+              () =>
+                sendEmailResult(resendApiKey, NOTIFICATION_FROM, employee.email ?? '', content.subject(), html, undefined, {
+                  idempotencyKey: notificationId,
+                }),
+              { intervalMs: 0, budgetMs: remainingMs, label: `shift-trade-approved ${notificationId}` }
+            );
+            emailsTried++;
+            if (!result.ok) {
+              const detail = result.error ? truncateError(result.error) : `HTTP ${result.status}`;
+              console.error(`Failed to send shift trade approval email [${result.status}]: ${detail}`);
+            }
+            return emailResultToChannel(result);
+          },
+          sendPush: async (employee, _lines, notificationId, remainingMs) => {
+            if (!employee.user_id) return 'unavailable';
+            const result = await sendWebPushToUser(
+              admin,
+              employee.user_id,
+              trade.restaurant_id,
+              {
+                title: 'Shift Trade Update',
+                body: content.subject(),
+                url: EMPLOYEE_SHIFTS_ROUTE,
+                tag: `schedule-notification-${notificationId}`,
+              },
+              { deadlineMs: Date.now() + remainingMs }
+            );
+            return pushResultToChannel(result);
+          },
+        },
+        claims,
+        changeLogId,
+        ch.email && ch.push
+      );
+
+      if (claims.length === 0) {
+        // Another run has this change or finished it. Log the ledger state.
+        const { data: links } = await admin
+          .from('schedule_notification_changes')
+          .select('employee_id, schedule_notifications!inner(status, claimed_at)')
+          .eq('change_log_id', changeLogId)
+          .eq('restaurant_id', trade.restaurant_id);
+        console.log(
+          `Trade approval ${tradeId}: nothing to claim`,
+          JSON.stringify(emptyClaimAnswer((links ?? []) as LedgerLink[]).body)
+        );
+      }
+      const outcomes = await deliverClaimed(claims, deps);
+      if (outcomes.some((o) => o.status === 'sent')) {
+        // The same stamp as notify-shift-changed: the first send of the change.
+        const { error: stampError } = await admin
+          .from('schedule_change_logs')
+          .update({ notified_at: new Date().toISOString() })
+          .eq('id', changeLogId)
+          .eq('restaurant_id', trade.restaurant_id)
+          .is('notified_at', null);
+        if (stampError) console.error(`Trade approval: failed to stamp notified_at on ${changeLogId}`, stampError);
+      }
+      return new Response(
+        JSON.stringify({ success: true, ...approvalEmailCounts(outcomes, emailsTried) }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     // Determine recipients based on action. `admin`, not `supabase`: buildEmails
     // reads `employees.email` for the open-trade broadcast, which the caller's

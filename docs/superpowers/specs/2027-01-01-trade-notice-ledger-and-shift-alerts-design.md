@@ -60,6 +60,7 @@ Date: 2027-01-01. Status: approved by the owner (fixes 1 and 2).
 |---|---|
 | iPhone browser tab | The install banner with the steps for alerts |
 | Push supported, off | The "Get instant shift updates" banner |
+| Push on for another restaurant | No banner. The More page offers a switch to this restaurant |
 | Push blocked | No banner. The More page tells how to allow it |
 | Push on | No banner. The More page shows the switch on |
 
@@ -79,8 +80,8 @@ the same time there.
   1. Tap Share.
   2. Tap "Add to Home Screen".
   3. Open EasyShiftHQ from the Home Screen, sign in, and turn on shift alerts.
-- `InstallBanner`: on iOS, the title is "Turn on shift alerts" and the body is
-  `IosInstallSteps`. The close button gets an `aria-label`.
+- `InstallBanner`: on iOS **and on `/employee` pages only**, the title is "Turn on shift alerts" and the body is
+  `IosInstallSteps`. Other pages keep the current text. The close button gets an `aria-label`.
 - `EnableNotificationsBanner` also shows on `EmployeeSchedule` and
   `AvailableShiftsPage`, below the page header.
 - `ShiftAlertsSetting` (new), on the More page: a switch, with a state for each
@@ -92,12 +93,25 @@ the same time there.
     user read their own rows
     (`supabase/migrations/20260412220000_create_web_push_subscriptions.sql:20-23`).
     If the read fails, the hook uses the browser state.
+  - One browser endpoint has one row per user, so a phone gets alerts for one
+    restaurant at a time
+    (`supabase/migrations/20260412220000_create_web_push_subscriptions.sql:10`).
+    `otherRestaurant` is true when the row is for another restaurant.
+  - The check stops after 5 seconds, runs again for a new user or restaurant,
+    and reads the permission again when the page becomes visible.
   - `dismiss` sets state.
   - `error` holds a message for a failed subscribe or unsubscribe. The banner
     and the switch show it with `role="alert"`.
 
 The dismissal stays in localStorage. It is a UI choice for one device and not
 cached data, so the "No Manual Caching" rule does not apply.
+
+### Decided trade-offs
+
+- An Android tab can show the install banner and the alerts banner together. The
+  two actions are different, and both help.
+- Sign-out does not delete the subscription row. This is the current behavior.
+  A new user of the phone sees "off" and can turn on alerts.
 
 ## Fix 2: record trade notices
 
@@ -107,8 +121,9 @@ change row.
 1. Keep all current gates: the trade read under RLS, then the membership check.
 2. Find the change row: same restaurant, `shift_id = offered_shift_id`,
    `changed_at = reviewed_at`, `change_type = 'updated'`, `tracked`.
-3. No row (the shift is a draft, or the trade is not approved): use the current
-   send path. A draft has no ledger row, and the next publish tells the accepter.
+   Use the `reviewed_at` string as the API returns it: a JavaScript `Date` drops
+   the microseconds. First, answer 409 when the trade is not approved.
+3. No row (the shift is a draft): use the current send path. A draft has no ledger row, and the next publish tells the accepter.
 4. Row found: claim it with source `shift_change` and the change id. Then call
    `deliverClaimed` with the **trade** email and push text, and the row id as
    the Idempotency-Key and the push tag.
@@ -116,7 +131,10 @@ change row.
    For that row, send the schedule text, so that no change is lost.
 5. The claim is empty: another run has the change or finished it. Send nothing.
 6. A send that fails leaves the row `failed`. The pending list shows it, and the
-   next publish sends it.
+   next publish of that week sends it. The limits of the claim stay: 5 attempts
+   for a rejected send, and 60 minutes for a send with no answer. After that, the
+   list shows `gave_up` or `in_doubt`, and a manager must tell the employee.
+7. After a send, stamp `notified_at`, as `notify-shift-changed` does.
 
 ### Decisions
 
@@ -127,7 +145,8 @@ change row.
   one is off and the other cannot reach an employee, mark the row `deferred`
   and not `skipped`, so the next publish can reach that employee.
 - **Lookup or claim error.** Log it and use the current send path. A second
-  notice at the next publish is better than no notice now.
+  notice at the next publish is better than no notice now. If the claim
+  committed and its answer was lost, the row stays `claimed`, then `in_doubt`.
 - **Load error after the claim.** `deliverClaimed` gives the rows back and
   throws. The function answers 500, and the rows stay on the pending list.
 - **Retry with another text.** The next publish sends the schedule text with the
@@ -152,7 +171,9 @@ The trade notifier is one more `Worker` of
 `specs/tla/publish-notifications/PublishNotifications.tla`. It uses the same
 claim and mark functions, so the model does not change. TLC result on
 2027-01-01: `10/10 configs matched their EXPECT` (main config: pass, 68225
-distinct states). The direct send after a lookup error is outside the model.
+distinct states). The model covers the claim and the mark. It does not cover the
+direct send after a lookup error, `deferred` for one disabled channel, or two
+texts for one key.
 
 ## Tests
 

@@ -1,10 +1,16 @@
 import { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { X, Download, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Capacitor } from '@capacitor/core';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { IosInstallSteps } from '@/components/IosInstallSteps';
 import { cn } from '@/lib/utils';
+import { isIosDevice, isStandalone } from '@/lib/installState';
+import { isDismissalActive, readDismissedAt, writeDismissedAt } from '@/lib/promptDismissal';
+
+const DISMISS_KEY = 'install-banner-dismissed';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -16,6 +22,7 @@ export function InstallBanner() {
   const [showBanner, setShowBanner] = useState(false);
   const [platform, setPlatform] = useState<'ios' | 'android' | 'desktop' | null>(null);
   const isMobile = useIsMobile();
+  const { pathname } = useLocation();
 
   useEffect(() => {
     // Don't show banner if already in Capacitor native app
@@ -24,19 +31,18 @@ export function InstallBanner() {
     }
 
     // Check if already installed as PWA
-    if (window.matchMedia('(display-mode: standalone)').matches) {
+    if (isStandalone()) {
       return;
     }
 
-    // Check if user dismissed banner before
-    const dismissed = localStorage.getItem('install-banner-dismissed');
-    if (dismissed) {
+    // A dismissal holds for 30 days, then the banner asks again.
+    if (isDismissalActive(readDismissedAt(DISMISS_KEY))) {
       return;
     }
 
     // Detect platform
     const userAgent = navigator.userAgent.toLowerCase();
-    const isIOS = /iphone|ipad|ipod/.test(userAgent);
+    const isIOS = isIosDevice();
     const isAndroid = /android/.test(userAgent);
     const isSafari = /safari/.test(userAgent) && !/chrome/.test(userAgent);
 
@@ -74,10 +80,14 @@ export function InstallBanner() {
 
   const handleDismiss = () => {
     setShowBanner(false);
-    localStorage.setItem('install-banner-dismissed', 'true');
+    writeDismissedAt(DISMISS_KEY);
   };
 
   if (!showBanner) return null;
+
+  // On an iPhone, the shortcut is what makes shift alerts possible. Only the
+  // crew pages say so: the banner also shows on public pages.
+  const showAlertSteps = platform === 'ios' && /^\/employee(\/|$)/.test(pathname);
 
   return (
     <Card className={cn(
@@ -94,9 +104,11 @@ export function InstallBanner() {
         </div>
         
         <div className="flex-1 space-y-2">
-          <h3 className="font-semibold text-sm">Install EasyshiftHQ</h3>
+          <h3 className="font-semibold text-sm">{showAlertSteps ? 'Turn on shift alerts' : 'Install EasyshiftHQ'}</h3>
           
-          {platform === 'ios' && (
+          {showAlertSteps && <IosInstallSteps />}
+
+          {platform === 'ios' && !showAlertSteps && (
             <div className="text-xs text-muted-foreground space-y-1">
               <p>Tap the Share button <span className="inline-block">⎋</span> then "Add to Home Screen" for quick access.</p>
             </div>
@@ -153,6 +165,7 @@ export function InstallBanner() {
           size="sm"
           variant="ghost"
           onClick={handleDismiss}
+          aria-label="Close"
           className="flex-shrink-0 h-8 w-8 p-0"
         >
           <X className="h-4 w-4" />

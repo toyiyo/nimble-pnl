@@ -17,6 +17,7 @@ const mockHookReturn = vi.hoisted(() => ({
   subscribe: mockSubscribe,
   dismiss: mockDismiss,
   isLoading: false,
+  error: null as string | null,
   isSupported: true,
   isSubscribed: false,
   permission: 'default' as NotificationPermission | null,
@@ -36,6 +37,7 @@ describe('EnableNotificationsBanner', () => {
     vi.clearAllMocks();
     mockHookReturn.shouldShowBanner = true;
     mockHookReturn.isLoading = false;
+    mockHookReturn.error = null;
     mockHookReturn.subscribe = mockSubscribe;
     mockHookReturn.dismiss = mockDismiss;
   });
@@ -55,6 +57,12 @@ describe('EnableNotificationsBanner', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /enable/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /not now/i })).toBeInTheDocument();
+  });
+
+  it('shows a failed subscribe as an alert', () => {
+    mockHookReturn.error = 'Alerts did not turn on. Try again.';
+    render(<EnableNotificationsBanner />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Alerts did not turn on. Try again.');
   });
 
   it('"Enable" button calls subscribe', () => {

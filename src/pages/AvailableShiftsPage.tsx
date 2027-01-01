@@ -25,6 +25,7 @@ import {
   EmployeePageSkeleton,
   EmployeeNotLinkedState,
 } from '@/components/employee';
+import { EnableNotificationsBanner } from '@/components/EnableNotificationsBanner';
 import { OpenShiftCard } from '@/components/scheduling/OpenShiftCard';
 import { ClaimConfirmDialog } from '@/components/scheduling/ClaimConfirmDialog';
 import { ShiftProtectionWarning } from '@/components/scheduling/ShiftProtectionWarning';
@@ -567,6 +568,8 @@ export default function AvailableShiftsPage() {
           </Button>
         </Link>
       </div>
+
+      <EnableNotificationsBanner />
 
       {/* Feed */}
       <div className="space-y-3">

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { ShiftAlertsSetting } from '@/components/employee/ShiftAlertsSetting';
 import { TradeCountBadge } from '@/components/employee/TradeCountBadge';
 import { Clock, KeyRound, CalendarCheck, ShoppingBag, Coins, Settings, ChevronRight, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
@@ -57,6 +58,10 @@ function EmployeeMore() {
             </Link>
           );
         })}
+      </div>
+
+      <div className="rounded-xl border border-border/40 bg-background overflow-hidden">
+        <ShiftAlertsSetting />
       </div>
 
       <div className="rounded-xl border border-border/40 bg-background overflow-hidden">

@@ -15,24 +15,36 @@ const UNSUBSCRIBE_ERROR = 'Alerts did not turn off. Try again.';
 /** off: no alerts here; on: this user and restaurant; other: another restaurant. */
 type SubscriptionState = 'off' | 'on' | 'other';
 
-async function readSubscriptionState(userId: string, restaurantId: string): Promise<SubscriptionState> {
-  const registration = await navigator.serviceWorker.ready;
-  const subscription = await registration.pushManager.getSubscription();
-  if (!subscription) return 'off';
-  // The sender reads the row, so a browser subscription alone is not proof: a
-  // shared phone can hold the subscription of another user.
+/** The restaurant of this user's row for the endpoint, or null for no row. */
+async function readRowRestaurant(userId: string, endpoint: string): Promise<string | null> {
   const { data, error } = await supabase
     .from('web_push_subscriptions')
     .select('restaurant_id')
     .eq('user_id', userId)
-    .eq('endpoint', subscription.endpoint)
+    .eq('endpoint', endpoint)
     .maybeSingle();
-  if (error) {
-    console.warn('Failed to read the push subscription row:', error);
-    return 'on';
+  if (error) throw error;
+  return data?.restaurant_id ?? null;
+}
+
+async function readSubscriptionState(
+  userId: string,
+  restaurantId: string,
+  previous: SubscriptionState | undefined
+): Promise<SubscriptionState> {
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription) return 'off';
+  try {
+    // The sender reads the row, so a browser subscription alone is not proof:
+    // a shared phone can hold the subscription of another user.
+    const rowRestaurant = await readRowRestaurant(userId, subscription.endpoint);
+    if (!rowRestaurant) return 'off';
+    return rowRestaurant === restaurantId ? 'on' : 'other';
+  } catch (err) {
+    console.warn('Failed to read the push subscription row:', err);
+    return previous ?? 'on';
   }
-  if (!data) return 'off';
-  return data.restaurant_id === restaurantId ? 'on' : 'other';
 }
 
 function getVapidPublicKey(): string | undefined {
@@ -91,7 +103,12 @@ export function useWebPushSubscription() {
   const canCheck = isSupported && Boolean(userId && restaurantId);
   const { data: checked, isError: checkFailed } = useQuery({
     queryKey: [QUERY_KEY, userId, restaurantId],
-    queryFn: () => readSubscriptionState(userId!, restaurantId!),
+    queryFn: () =>
+      readSubscriptionState(
+        userId!,
+        restaurantId!,
+        queryClient.getQueryData<SubscriptionState>([QUERY_KEY, userId, restaurantId])
+      ),
     enabled: canCheck,
     staleTime: 30_000,
     // A browser can drop the subscription when the user blocks notifications.
@@ -117,7 +134,10 @@ export function useWebPushSubscription() {
       await queryClient.cancelQueries({ queryKey: [QUERY_KEY] });
       queryClient.setQueryData([QUERY_KEY, userId, restaurantId], next);
       // The other restaurants of this user read the row again when they show.
-      await queryClient.invalidateQueries({ queryKey: [QUERY_KEY], refetchType: 'none' });
+      await queryClient.invalidateQueries({
+        queryKey: [QUERY_KEY],
+        predicate: (query) => query.queryKey[2] !== restaurantId,
+      });
     },
     [queryClient, userId, restaurantId]
   );
@@ -166,9 +186,10 @@ export function useWebPushSubscription() {
       // subscribe() returns a subscription that exists. That one can carry the
       // alerts of another restaurant, so a failed save must not end it.
       let existing = await registration.pushManager.getSubscription();
-      if (existing && checked === 'off') {
+      if (existing && (await readRowRestaurant(userId, existing.endpoint)) === null) {
         // This user has no row for it, so it belongs to another user of this
-        // phone. End it, or that user's alerts still show here.
+        // phone. End it, or that user's alerts still show here. Read the row
+        // now: the value on screen can be old. A failed read stops the change.
         await existing.unsubscribe();
         existing = null;
       }
@@ -198,7 +219,7 @@ export function useWebPushSubscription() {
     } finally {
       setIsLoading(false);
     }
-  }, [isSupported, userId, restaurantId, checked, saveState]);
+  }, [isSupported, userId, restaurantId, saveState]);
 
   const unsubscribe = useCallback(async () => {
     if (!isSupported) return;

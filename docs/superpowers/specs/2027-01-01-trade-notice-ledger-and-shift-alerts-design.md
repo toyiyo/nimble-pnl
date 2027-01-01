@@ -92,7 +92,8 @@ the same time there.
     database has the row for this user, endpoint, and restaurant. RLS lets a
     user read their own rows
     (`supabase/migrations/20260412220000_create_web_push_subscriptions.sql:20-23`).
-    If the read fails, the hook uses the browser state.
+    If the read fails, the hook keeps the last state, or uses the browser state
+    when it has no last state.
   - One browser endpoint has one row per user, so a phone gets alerts for one
     restaurant at a time
     (`supabase/migrations/20260412220000_create_web_push_subscriptions.sql:10`).
@@ -130,7 +131,10 @@ change row.
    The change must also move the shift from the offerer to the accepter. The
    INSERT policy lets an employee write a trade row with any status
    (`supabase/migrations/20260105000000_fix_shift_trades_rls.sql:8-24`), so a
-   forged row must not claim the notice of another employee.
+   forged row must not claim the notice of another employee. One case stays:
+   the offerer forges a trade for a real move between the same two employees.
+   A stricter INSERT policy stops it, and also stops a false approval email
+   on the direct path. That is a separate migration.
    Use the `reviewed_at` string as the API returns it: a JavaScript `Date` drops
    the microseconds. First, answer 409 when the trade is not approved.
 3. No row (the shift is a draft): use the current send path. A draft has no ledger row, and the next publish tells the accepter.

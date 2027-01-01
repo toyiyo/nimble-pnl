@@ -521,6 +521,19 @@ describe('useWebPushSubscription hook', () => {
     expect(result.current.isSubscribed).toBe(true);
   });
 
+  it('does not turn off alerts that another tab moved to another restaurant', async () => {
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isSubscribed).toBe(true));
+    mockRow.read.mockResolvedValue({ data: { restaurant_id: 'other-restaurant' }, error: null });
+
+    await act(() => result.current.unsubscribe());
+
+    expect(mockUnsubscribe).not.toHaveBeenCalled();
+    expect(mockSupabaseFunctions.invoke).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.otherRestaurant).toBe(true));
+  });
+
   it('sets an error when the browser cannot unsubscribe', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     mockPushManager.getSubscription.mockResolvedValue(mockSubscription);

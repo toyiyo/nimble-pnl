@@ -230,6 +230,12 @@ export function useWebPushSubscription() {
       const subscription = await registration.pushManager.getSubscription();
       if (subscription) {
         const endpoint = subscription.endpoint;
+        // Another tab can move the alerts to another restaurant. Do not end those.
+        const rowRestaurant = userId ? await readRowRestaurant(userId, endpoint) : null;
+        if (rowRestaurant && rowRestaurant !== restaurantId) {
+          await saveState('other');
+          return;
+        }
         await subscription.unsubscribe();
         // The endpoint is dead now. If this delete fails, the next send gets a
         // 404 or 410 and deletes the row.
@@ -246,7 +252,7 @@ export function useWebPushSubscription() {
     } finally {
       setIsLoading(false);
     }
-  }, [isSupported, saveState]);
+  }, [isSupported, userId, restaurantId, saveState]);
 
   const dismiss = useCallback(() => {
     setDismissedAt(writeDismissedAt(DISMISS_KEY));

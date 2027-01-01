@@ -59,6 +59,11 @@ describe('EnableNotificationsBanner', () => {
     expect(screen.getByRole('button', { name: /not now/i })).toBeInTheDocument();
   });
 
+  it('shows no alert when there is no error', () => {
+    render(<EnableNotificationsBanner />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('shows a failed subscribe as an alert', () => {
     mockHookReturn.error = 'Alerts did not turn on. Try again.';
     render(<EnableNotificationsBanner />);

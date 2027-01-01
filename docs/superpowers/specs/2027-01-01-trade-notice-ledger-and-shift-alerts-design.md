@@ -1,0 +1,165 @@
+# Trade notice ledger and shift alerts
+
+Date: 2027-01-01. Status: approved by the owner (fixes 1 and 2).
+
+## Problem
+
+1. Most of a crew gets shift notices by email only. The app asks for phone
+   notices on two pages that staff do not open first, and the iPhone text does
+   not say that the Home Screen shortcut turns on the alerts.
+2. The trade notifier sends the approval notice and does not write the
+   notification ledger. The pending list then shows both employees as not told,
+   and the next publish tells them again.
+
+## Scope
+
+- Phones use the **Home Screen shortcut** (the installed web app).
+- Out of scope: the native mobile app, FCM, and APNs.
+
+## Current behavior
+
+- The request for phone notices shows only on the Clock page
+  (`src/pages/EmployeeClock.tsx:385`) and the Requests page
+  (`src/pages/EmployeePortal.tsx:408`).
+- `shouldShowBanner` already asks again after 30 days
+  (`src/hooks/useWebPushSubscription.ts:30-33`).
+- `dismiss` writes localStorage and sets no state
+  (`src/hooks/useWebPushSubscription.ts:152-154`), so the banner stays until
+  another render.
+- `isSubscribed` starts as `false` and reads only the browser subscription
+  (`src/hooks/useWebPushSubscription.ts:57-71`). The sender filters by user and
+  restaurant (`supabase/functions/_shared/webPushHelper.ts:137-138`), so the
+  browser state can be wrong for a shared phone.
+- A failed subscribe writes only to the console
+  (`src/hooks/useWebPushSubscription.ts:123-124`).
+- The install banner says "for quick access" on iPhone
+  (`src/components/InstallBanner.tsx:101`), and a dismissal hides it for good
+  (`src/components/InstallBanner.tsx:32-35`, `src/components/InstallBanner.tsx:77`).
+  It shows on every page (`src/App.tsx:393`).
+- The trade notifier sends one email per participant and one web push per
+  participant (`supabase/functions/send-shift-trade-notification/index.ts:582`,
+  `:703`). It has no ledger call.
+- `approve_shift_trade` sets `reviewed_at = NOW()` and changes the shift holder
+  in one transaction
+  (`supabase/migrations/20261220120200_shift_trade_holder_checks.sql:370-383`).
+  `schedule_change_logs.changed_at` defaults to `NOW()`
+  (`supabase/migrations/20251123000000_schedule_publishing.sql:30`). `NOW()` is
+  the transaction time, so the two values are equal for one approval.
+- The ledger has a claim function and a mark function, for `service_role` only
+  (`supabase/migrations/20261128120400_schedule_notification_claim.sql:219`,
+  `:265`). The claim accepts the sources `publish` and `shift_change`
+  (`:51`). With a change id, it claims only that change (`:70-82`).
+- `deliverClaimed` sends each claimed row and marks it after the provider
+  answers (`supabase/functions/_shared/scheduleNotificationDelivery.ts`).
+
+## Fix 1: ask better
+
+### One prompt per phone state
+
+| State | What the user sees |
+|---|---|
+| iPhone browser tab | The install banner with the steps for alerts |
+| Push supported, off | The "Get instant shift updates" banner |
+| Push blocked | No banner. The More page tells how to allow it |
+| Push on | No banner. The More page shows the switch on |
+
+An iPhone browser tab has no `PushManager`, so the two banners cannot show at
+the same time there.
+
+### Changes
+
+- `src/lib/installState.ts` (new): `isIosDevice()`, `isStandalone()`, and
+  `needsIosInstall()`. An iPad that reports "Macintosh" with touch points counts
+  as iOS. `needsIosInstall()` is false in the native app.
+- `src/lib/promptDismissal.ts` (new): one 30-day rule for both banners. The old
+  value `'true'` of the install banner is not a date, so the app asks those
+  users again. This is intended.
+- `src/components/IosInstallSteps.tsx` (new): the 3 steps, used by the install
+  banner and the More page.
+  1. Tap Share.
+  2. Tap "Add to Home Screen".
+  3. Open EasyShiftHQ from the Home Screen, sign in, and turn on shift alerts.
+- `InstallBanner`: on iOS, the title is "Turn on shift alerts" and the body is
+  `IosInstallSteps`. The close button gets an `aria-label`.
+- `EnableNotificationsBanner` also shows on `EmployeeSchedule` and
+  `AvailableShiftsPage`, below the page header.
+- `ShiftAlertsSetting` (new), on the More page: a switch, with a state for each
+  row of the table, a skeleton during the check, and "not supported".
+- `useWebPushSubscription`:
+  - `isChecking` is true until the first check ends. The banner waits for it.
+  - `isSubscribed` is true only when the browser has a subscription **and** the
+    database has the row for this user, endpoint, and restaurant. RLS lets a
+    user read their own rows
+    (`supabase/migrations/20260412220000_create_web_push_subscriptions.sql:20-23`).
+    If the read fails, the hook uses the browser state.
+  - `dismiss` sets state.
+  - `error` holds a message for a failed subscribe or unsubscribe. The banner
+    and the switch show it with `role="alert"`.
+
+The dismissal stays in localStorage. It is a UI choice for one device and not
+cached data, so the "No Manual Caching" rule does not apply.
+
+## Fix 2: record trade notices
+
+For `approved` only. The other actions do not change a shift, so they have no
+change row.
+
+1. Keep all current gates: the trade read under RLS, then the membership check.
+2. Find the change row: same restaurant, `shift_id = offered_shift_id`,
+   `changed_at = reviewed_at`, `change_type = 'updated'`, `tracked`.
+3. No row (the shift is a draft, or the trade is not approved): use the current
+   send path. A draft has no ledger row, and the next publish tells the accepter.
+4. Row found: claim it with source `shift_change` and the change id. Then call
+   `deliverClaimed` with the **trade** email and push text, and the row id as
+   the Idempotency-Key and the push tag.
+   A row that a publish claimed first can hold more changes than this trade.
+   For that row, send the schedule text, so that no change is lost.
+5. The claim is empty: another run has the change or finished it. Send nothing.
+6. A send that fails leaves the row `failed`. The pending list shows it, and the
+   next publish sends it.
+
+### Decisions
+
+- **No migration.** `shift_change` is true for a trade: the shift changed. A new
+  source value needs a CHECK change and a new claim function for no gain.
+- **Channel settings.** The trade notice has its own email and push settings. If
+  both are off, do not claim: the publish notice still tells the employees. If
+  one is off and the other cannot reach an employee, mark the row `deferred`
+  and not `skipped`, so the next publish can reach that employee.
+- **Lookup or claim error.** Log it and use the current send path. A second
+  notice at the next publish is better than no notice now.
+- **Load error after the claim.** `deliverClaimed` gives the rows back and
+  throws. The function answers 500, and the rows stay on the pending list.
+- **Retry with another text.** The next publish sends the schedule text with the
+  same key. If the first email did not arrive, the new text goes out. If it
+  arrived, Resend answers 409, which maps to `uncertain`, and no second email
+  goes out.
+- **FCM.** The ledger path does not call FCM. The other ledger notifiers do not
+  call it either (`supabase/functions/_shared/scheduleNotificationSenders.ts`).
+- **Response.** The shape stays `{success, email_sent, email_failed}`. The MCP
+  tools read it (`supabase/functions/_shared/mcpTradeNotices.ts:58-64`).
+
+### Files
+
+- `supabase/functions/_shared/tradeApprovalNotice.ts` (new): the lookup, the
+  claim, and the delivery, with injected senders. Vitest covers it.
+- `send-shift-trade-notification/index.ts`: call it for `approved`.
+  It starts from `makeDeliverDeps` and replaces the two senders and the mark.
+
+## TLA+
+
+The trade notifier is one more `Worker` of
+`specs/tla/publish-notifications/PublishNotifications.tla`. It uses the same
+claim and mark functions, so the model does not change. TLC result on
+2027-01-01: `10/10 configs matched their EXPECT` (main config: pass, 68225
+distinct states). The direct send after a lookup error is outside the model.
+
+## Tests
+
+- Vitest: both libs, the hook, both banners, the setting, both pages, and
+  `tradeApprovalNotice`.
+- pgTAP: `approve_shift_trade` gives `changed_at = reviewed_at`; a claim with the
+  change id gives two rows; after both are `sent`, a publish claim is empty; a
+  `failed` row stays pending.
+- Playwright: Schedule, Marketplace, and More show the request; an iPhone user
+  agent shows the steps; "Not now" hides the banner.

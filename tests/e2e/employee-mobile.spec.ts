@@ -64,7 +64,7 @@ test.describe('Employee Mobile Experience', () => {
     await expect(page.getByText('Requests')).toBeVisible();
     await expect(page.getByText('Shift Marketplace')).toBeVisible();
     await expect(page.getByText('Tips')).toBeVisible();
-    await expect(page.getByText('Settings')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
     await expect(page.getByRole('button', { name: /sign out/i })).toBeVisible();
   });
 

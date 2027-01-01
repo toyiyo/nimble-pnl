@@ -5,7 +5,7 @@
 -- changed_at), the claim by change id, and the two results: a sent notice is
 -- not claimed by a later publish, and a failed notice stays pending.
 BEGIN;
-SELECT plan(9);
+SELECT plan(10);
 SET LOCAL role TO postgres;
 
 CREATE TEMP TABLE cfg AS
@@ -46,6 +46,11 @@ SELECT l.id FROM schedule_change_logs l
 JOIN shift_trades t ON t.offered_shift_id = l.shift_id AND t.restaurant_id = l.restaurant_id AND t.reviewed_at = l.changed_at
 WHERE t.id = '7a400000-0000-0000-0000-000000000001' AND l.change_type = 'updated' AND l.tracked;
 SELECT is((SELECT count(*)::int FROM chg), 1, 'reviewed_at finds the one change row of the approval');
+
+SELECT is((SELECT count(*)::int FROM schedule_change_logs l JOIN chg USING (id)
+           WHERE l.before_data->>'employee_id' = '7a200000-0000-0000-0000-00000000000a'
+             AND l.after_data->>'employee_id' = '7a200000-0000-0000-0000-00000000000b'), 1,
+  'the change row names the offerer before and the accepter after');
 
 CREATE TEMP TABLE claimed AS
 SELECT * FROM claim_schedule_notifications('7a100000-0000-0000-0000-000000000001', NULL, NULL, 'shift_change', NULL, (SELECT id FROM chg));

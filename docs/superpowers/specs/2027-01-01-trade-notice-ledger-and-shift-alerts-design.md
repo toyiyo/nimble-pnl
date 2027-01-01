@@ -5,8 +5,8 @@ Date: 2027-01-01. Status: approved by the owner (fixes 1 and 2).
 ## Problem
 
 1. Most of a crew gets shift notices by email only. The app asks for phone
-   notices on two pages that staff do not open first, and the iPhone text does
-   not say that the Home Screen shortcut turns on the alerts.
+   notices on two pages that staff do not open first. The iPhone text does not
+   say that the Home Screen shortcut turns on the alerts.
 2. The trade notifier sends the approval notice and does not write the
    notification ledger. The pending list then shows both employees as not told,
    and the next publish tells them again.
@@ -97,8 +97,12 @@ the same time there.
     restaurant at a time
     (`supabase/migrations/20260412220000_create_web_push_subscriptions.sql:10`).
     `otherRestaurant` is true when the row is for another restaurant.
-  - The check stops after 5 seconds, runs again for a new user or restaurant,
-    and reads the permission again when the page becomes visible.
+  - React Query holds the check (`staleTime` 30 seconds), so a page change does
+    not read the row again. The check runs again when the page becomes visible.
+  - After 5 seconds without an answer, the state counts as off. A late answer
+    replaces it.
+  - A failed save keeps a subscription that existed before, because it can carry
+    the alerts of another restaurant.
   - `dismiss` sets state.
   - `error` holds a message for a failed subscribe or unsubscribe. The banner
     and the switch show it with `role="alert"`.
@@ -111,7 +115,9 @@ cached data, so the "No Manual Caching" rule does not apply.
 - An Android tab can show the install banner and the alerts banner together. The
   two actions are different, and both help.
 - Sign-out does not delete the subscription row. This is the current behavior.
-  A new user of the phone sees "off" and can turn on alerts.
+  A new user of the phone sees "off". Until that user turns on alerts, the phone
+  still shows the alerts of the previous user. When the new user turns on
+  alerts, the hook ends the old subscription first.
 
 ## Fix 2: record trade notices
 
@@ -121,6 +127,10 @@ change row.
 1. Keep all current gates: the trade read under RLS, then the membership check.
 2. Find the change row: same restaurant, `shift_id = offered_shift_id`,
    `changed_at = reviewed_at`, `change_type = 'updated'`, `tracked`.
+   The change must also move the shift from the offerer to the accepter. The
+   INSERT policy lets an employee write a trade row with any status
+   (`supabase/migrations/20260105000000_fix_shift_trades_rls.sql:8-24`), so a
+   forged row must not claim the notice of another employee.
    Use the `reviewed_at` string as the API returns it: a JavaScript `Date` drops
    the microseconds. First, answer 409 when the trade is not approved.
 3. No row (the shift is a draft): use the current send path. A draft has no ledger row, and the next publish tells the accepter.
@@ -179,8 +189,7 @@ texts for one key.
 
 - Vitest: both libs, the hook, both banners, the setting, both pages, and
   `tradeApprovalNotice`.
-- pgTAP: `approve_shift_trade` gives `changed_at = reviewed_at`; a claim with the
-  change id gives two rows; after both are `sent`, a publish claim is empty; a
-  `failed` row stays pending.
+- pgTAP: `approve_shift_trade` gives `changed_at = reviewed_at`. A claim with the
+  change id gives two rows. A later publish claims only the `failed` row.
 - Playwright: Schedule, Marketplace, and More show the request; an iPhone user
   agent shows the steps; "Not now" hides the banner.

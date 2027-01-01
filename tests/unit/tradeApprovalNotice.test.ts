@@ -18,6 +18,8 @@ import {
 const TRADE = {
   restaurant_id: 'r-1',
   offered_shift_id: 's-1',
+  offered_by_employee_id: 'ana',
+  accepted_by_employee_id: 'ben',
   status: 'approved',
   reviewed_at: '2030-01-01T10:00:00.123456+00:00',
 };
@@ -61,10 +63,12 @@ describe('findApprovalChange', () => {
     expect(Object.fromEntries(filters)).toEqual({
       restaurant_id: 'r-1', shift_id: 's-1', changed_at: '2030-01-01T10:00:00.123456+00:00',
       change_type: 'updated', tracked: true,
+      // A forged trade row does not name the two employees of the change.
+      'before_data->>employee_id': 'ana', 'after_data->>employee_id': 'ben',
     });
   });
 
-  it.each([{ status: 'pending_approval' }, { offered_shift_id: null }, { reviewed_at: null }])(
+  it.each([{ status: 'pending_approval' }, { offered_shift_id: null }, { reviewed_at: null }, { accepted_by_employee_id: null }])(
     'reads nothing for %o', async (over) => {
       const { client, filters } = fakeClient();
       expect(await findApprovalChange(client, { ...TRADE, ...over })).toBeNull();
@@ -157,6 +161,16 @@ describe('the delivery of an approval', () => {
     await deliverClaimed(wide, approvalDeps(base, trade, wide, CHANGE, true));
     expect(base.sendEmail).toHaveBeenCalledTimes(1);
     expect(trade.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('counts an email with the schedule text and an email with the trade text', async () => {
+    const { base, trade } = setup();
+    const mixed = [claim('ana', [CHANGE, 'c-2']), claim('ben')];
+    const tried = vi.fn();
+    base.loadEmployees = async () => ['ana', 'ben'].map((id) => (
+      { id, name: id, email: `${id}@example.com`, user_id: null }));
+    await deliverClaimed(mixed, approvalDeps(base, trade, mixed, CHANGE, true, tried));
+    expect(tried).toHaveBeenCalledTimes(2);
   });
 
   it('defers an employee that the one active channel cannot reach', async () => {

@@ -11,7 +11,7 @@ import { resolveChannels, type SupabaseLike } from '../_shared/resolveChannels.t
 import { TRADE_ACTION_TYPE } from '../_shared/notificationActionTypes.ts';
 import { tentativeEmailBlock, tentativePushBody } from '../_shared/draftTradeNote.ts';
 import { safeTz } from '../_shared/timezone.ts';
-import { deliverClaimed, emailResultToChannel, emptyClaimAnswer, pushResultToChannel, type LedgerLink } from '../_shared/scheduleNotificationDelivery.ts';
+import { deliverClaimed, emailResultToChannel, emptyClaimAnswer, pushResultToChannel, type ClaimedNotification, type LedgerLink } from '../_shared/scheduleNotificationDelivery.ts';
 import { makeDeliverDeps } from '../_shared/scheduleNotificationSenders.ts';
 import { approvalDeps, approvalEmailCounts, claimApproval, type ApprovalClient } from '../_shared/tradeApprovalNotice.ts';
 import {
@@ -548,83 +548,20 @@ const handler = async (req: Request): Promise<Response> => {
       ? await claimApproval(admin as unknown as ApprovalClient, trade)
       : null;
     if (approval) {
-      const { changeLogId, claims } = approval;
-      let emailsTried = 0;
-      const base = makeDeliverDeps({
-        serviceClient: admin,
+      const counts = await sendApprovalNotice({
+        admin,
+        tradeId,
         restaurantId: trade.restaurant_id,
         restaurantName,
         timeZone: safeTz(trade.restaurant?.timezone),
         resendApiKey,
         channels: { email: ch.email, push: ch.push },
+        subject: content.subject(),
+        html: generateEmailHtml(content, employeeName, shiftDetails, restaurantName, trade.manager_note),
+        ...approval,
       });
-      const html = generateEmailHtml(content, employeeName, shiftDetails, restaurantName, trade.manager_note);
-      const deps = approvalDeps(
-        base,
-        {
-          sendEmail: async (employee, _lines, notificationId, remainingMs) => {
-            const [result] = await sendPaced(
-              [employee],
-              () =>
-                sendEmailResult(resendApiKey, NOTIFICATION_FROM, employee.email ?? '', content.subject(), html, undefined, {
-                  idempotencyKey: notificationId,
-                }),
-              { intervalMs: 0, budgetMs: remainingMs, label: `shift-trade-approved ${notificationId}` }
-            );
-            emailsTried++;
-            if (!result.ok) {
-              const detail = result.error ? truncateError(result.error) : `HTTP ${result.status}`;
-              console.error(`Failed to send shift trade approval email [${result.status}]: ${detail}`);
-            }
-            return emailResultToChannel(result);
-          },
-          sendPush: async (employee, _lines, notificationId, remainingMs) => {
-            if (!employee.user_id) return 'unavailable';
-            const result = await sendWebPushToUser(
-              admin,
-              employee.user_id,
-              trade.restaurant_id,
-              {
-                title: 'Shift Trade Update',
-                body: content.subject(),
-                url: EMPLOYEE_SHIFTS_ROUTE,
-                tag: `schedule-notification-${notificationId}`,
-              },
-              { deadlineMs: Date.now() + remainingMs }
-            );
-            return pushResultToChannel(result);
-          },
-        },
-        claims,
-        changeLogId,
-        ch.email && ch.push
-      );
-
-      if (claims.length === 0) {
-        // Another run has this change or finished it. Log the ledger state.
-        const { data: links } = await admin
-          .from('schedule_notification_changes')
-          .select('employee_id, schedule_notifications!inner(status, claimed_at)')
-          .eq('change_log_id', changeLogId)
-          .eq('restaurant_id', trade.restaurant_id);
-        console.log(
-          `Trade approval ${tradeId}: nothing to claim`,
-          JSON.stringify(emptyClaimAnswer((links ?? []) as LedgerLink[]).body)
-        );
-      }
-      const outcomes = await deliverClaimed(claims, deps);
-      if (outcomes.some((o) => o.status === 'sent')) {
-        // The same stamp as notify-shift-changed: the first send of the change.
-        const { error: stampError } = await admin
-          .from('schedule_change_logs')
-          .update({ notified_at: new Date().toISOString() })
-          .eq('id', changeLogId)
-          .eq('restaurant_id', trade.restaurant_id)
-          .is('notified_at', null);
-        if (stampError) console.error(`Trade approval: failed to stamp notified_at on ${changeLogId}`, stampError);
-      }
       return new Response(
-        JSON.stringify({ success: true, ...approvalEmailCounts(outcomes, emailsTried) }),
+        JSON.stringify({ success: true, ...counts }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -830,5 +767,98 @@ const handler = async (req: Request): Promise<Response> => {
     );
   }
 };
+
+interface ApprovalNotice {
+  admin: SupabaseClient;
+  tradeId: string;
+  restaurantId: string;
+  restaurantName: string;
+  timeZone: string;
+  resendApiKey: string;
+  channels: { email: boolean; push: boolean };
+  subject: string;
+  html: string;
+  changeLogId: string;
+  claims: ClaimedNotification[];
+}
+
+/** Send a claimed approval to each employee, and mark each ledger row. */
+async function sendApprovalNotice(notice: ApprovalNotice): Promise<{ email_sent: number; email_failed: number }> {
+  const { admin, tradeId, restaurantId, channels, changeLogId, claims } = notice;
+  let emailsTried = 0;
+  const deps = approvalDeps(
+    makeDeliverDeps({
+      serviceClient: admin,
+      restaurantId,
+      restaurantName: notice.restaurantName,
+      timeZone: notice.timeZone,
+      resendApiKey: notice.resendApiKey,
+      channels,
+    }),
+    {
+      sendEmail: async (employee, _lines, notificationId, remainingMs) => {
+        const [result] = await sendPaced(
+          [employee],
+          () =>
+            sendEmailResult(
+              notice.resendApiKey, NOTIFICATION_FROM, employee.email ?? '', notice.subject, notice.html, undefined,
+              { idempotencyKey: notificationId }
+            ),
+          { intervalMs: 0, budgetMs: remainingMs, label: `shift-trade-approved ${notificationId}` }
+        );
+        if (!result.ok) {
+          const detail = result.error ? truncateError(result.error) : `HTTP ${result.status}`;
+          console.error(`Failed to send shift trade approval email [${result.status}]: ${detail}`);
+        }
+        return emailResultToChannel(result);
+      },
+      sendPush: async (employee, _lines, notificationId, remainingMs) => {
+        if (!employee.user_id) return 'unavailable';
+        const result = await sendWebPushToUser(
+          admin,
+          employee.user_id,
+          restaurantId,
+          {
+            title: 'Shift Trade Update',
+            body: notice.subject,
+            url: EMPLOYEE_SHIFTS_ROUTE,
+            tag: `schedule-notification-${notificationId}`,
+          },
+          { deadlineMs: Date.now() + remainingMs }
+        );
+        return pushResultToChannel(result);
+      },
+    },
+    claims,
+    changeLogId,
+    channels.email && channels.push,
+    () => { emailsTried++; }
+  );
+
+  if (claims.length === 0) {
+    // Another run has this change or finished it. Log the ledger state.
+    const { data: links, error: linkError } = await admin
+      .from('schedule_notification_changes')
+      .select('employee_id, schedule_notifications!inner(status, claimed_at)')
+      .eq('change_log_id', changeLogId)
+      .eq('restaurant_id', restaurantId);
+    console.log(
+      `Trade approval ${tradeId}: nothing to claim`,
+      linkError ? linkError.message : JSON.stringify(emptyClaimAnswer((links ?? []) as LedgerLink[]).body)
+    );
+  }
+  const outcomes = await deliverClaimed(claims, deps);
+  if (outcomes.some((o) => o.status === 'sent')) {
+    // The same stamp as notify-shift-changed: the first send of the change.
+    const { error: stampError } = await admin
+      .from('schedule_change_logs')
+      .update({ notified_at: new Date().toISOString() })
+      .eq('id', changeLogId)
+      .eq('restaurant_id', restaurantId)
+      .is('notified_at', null);
+    if (stampError) console.error(`Trade approval: failed to stamp notified_at on ${changeLogId}`, stampError);
+  }
+  return approvalEmailCounts(outcomes, emailsTried);
+}
 
 serve(handler);

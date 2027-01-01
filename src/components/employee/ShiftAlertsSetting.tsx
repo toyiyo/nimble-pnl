@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { Bell } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
+import { Bell } from 'lucide-react';
 import { IosInstallSteps } from '@/components/IosInstallSteps';
 import { useWebPushSubscription } from '@/hooks/useWebPushSubscription';
 import { isIosDevice, needsIosInstall } from '@/lib/installState';

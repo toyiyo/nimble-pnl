@@ -8,7 +8,7 @@ export function IosInstallSteps() {
         Tap Share <Share className="inline h-3.5 w-3.5 align-text-bottom" aria-hidden="true" /> in your browser.
       </li>
       <li>Tap &quot;Add to Home Screen&quot;.</li>
-      <li>Open EasyShiftHQ from your Home Screen, sign in, and tap Enable.</li>
+      <li>Open EasyShiftHQ from your Home Screen, sign in, and turn on shift alerts.</li>
     </ol>
   );
 }

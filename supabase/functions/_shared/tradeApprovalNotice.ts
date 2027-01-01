@@ -25,6 +25,8 @@ import {
 export interface ApprovedTrade {
   restaurant_id: string;
   offered_shift_id: string | null;
+  offered_by_employee_id: string | null;
+  accepted_by_employee_id: string | null;
   status: string | null;
   reviewed_at: string | null;
 }
@@ -44,9 +46,14 @@ export interface ApprovalClient extends RpcClient {
  * draft shift, or a trade that is not approved). approve_shift_trade sets
  * reviewed_at to NOW() and changes the shift in the same transaction, and
  * changed_at defaults to NOW(), so the two instants are equal.
+ *
+ * The change must also move the shift from the offerer to the accepter. The
+ * INSERT policy of shift_trades lets an employee write their own trade row
+ * with any status and reviewed_at, so those two fields are not proof.
  */
 export async function findApprovalChange(client: ApprovalClient, trade: ApprovedTrade): Promise<string | null> {
   if (trade.status !== 'approved' || !trade.offered_shift_id || !trade.reviewed_at) return null;
+  if (!trade.offered_by_employee_id || !trade.accepted_by_employee_id) return null;
   const { data, error } = await client
     .from('schedule_change_logs')
     .select('id')
@@ -55,6 +62,8 @@ export async function findApprovalChange(client: ApprovalClient, trade: Approved
     .eq('changed_at', trade.reviewed_at)
     .eq('change_type', 'updated')
     .eq('tracked', true)
+    .eq('before_data->>employee_id', trade.offered_by_employee_id)
+    .eq('after_data->>employee_id', trade.accepted_by_employee_id)
     .limit(1);
   if (error) throw new Error(`Failed to read the change of the trade: ${error.message}`);
   return data?.[0]?.id ?? null;
@@ -97,6 +106,7 @@ export async function claimApproval(
  * - `allChannelsOn` is false when the restaurant turned off email or push for
  *   trade approvals. Then "no channel" is not final: the publish notice can
  *   use the other channel. The row is deferred and stays pending.
+ * - `onEmailTried` runs after each email, with the trade or the schedule text.
  */
 export function approvalDeps(
   base: DeliverDeps,
@@ -104,6 +114,7 @@ export function approvalDeps(
   claims: ClaimedNotification[],
   changeLogId: string,
   allChannelsOn: boolean,
+  onEmailTried: () => void = () => undefined,
 ): DeliverDeps {
   const onlyThisTrade = new Set(
     claims.filter((c) => c.change_log_ids.every((id) => id === changeLogId)).map((c) => c.notification_id),
@@ -113,9 +124,14 @@ export function approvalDeps(
       ? (employee, lines, id, remainingMs) =>
           (onlyThisTrade.has(id) ? own : schedule)(employee, lines, id, remainingMs)
       : null;
+  const sendEmail = pick(trade.sendEmail, base.sendEmail);
   return {
     ...base,
-    sendEmail: pick(trade.sendEmail, base.sendEmail),
+    sendEmail: sendEmail && (async (...args) => {
+      const result = await sendEmail(...args);
+      onEmailTried();
+      return result;
+    }),
     sendPush: pick(trade.sendPush, base.sendPush),
     mark: (id, status, channels, error, uncertain, attempt) =>
       status === 'skipped' && error === NO_CHANNEL_ERROR && !allChannelsOn

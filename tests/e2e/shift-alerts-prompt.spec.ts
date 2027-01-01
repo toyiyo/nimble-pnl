@@ -141,10 +141,10 @@ test.describe('Shift alerts on an iPhone tab', () => {
     await signUpAsCrew(page, 'alerts-ios');
 
     await page.goto('/employee/schedule');
-    await expect(page.getByText('Turn on shift alerts')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Turn on shift alerts', { exact: true })).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/Add to Home Screen/)).toBeVisible();
     await page.getByRole('button', { name: 'Not now' }).click();
-    await expect(page.getByText('Turn on shift alerts')).toBeHidden();
+    await expect(page.getByText('Turn on shift alerts', { exact: true })).toBeHidden();
 
     // The More page keeps the steps after the banner is gone.
     await page.goto('/employee/more');

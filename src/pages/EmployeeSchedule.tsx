@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { EnableNotificationsBanner } from '@/components/EnableNotificationsBanner';
 import { TradeRequestDialog } from '@/components/schedule/TradeRequestDialog';
 import { MyShiftTradesCard } from '@/components/schedule/MyShiftTradesCard';
 import {
@@ -398,6 +399,8 @@ const EmployeeSchedule = () => {
           </Link>
         )}
       </div>
+
+      <EnableNotificationsBanner />
 
       {/* A trade that starts in 24 h or less goes above the status line. */}
       {hasUrgentTrade && upForGrabsCard}

@@ -2,10 +2,12 @@
  * The Deno side of schedule notification delivery: the loaders, the email
  * and push senders, and the mark call, for deliverClaimed().
  *
- * Both notifiers use it, so a row sends the same message whichever notifier
+ * Each notifier uses it, so a row sends the same message whichever notifier
  * runs it:
  *   - notify-schedule-published (the UI publish and the MCP publish_week);
- *   - notify-shift-changed (an edit of a published shift).
+ *   - notify-shift-changed (an edit of a published shift);
+ *   - send-shift-trade-notification (an approved trade). It replaces the text
+ *     of a row that holds only the trade: see tradeApprovalNotice.ts.
  *
  * Design: docs/superpowers/specs/2026-11-28-mcp-publish-notifications-design.md
  */

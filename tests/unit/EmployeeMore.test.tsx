@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
   badge: { count: 0, hasUrgentTrade: false },
 }));
 
+vi.mock('@/components/employee/ShiftAlertsSetting', () => ({
+  ShiftAlertsSetting: () => <div data-testid="shift-alerts-setting" />,
+}));
+
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ signOut: vi.fn() }),
 }));
@@ -35,6 +39,11 @@ describe('EmployeeMore', () => {
     expect(screen.getByText('Shift Marketplace')).toBeInTheDocument();
     expect(screen.getByText('Tips')).toBeInTheDocument();
     expect(screen.getByText('Settings')).toBeInTheDocument();
+  });
+
+  it('shows the shift alerts control', () => {
+    renderPage();
+    expect(screen.getByTestId('shift-alerts-setting')).toBeInTheDocument();
   });
 
   it('renders sign out button', () => {

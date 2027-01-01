@@ -59,6 +59,9 @@ const shift: Shift = {
   updated_at: NOW_UTC,
 };
 
+vi.mock('@/components/EnableNotificationsBanner', () => ({
+  EnableNotificationsBanner: () => <div data-testid="enable-notifications-banner" />,
+}));
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: () => ({
     selectedRestaurant: {

@@ -18,9 +18,23 @@ const mockSupabaseFunctions = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
 
-const mockSupabase = vi.hoisted(() => ({
-  functions: mockSupabaseFunctions,
+/** The answer of the web_push_subscriptions read. */
+const mockRow = vi.hoisted(() => ({
+  read: vi.fn(),
+  filters: [] as [string, unknown][],
 }));
+
+const mockSupabase = vi.hoisted(() => {
+  const builder = {
+    select: () => builder,
+    eq: (column: string, value: unknown) => {
+      mockRow.filters.push([column, value]);
+      return builder;
+    },
+    maybeSingle: () => mockRow.read(),
+  };
+  return { functions: mockSupabaseFunctions, from: vi.fn(() => builder) };
+});
 
 const mockUser = vi.hoisted(() => ({
   current: { id: 'test-user', email: 'test@example.com' } as { id: string; email: string } | null,
@@ -189,6 +203,8 @@ describe('useWebPushSubscription hook', () => {
     mockPushManager.subscribe.mockResolvedValue(mockSubscription);
     mockUnsubscribe.mockResolvedValue(true);
     mockSupabaseFunctions.invoke.mockResolvedValue({ data: {}, error: null });
+    mockRow.filters.length = 0;
+    mockRow.read.mockResolvedValue({ data: { restaurant_id: 'test-restaurant' }, error: null });
 
     // Ensure browser mocks are active
     setupBrowserMocks();
@@ -207,11 +223,15 @@ describe('useWebPushSubscription hook', () => {
     expect(result.current.isSupported).toBe(true);
     expect(result.current.isLoading).toBe(false);
     expect(result.current.permission).toBe('default');
-    expect(result.current.shouldShowBanner).toBe(true);
+    // The banner waits for the check, so it does not flash.
+    expect(result.current.isChecking).toBe(true);
+    expect(result.current.shouldShowBanner).toBe(false);
 
     await waitFor(() => {
-      expect(result.current.isSubscribed).toBe(false);
+      expect(result.current.shouldShowBanner).toBe(true);
     });
+    expect(result.current.isChecking).toBe(false);
+    expect(result.current.isSubscribed).toBe(false);
   });
 
   it('detects existing subscription on mount', async () => {
@@ -345,6 +365,197 @@ describe('useWebPushSubscription hook', () => {
     expect(stored).not.toBeNull();
     expect(Number(stored)).toBeGreaterThanOrEqual(beforeDismiss);
     expect(Number(stored)).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('dismiss() hides the banner at once', async () => {
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.shouldShowBanner).toBe(true));
+
+    act(() => result.current.dismiss());
+
+    expect(result.current.shouldShowBanner).toBe(false);
+  });
+
+  it('reads the row of this user and this endpoint', async () => {
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isSubscribed).toBe(true));
+    expect(mockRow.filters).toEqual([['user_id', 'test-user'], ['endpoint', mockSubscription.endpoint]]);
+  });
+
+  it('shows the banner on a shared phone that has no row for this user', async () => {
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    mockRow.read.mockResolvedValue({ data: null, error: null });
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.shouldShowBanner).toBe(true));
+    expect(result.current.isSubscribed).toBe(false);
+  });
+
+  it('reports another restaurant and does not show the banner', async () => {
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    mockRow.read.mockResolvedValue({ data: { restaurant_id: 'other-restaurant' }, error: null });
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.otherRestaurant).toBe(true));
+    expect(result.current.isSubscribed).toBe(false);
+    expect(result.current.shouldShowBanner).toBe(false);
+  });
+
+  it('keeps the alerts of the other restaurant when the save fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    mockRow.read.mockResolvedValue({ data: { restaurant_id: 'other-restaurant' }, error: null });
+    mockSupabaseFunctions.invoke.mockResolvedValue({ data: null, error: { message: 'boom' } });
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.otherRestaurant).toBe(true));
+
+    await act(() => result.current.subscribe());
+
+    expect(mockUnsubscribe).not.toHaveBeenCalled();
+    expect(result.current.otherRestaurant).toBe(true);
+    expect(result.current.error).toBe('Alerts did not turn on. Try again.');
+  });
+
+  it('ends the subscription of another user before it makes a new one', async () => {
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    mockRow.read.mockResolvedValue({ data: null, error: null });
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.shouldShowBanner).toBe(true));
+
+    await act(() => result.current.subscribe());
+
+    expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
+    expect(mockUnsubscribe.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPushManager.subscribe.mock.invocationCallOrder[0]);
+    await waitFor(() => expect(result.current.isSubscribed).toBe(true));
+  });
+
+  it('keeps the last known state when a later row read fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    mockRow.read.mockResolvedValue({ data: { restaurant_id: 'other-restaurant' }, error: null });
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.otherRestaurant).toBe(true));
+
+    const reads = mockRow.read.mock.calls.length;
+    mockRow.read.mockResolvedValue({ data: null, error: { message: 'boom' } });
+    act(() => void window.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(mockRow.read.mock.calls.length).toBeGreaterThan(reads));
+
+    expect(result.current.otherRestaurant).toBe(true);
+    expect(result.current.isSubscribed).toBe(false);
+  });
+
+  it('does not save the subscription of another user when the check failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    mockRow.read.mockResolvedValue({ data: null, error: { message: 'boom' } });
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isChecking).toBe(false));
+
+    await act(() => result.current.subscribe());
+
+    expect(mockSupabaseFunctions.invoke).not.toHaveBeenCalled();
+    expect(mockUnsubscribe).not.toHaveBeenCalled();
+    expect(result.current.error).toBe('Alerts did not turn on. Try again.');
+  });
+
+  it('uses a late answer after the time limit', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (value: unknown) => void = () => undefined;
+      mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+      mockRow.read.mockReturnValue(new Promise((done) => { answer = done; }));
+      const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(result.current.shouldShowBanner).toBe(true);
+      await act(async () => {
+        answer({ data: { restaurant_id: 'test-restaurant' }, error: null });
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(result.current.isSubscribed).toBe(true);
+      expect(result.current.shouldShowBanner).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses the browser state when the row read fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    mockRow.read.mockResolvedValue({ data: null, error: { message: 'boom' } });
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isSubscribed).toBe(true));
+  });
+
+  it('ends the check after 5 seconds when the service worker is never ready', async () => {
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: { ready: new Promise(() => undefined), register: vi.fn().mockResolvedValue(mockRegistration) },
+        writable: true,
+        configurable: true,
+      });
+      const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+      expect(result.current.isChecking).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(result.current.isChecking).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sets an error when the backend refuses the subscription, and clears it on a good retry', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockSupabaseFunctions.invoke.mockResolvedValueOnce({ data: null, error: { message: 'boom' } });
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isChecking).toBe(false));
+
+    await act(() => result.current.subscribe());
+    expect(result.current.error).toBe('Alerts did not turn on. Try again.');
+
+    await act(() => result.current.subscribe());
+    expect(result.current.error).toBeNull();
+    expect(result.current.isSubscribed).toBe(true);
+  });
+
+  it('does not turn off alerts that another tab moved to another restaurant', async () => {
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isSubscribed).toBe(true));
+    mockRow.read.mockResolvedValue({ data: { restaurant_id: 'other-restaurant' }, error: null });
+
+    await act(() => result.current.unsubscribe());
+
+    expect(mockUnsubscribe).not.toHaveBeenCalled();
+    expect(mockSupabaseFunctions.invoke).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.otherRestaurant).toBe(true));
+  });
+
+  it('sets an error when the browser cannot unsubscribe', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockPushManager.getSubscription.mockResolvedValue(mockSubscription);
+    mockUnsubscribe.mockRejectedValue(new Error('boom'));
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isSubscribed).toBe(true));
+
+    await act(() => result.current.unsubscribe());
+
+    expect(result.current.error).toBe('Alerts did not turn off. Try again.');
+    expect(result.current.isSubscribed).toBe(true);
+  });
+
+  it('reads the permission again when the page becomes visible', async () => {
+    const { result } = renderHook(() => useWebPushSubscription(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isChecking).toBe(false));
+    Object.assign(window.Notification, { permission: 'denied' });
+
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+
+    expect(result.current.permission).toBe('denied');
+    expect(result.current.shouldShowBanner).toBe(false);
   });
 
   it('shouldShowBanner is false after dismiss', async () => {

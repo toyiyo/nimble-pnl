@@ -48,6 +48,9 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock('@/components/EnableNotificationsBanner', () => ({
+  EnableNotificationsBanner: () => <div data-testid="enable-notifications-banner" />,
+}));
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: () => ({
     selectedRestaurant: mocks.restaurants[0],

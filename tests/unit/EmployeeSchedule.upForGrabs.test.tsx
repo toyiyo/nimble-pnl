@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => ({
   useOpenShifts: vi.fn(),
 }));
 
+vi.mock('@/components/EnableNotificationsBanner', () => ({
+  EnableNotificationsBanner: () => <div data-testid="enable-notifications-banner" />,
+}));
 vi.mock('@/contexts/RestaurantContext', () => ({
   useRestaurantContext: () => ({
     selectedRestaurant: {

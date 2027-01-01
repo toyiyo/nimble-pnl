@@ -26,6 +26,9 @@ import { formatInstant } from '@/lib/restaurantClock';
 // the restaurant zone fails.
 const RESTAURANT_TZ = 'America/Los_Angeles';
 
+vi.mock('@/components/EnableNotificationsBanner', () => ({
+  EnableNotificationsBanner: () => <div data-testid="enable-notifications-banner" />,
+}));
 vi.mock('@/hooks/useRestaurantClock', () => ({
   useRestaurantClock: vi.fn(() => ({ tz: RESTAURANT_TZ })),
 }));

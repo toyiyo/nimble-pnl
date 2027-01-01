@@ -28,6 +28,9 @@ const { DAY_A, mockFindings, mockMutate, mockToast } = vi.hoisted(() => {
   };
 });
 
+vi.mock('@/components/EnableNotificationsBanner', () => ({
+  EnableNotificationsBanner: () => <div data-testid="enable-notifications-banner" />,
+}));
 vi.mock('@/hooks/useRestaurantClock', () => ({
   useRestaurantClock: vi.fn(() => ({ tz: 'UTC' })),
 }));

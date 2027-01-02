@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fetchDailySales, orderChange, summarizeDailySales, summarizeSalesDays, type DailySalesRow } from '../../supabase/functions/_shared/dailySales';
+import { fetchDailySales, orderChange, summarizeDailySales, summarizeSalesDayStats, type DailySalesRow } from '../../supabase/functions/_shared/dailySales';
 
 const row = (over: Partial<DailySalesRow> = {}): DailySalesRow => ({
   sale_date: '2026-12-01', total_revenue: 26, transaction_count: 3, order_count: 1, line_item_count: 3, ...over,
@@ -34,7 +34,7 @@ describe('summarizeDailySales', () => {
   });
 });
 
-describe('summarizeSalesDays', () => {
+describe('summarizeSalesDayStats', () => {
   const discountOnly = row({ sale_date: '2026-12-03', total_revenue: -10, order_count: 0, line_item_count: 0 });
   const sales = [
     row({ total_revenue: 100 }),
@@ -44,7 +44,7 @@ describe('summarizeSalesDays', () => {
   it('does not count a day with discounts only as a sales day', () => {
     const daily = summarizeDailySales([...sales, discountOnly]);
     expect(daily.total_revenue).toBe(130);
-    expect(summarizeSalesDays(daily)).toEqual({
+    expect(summarizeSalesDayStats(daily)).toEqual({
       days_count: 2,
       average_daily_revenue: 65,
       best_day: { date: '2026-12-01', revenue: 100 },
@@ -53,7 +53,7 @@ describe('summarizeSalesDays', () => {
   });
 
   it.each([[[]], [[discountOnly]]])('gives 0 and no days when there are no sales days', (rows) => {
-    expect(summarizeSalesDays(summarizeDailySales(rows))).toEqual({
+    expect(summarizeSalesDayStats(summarizeDailySales(rows))).toEqual({
       days_count: 0, average_daily_revenue: 0, best_day: null, worst_day: null,
     });
   });

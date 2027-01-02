@@ -132,9 +132,8 @@ BEGIN
         (us.adjustment_type IS NULL AND us.item_type = 'sale')
         OR us.adjustment_type = 'discount'
       )
-      -- v_start_date / v_end_date are always non-NULL here (clamped above),
-      -- so a straight range predicate is exact and lets the planner use
-      -- idx_unified_sales_restaurant_date without an OR-branch (Copilot #629).
+      -- v_start_date and v_end_date are never NULL here (see the clamp above).
+      -- A direct date range lets the planner use idx_unified_sales_restaurant_date.
       AND us.sale_date >= v_start_date
       AND us.sale_date <= v_end_date
   )

@@ -63,7 +63,7 @@ import {
   redactTimePunchShifts,
 } from "../_shared/payHidden.ts";
 import { fetchNetSales, sumMonthlyFoodCost, type NetSalesTotals } from "../_shared/financialAggregates.ts";
-import { fetchDailySales, orderChange, summarizeSalesDays, type DailySales } from "../_shared/dailySales.ts";
+import { fetchDailySales, orderChange, summarizeSalesDayStats, type DailySales } from "../_shared/dailySales.ts";
 import { RECIPE_SALES_HIDDEN_REASON, redactKpiSales, redactRecipeSales, redactStockUseSale, roundPrice, salesHidden, STOCK_USE_SALES_HIDDEN_REASON } from "../_shared/salesHidden.ts";
 import { addTransactionSegments, runSegmentIncomeStatementTool } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
@@ -2744,7 +2744,7 @@ async function executeGetDailySalesTotals(
 
   const dailySales = await fetchDailySales(supabase, restaurantId, startDateStr, endDateStr);
   const { days } = dailySales;
-  const { days_count, average_daily_revenue, best_day, worst_day } = summarizeSalesDays(dailySales);
+  const { days_count, average_daily_revenue, best_day, worst_day } = summarizeSalesDayStats(dailySales);
 
   return {
     ok: true,

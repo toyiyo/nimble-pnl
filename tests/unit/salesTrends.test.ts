@@ -20,16 +20,16 @@ import {
 const FIXTURE: SalesTrendsData = {
   pos_systems: ['toast', 'square'],
   by_day: [
-    { sale_date: '2024-08-01', pos_system: 'toast', revenue: 100, orders: 3 },
-    { sale_date: '2024-08-01', pos_system: 'square', revenue: 50, orders: 2 },
-    { sale_date: '2024-08-02', pos_system: 'toast', revenue: 200, orders: 4 }, // Friday, busiest
-    { sale_date: '2024-08-03', pos_system: 'square', revenue: 30, orders: 1 },
+    { sale_date: '2024-08-01', pos_system: 'toast', revenue: 100, discounts: 0, orders: 3 },
+    { sale_date: '2024-08-01', pos_system: 'square', revenue: 50, discounts: 0, orders: 2 },
+    { sale_date: '2024-08-02', pos_system: 'toast', revenue: 200, discounts: 0, orders: 4 }, // Friday, busiest
+    { sale_date: '2024-08-03', pos_system: 'square', revenue: 30, discounts: 0, orders: 1 },
   ],
   by_hour: [
-    { hour: 10, pos_system: 'toast', revenue: 40, day_count: 2 },
-    { hour: 14, pos_system: 'toast', revenue: 210, day_count: 2 },
-    { hour: 14, pos_system: 'square', revenue: 50, day_count: 1 },
-    { hour: 18, pos_system: 'toast', revenue: 50, day_count: 1 },
+    { hour: 10, pos_system: 'toast', revenue: 40, discounts: 0, day_count: 2 },
+    { hour: 14, pos_system: 'toast', revenue: 210, discounts: 0, day_count: 2 },
+    { hour: 14, pos_system: 'square', revenue: 50, discounts: 0, day_count: 1 },
+    { hour: 18, pos_system: 'toast', revenue: 50, discounts: 0, day_count: 1 },
   ],
   by_weekday: [
     // 2024-08-01 = Thursday(4), 2024-08-02 = Friday(5), 2024-08-03 = Saturday(6)
@@ -59,6 +59,34 @@ describe('parseSalesTrends', () => {
   it('parses a well-formed RPC payload', () => {
     const parsed = parseSalesTrends(FIXTURE as unknown);
     expect(parsed).toEqual(FIXTURE);
+  });
+
+  it('defaults discounts to 0 when by_day and by_hour rows do not have the key', () => {
+    const parsed = parseSalesTrends({
+      ...EMPTY,
+      by_day: [{ sale_date: '2024-08-01', pos_system: 'toast', revenue: 100, orders: 3 }],
+      by_hour: [{ hour: 10, pos_system: 'toast', revenue: 40, day_count: 2 }],
+    } as unknown);
+    expect(parsed.by_day[0].discounts).toBe(0);
+    expect(parsed.by_hour[0].discounts).toBe(0);
+  });
+
+  it('reads discounts from by_day and by_hour rows', () => {
+    const parsed = parseSalesTrends({
+      ...EMPTY,
+      by_day: [{ sale_date: '2024-08-01', pos_system: 'toast', revenue: 80, discounts: 20, orders: 3 }],
+      by_hour: [{ hour: 10, pos_system: 'toast', revenue: 30, discounts: 10, day_count: 2 }],
+    } as unknown);
+    expect(parsed.by_day[0].discounts).toBe(20);
+    expect(parsed.by_hour[0].discounts).toBe(10);
+  });
+
+  it('rejects a non-numeric discounts value', () => {
+    const bad = {
+      ...EMPTY,
+      by_day: [{ sale_date: '2024-08-01', pos_system: 'toast', revenue: 80, discounts: '20', orders: 3 }],
+    };
+    expect(() => parseSalesTrends(bad as unknown)).toThrow(/discounts/);
   });
 
   it('accepts a payload with all-empty buckets', () => {
@@ -236,12 +264,12 @@ describe('buildTopProducts', () => {
     expect(top[0].sharePct).toBeCloseTo((200 / 380) * 100, 2);
   });
 
-  it('bases sharePct on true net sales (by_day), not the capped by_product sum', () => {
+  it('bases sharePct on the day totals (by_day), not the capped by_product sum', () => {
     // Simulates the server-side 300-row by_product cap: day total (500) exceeds
     // the truncated product sum (300). Share must be against 500, not 300.
     const dayRows = [
-      { sale_date: '2024-08-01', pos_system: 'toast', revenue: 400, orders: 10 },
-      { sale_date: '2024-08-02', pos_system: 'toast', revenue: 100, orders: 5 },
+      { sale_date: '2024-08-01', pos_system: 'toast', revenue: 400, discounts: 0, orders: 10 },
+      { sale_date: '2024-08-02', pos_system: 'toast', revenue: 100, discounts: 0, orders: 5 },
     ];
     const products = [
       { item_name: 'Burger', pos_system: 'toast', revenue: 200, quantity: 20 },
@@ -269,6 +297,18 @@ describe('buildTopProducts', () => {
 
   it('returns an empty array for empty input', () => {
     expect(buildTopProducts([], [], 7)).toEqual([]);
+  });
+});
+
+describe('buildTopProducts with discounts', () => {
+  it('uses sales before discounts for the share and the sparkline', () => {
+    const products = [{ item_name: 'Burger', pos_system: 'toast', revenue: 100, quantity: 10 }];
+    const days = [{ sale_date: '2024-08-01', pos_system: 'toast', revenue: 80, discounts: 20, orders: 4 }];
+
+    const [top] = buildTopProducts(products, days, 7);
+
+    expect(top.sharePct).toBe(100);
+    expect(top.sparkline).toEqual([{ date: '2024-08-01', value: 100 }]);
   });
 });
 
@@ -306,6 +346,31 @@ describe('computeKpis', () => {
     expect(kpis.busiestDay).toBeNull();
     expect(kpis.peakHour).toBeNull();
     expect(kpis.posSplit).toEqual([]);
+  });
+});
+
+describe('discount-only days and hours', () => {
+  const salesDay = { sale_date: '2024-08-01', pos_system: 'toast', revenue: 100, discounts: 0, orders: 4 };
+  const discountDay = { sale_date: '2024-08-02', pos_system: 'toast', revenue: -10, discounts: 10, orders: 0 };
+  const discountHour = { hour: 23, pos_system: 'toast', revenue: -7, discounts: 7, day_count: 0 };
+
+  it('does not pick a busiest day or a peak hour without a sale', () => {
+    const kpis = computeKpis({ ...EMPTY, pos_systems: ['toast'], by_day: [discountDay], by_hour: [discountHour] });
+    expect(kpis.netSales).toBe(-10);
+    expect(kpis.busiestDay).toBeNull();
+    expect(kpis.peakHour).toBeNull();
+  });
+
+  it('keeps a day with sales on one POS and only discounts on a different POS', () => {
+    const squareDiscount = { ...salesDay, pos_system: 'square', revenue: -5, discounts: 5, orders: 0 };
+    const kpis = computeKpis({ ...EMPTY, pos_systems: ['toast', 'square'], by_day: [squareDiscount, salesDay] });
+    expect(kpis.busiestDay).toEqual({ date: '2024-08-01', revenue: 95 });
+  });
+
+  it('counts only sales days in the daily average', () => {
+    const insights = deriveInsights({ ...EMPTY, pos_systems: ['toast'], by_day: [salesDay, discountDay] });
+    // The average is 90 / 1 sales day. The busiest day is 100.
+    expect(insights.daily).toContain('1.1× the daily average');
   });
 });
 
@@ -354,6 +419,26 @@ describe('hourCoverage', () => {
     expect(hourCoverage(FIXTURE)).toBeCloseTo(350 / 380, 5);
   });
 
+  it('stays below 1 when sales have no hour and a discount has no time', () => {
+    const data: SalesTrendsData = {
+      ...EMPTY,
+      pos_systems: ['toast'],
+      by_day: [{ sale_date: '2024-08-01', pos_system: 'toast', revenue: 50, discounts: 50, orders: 2 }],
+      by_hour: [{ hour: 10, pos_system: 'toast', revenue: 60, discounts: 0, day_count: 1 }],
+    };
+    expect(hourCoverage(data)).toBeCloseTo(0.6, 5);
+  });
+
+  it('adds hour discounts back to the hour total', () => {
+    const data: SalesTrendsData = {
+      ...EMPTY,
+      pos_systems: ['toast'],
+      by_day: [{ sale_date: '2024-08-01', pos_system: 'toast', revenue: 80, discounts: 20, orders: 1 }],
+      by_hour: [{ hour: 10, pos_system: 'toast', revenue: 80, discounts: 20, day_count: 1 }],
+    };
+    expect(hourCoverage(data)).toBe(1);
+  });
+
   it('returns 1 for empty data (nothing missing)', () => {
     expect(hourCoverage(EMPTY)).toBe(1);
   });
@@ -362,8 +447,8 @@ describe('hourCoverage', () => {
     const full: SalesTrendsData = {
       ...EMPTY,
       pos_systems: ['toast'],
-      by_day: [{ sale_date: '2024-08-01', pos_system: 'toast', revenue: 100, orders: 1 }],
-      by_hour: [{ hour: 10, pos_system: 'toast', revenue: 100, day_count: 1 }],
+      by_day: [{ sale_date: '2024-08-01', pos_system: 'toast', revenue: 100, discounts: 0, orders: 1 }],
+      by_hour: [{ hour: 10, pos_system: 'toast', revenue: 100, discounts: 0, day_count: 1 }],
     };
     expect(hourCoverage(full)).toBe(1);
   });

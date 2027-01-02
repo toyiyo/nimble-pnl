@@ -1,7 +1,7 @@
--- get_daily_sales_totals: order_count and line_item_count.
+-- get_daily_sales_totals: order_count, line_item_count and net sales.
 
 BEGIN;
-SELECT plan(9);
+SELECT plan(14);
 
 SET LOCAL role TO postgres;
 
@@ -26,7 +26,19 @@ INSERT INTO unified_sales (id, restaurant_id, pos_system, external_order_id, ext
   ('00000000-0000-0000-0000-000000000d18', '00000000-0000-0000-0000-000000000d01', 'square', 'oc-b', 'b1',   'Tea',          1,  3.00, '2024-05-02', 'sale', NULL, NULL),
   -- Rows that are not sales have their own order ids. They must not count.
   ('00000000-0000-0000-0000-000000000d19', '00000000-0000-0000-0000-000000000d01', 'toast',  'oc-d', 'd1',   'Tax',          1,  1.50, '2024-05-02', 'sale', 'tax', NULL),
-  ('00000000-0000-0000-0000-000000000d1a', '00000000-0000-0000-0000-000000000d01', 'toast',  'oc-e', 'e1',   'POS Tip',      1,  3.00, '2024-05-02', 'tip',  NULL, NULL);
+  ('00000000-0000-0000-0000-000000000d1a', '00000000-0000-0000-0000-000000000d01', 'toast',  'oc-e', 'e1',   'POS Tip',      1,  3.00, '2024-05-02', 'tip',  NULL, NULL),
+  -- 2024-05-03: one sale and one discount in a different order id. The counts use sale rows only.
+  ('00000000-0000-0000-0000-000000000d20', '00000000-0000-0000-0000-000000000d01', 'toast', 'oc-f', 'f1', 'Steak', 1, 50.00, '2024-05-03', 'sale', NULL, NULL),
+  ('00000000-0000-0000-0000-000000000d21', '00000000-0000-0000-0000-000000000d01', 'toast', 'oc-g', 'g1', 'Promo', 1, -5.00, '2024-05-03', 'discount', 'discount', NULL),
+  -- 2024-05-04: a discount only.
+  ('00000000-0000-0000-0000-000000000d22', '00000000-0000-0000-0000-000000000d01', 'toast', 'oc-h', 'h1', 'Comp', 1, -7.00, '2024-05-04', 'discount', 'discount', NULL),
+  -- 2024-05-05: a manual discount row with a positive sign.
+  ('00000000-0000-0000-0000-000000000d23', '00000000-0000-0000-0000-000000000d01', 'toast', 'oc-i', 'i1', 'Pasta', 1, 20.00, '2024-05-05', 'sale', NULL, NULL),
+  ('00000000-0000-0000-0000-000000000d24', '00000000-0000-0000-0000-000000000d01', 'toast', 'oc-i', 'i2', 'Manual discount', 1, 2.00, '2024-05-05', 'discount', 'discount', NULL),
+  -- 2024-05-06: a void and a tip stay excluded.
+  ('00000000-0000-0000-0000-000000000d25', '00000000-0000-0000-0000-000000000d01', 'toast', 'oc-j', 'j1', 'Pizza', 1, 30.00, '2024-05-06', 'sale', NULL, NULL),
+  ('00000000-0000-0000-0000-000000000d26', '00000000-0000-0000-0000-000000000d01', 'toast', 'oc-j', 'j2', 'Void', 1, -10.00, '2024-05-06', 'sale', 'void', NULL),
+  ('00000000-0000-0000-0000-000000000d27', '00000000-0000-0000-0000-000000000d01', 'toast', 'oc-j', 'j3', 'Tip', 1, 4.00, '2024-05-06', 'tip', 'tip', NULL);
 
 SET LOCAL role TO authenticated;
 SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-000000000d00", "role": "authenticated"}';
@@ -58,6 +70,35 @@ SELECT is(
   (SELECT SUM((d->>'orders')::int)::bigint
      FROM jsonb_array_elements(get_sales_trends('00000000-0000-0000-0000-000000000d01', '2024-05-01', '2024-05-02')->'by_day') d),
   'the order count is the same as the Sales Trends panel'
+);
+
+SELECT results_eq(
+  $$ SELECT total_revenue::numeric, transaction_count, order_count, line_item_count
+     FROM get_daily_sales_totals('00000000-0000-0000-0000-000000000d01', '2024-05-03', '2024-05-03') $$,
+  $$ VALUES (45.00::numeric, 1::bigint, 1::bigint, 1::bigint) $$,
+  'a discount decreases total_revenue and does not change the counts'
+);
+SELECT results_eq(
+  $$ SELECT total_revenue::numeric, transaction_count, order_count, line_item_count
+     FROM get_daily_sales_totals('00000000-0000-0000-0000-000000000d01', '2024-05-04', '2024-05-04') $$,
+  $$ VALUES (-7.00::numeric, 0::bigint, 0::bigint, 0::bigint) $$,
+  'a day with discounts only has negative revenue and zero counts'
+);
+SELECT results_eq(
+  $$ SELECT total_revenue::numeric, transaction_count, order_count, line_item_count
+     FROM get_daily_sales_totals('00000000-0000-0000-0000-000000000d01', '2024-05-05', '2024-05-05') $$,
+  $$ VALUES (18.00::numeric, 1::bigint, 1::bigint, 1::bigint) $$,
+  'a discount row with a positive sign also subtracts'
+);
+SELECT results_eq(
+  $$ SELECT total_revenue::numeric, transaction_count, order_count, line_item_count
+     FROM get_daily_sales_totals('00000000-0000-0000-0000-000000000d01', '2024-05-06', '2024-05-06') $$,
+  $$ VALUES (30.00::numeric, 1::bigint, 1::bigint, 1::bigint) $$,
+  'a void and a tip stay excluded'
+);
+SELECT is(
+  (SELECT SUM(total_revenue)::numeric FROM get_daily_sales_totals('00000000-0000-0000-0000-000000000d01', '2024-05-03', '2024-05-06')),
+  86.00::numeric, 'the period total is net of all discounts'
 );
 
 SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-000000000d0f", "role": "authenticated"}';

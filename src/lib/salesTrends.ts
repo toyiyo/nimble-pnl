@@ -26,7 +26,10 @@ import { formatCurrency } from '@/lib/utils';
 export interface SalesTrendsDayRow {
   sale_date: string;
   pos_system: string;
+  /** Sales after discounts. */
   revenue: number;
+  /** Discounts as a positive amount. */
+  discounts: number;
   orders: number;
 }
 
@@ -34,6 +37,7 @@ export interface SalesTrendsHourRow {
   hour: number;
   pos_system: string;
   revenue: number;
+  discounts: number;
   day_count: number;
 }
 
@@ -89,6 +93,15 @@ function asFiniteNumber(v: unknown, path: string): number {
   return v;
 }
 
+/** The RPC does not return `discounts` before the migration, so an absent key is 0. */
+function asDiscounts(v: unknown, path: string): number {
+  return v === undefined ? 0 : asFiniteNumber(v, path);
+}
+
+function salesBeforeDiscounts(row: { revenue: number; discounts: number }): number {
+  return row.revenue + row.discounts;
+}
+
 function asArray(v: unknown, path: string): unknown[] {
   if (!Array.isArray(v)) fail(path, `expected an array, got ${typeof v}`);
   return v;
@@ -100,6 +113,7 @@ function parseDayRow(v: unknown, path: string): SalesTrendsDayRow {
     sale_date: asString(v.sale_date, `${path}.sale_date`),
     pos_system: asString(v.pos_system, `${path}.pos_system`),
     revenue: asFiniteNumber(v.revenue, `${path}.revenue`),
+    discounts: asDiscounts(v.discounts, `${path}.discounts`),
     orders: asFiniteNumber(v.orders, `${path}.orders`),
   };
 }
@@ -112,6 +126,7 @@ function parseHourRow(v: unknown, path: string): SalesTrendsHourRow {
     hour,
     pos_system: asString(v.pos_system, `${path}.pos_system`),
     revenue: asFiniteNumber(v.revenue, `${path}.revenue`),
+    discounts: asDiscounts(v.discounts, `${path}.discounts`),
     day_count: asFiniteNumber(v.day_count, `${path}.day_count`),
   };
 }
@@ -389,11 +404,10 @@ export function buildWeekdaySeries(rows: SalesTrendsWeekdayRow[]): WeekdaySeries
 // per-item-per-day breakdown — see §4.1's WITH revenue_rows / GROUP BY
 // item_name, pos_system). A true per-item daily trend isn't available from
 // this contract, so the sparkline approximates each item's day-by-day shape
-// by scaling the (already-computed) daily revenue curve by the item's share
-// of total revenue: value[d] = item.revenue * (dayTotal[d] / grandTotal).
-// This traces the restaurant's overall sales rhythm at the item's magnitude,
-// which is the best signal available without a schema/RPC change (same
-// documented-substitution pattern as task-1/task-3 in progress.md).
+// by scaling the daily curve of sales before discounts by the item's share:
+// value[d] = item.revenue * (dayTotal[d] / dayGrandTotal).
+// This shows the sales rhythm of the restaurant at the magnitude of the item.
+// The RPC contract gives no better signal.
 // ---------------------------------------------------------------------------
 
 export interface TopProductSparklinePoint {
@@ -426,9 +440,10 @@ export function buildTopProducts(
 
   const grandTotal = Array.from(merged.values()).reduce((sum, r) => sum + r.revenue, 0);
 
+  // Product revenue is before discounts, so the day base must also be before discounts.
   const dailyTotals = new Map<string, number>();
   for (const row of dayRows) {
-    dailyTotals.set(row.sale_date, (dailyTotals.get(row.sale_date) ?? 0) + row.revenue);
+    dailyTotals.set(row.sale_date, (dailyTotals.get(row.sale_date) ?? 0) + salesBeforeDiscounts(row));
   }
   const sortedDates = Array.from(dailyTotals.keys()).sort((a, b) => a.localeCompare(b));
   const dayGrandTotal = Array.from(dailyTotals.values()).reduce((sum, v) => sum + v, 0);
@@ -438,10 +453,10 @@ export function buildTopProducts(
     .sort((a, b) => b.revenue - a.revenue)
     .slice(0, n);
 
-  // Share % is a product's cut of true net sales. `by_product` is capped at 300
-  // (item,pos) rows server-side, so its sum (grandTotal) undercounts a long-tail
-  // menu and would inflate shares. `dayGrandTotal` is the uncapped revenue curve —
-  // prefer it, falling back to grandTotal only if day totals are unavailable.
+  // Share % is a product's cut of the sales before discounts. `by_product` is
+  // capped at 300 (item,pos) rows server-side, so its sum (grandTotal) is too
+  // small for a long menu and makes shares too large. `dayGrandTotal` has no cap.
+  // Use grandTotal only if the day totals are not available.
   const shareBase = dayGrandTotal > 0 ? dayGrandTotal : grandTotal;
 
   return ranked.map(({ item_name, revenue, quantity }) => {
@@ -474,6 +489,11 @@ export interface SalesTrendsKpis {
   posSplit: PosSplitEntry[];
 }
 
+/** A date with discounts only has no orders. It is not a sales day. */
+function datesWithSales(rows: SalesTrendsDayRow[]): Set<string> {
+  return new Set(rows.filter((r) => r.orders > 0).map((r) => r.sale_date));
+}
+
 export function computeKpis(data: SalesTrendsData): SalesTrendsKpis {
   const netSales = data.by_day.reduce((sum, r) => sum + r.revenue, 0);
   const orders = data.by_day.reduce((sum, r) => sum + r.orders, 0);
@@ -483,8 +503,10 @@ export function computeKpis(data: SalesTrendsData): SalesTrendsKpis {
   for (const row of data.by_day) {
     dayTotals.set(row.sale_date, (dayTotals.get(row.sale_date) ?? 0) + row.revenue);
   }
+  const salesDates = datesWithSales(data.by_day);
   let busiestDay: { date: string; revenue: number } | null = null;
   for (const [date, revenue] of dayTotals) {
+    if (!salesDates.has(date)) continue;
     if (!busiestDay || revenue > busiestDay.revenue) busiestDay = { date, revenue };
   }
 
@@ -492,8 +514,10 @@ export function computeKpis(data: SalesTrendsData): SalesTrendsKpis {
   for (const row of data.by_hour) {
     hourTotals.set(row.hour, (hourTotals.get(row.hour) ?? 0) + row.revenue);
   }
+  const salesHours = new Set(data.by_hour.filter((r) => r.day_count > 0).map((r) => r.hour));
   let peakHour: { hour: number; revenue: number } | null = null;
   for (const [hour, revenue] of hourTotals) {
+    if (!salesHours.has(hour)) continue;
     if (!peakHour || revenue > peakHour.revenue) peakHour = { hour, revenue };
   }
 
@@ -588,7 +612,7 @@ export function deriveInsights(data: SalesTrendsData): SalesTrendsInsights {
 
   const daily = kpis.busiestDay
     ? (() => {
-        const numDays = new Set(data.by_day.map((r) => r.sale_date)).size;
+        const numDays = datesWithSales(data.by_day).size;
         const avgDay = numDays > 0 ? kpis.netSales / numDays : 0;
         const multiple = avgDay > 0 ? kpis.busiestDay!.revenue / avgDay : 0;
         const multipleSuffix = multiple > 0 ? `, ${multiple.toFixed(1)}× the daily average` : '';
@@ -639,8 +663,9 @@ export function deriveInsights(data: SalesTrendsData): SalesTrendsInsights {
 // ---------------------------------------------------------------------------
 
 export function hourCoverage(data: SalesTrendsData): number {
-  const dayTotal = data.by_day.reduce((sum, r) => sum + r.revenue, 0);
+  // Use sales before discounts. A discount with no time must not hide sales with no hour.
+  const dayTotal = data.by_day.reduce((sum, r) => sum + salesBeforeDiscounts(r), 0);
   if (dayTotal <= 0) return 1;
-  const hourTotal = data.by_hour.reduce((sum, r) => sum + r.revenue, 0);
+  const hourTotal = data.by_hour.reduce((sum, r) => sum + salesBeforeDiscounts(r), 0);
   return Math.min(1, hourTotal / dayTotal);
 }

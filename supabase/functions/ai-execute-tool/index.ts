@@ -63,7 +63,7 @@ import {
   redactTimePunchShifts,
 } from "../_shared/payHidden.ts";
 import { fetchNetSales, sumMonthlyFoodCost, type NetSalesTotals } from "../_shared/financialAggregates.ts";
-import { fetchDailySales, orderChange, type DailySales, type DailySalesDay } from "../_shared/dailySales.ts";
+import { fetchDailySales, orderChange, summarizeDailySales, summarizeSalesDayStats, type DailySales } from "../_shared/dailySales.ts";
 import { RECIPE_SALES_HIDDEN_REASON, redactKpiSales, redactRecipeSales, redactStockUseSale, roundPrice, salesHidden, STOCK_USE_SALES_HIDDEN_REASON } from "../_shared/salesHidden.ts";
 import { addTransactionSegments, runSegmentIncomeStatementTool } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
@@ -2744,14 +2744,7 @@ async function executeGetDailySalesTotals(
 
   const dailySales = await fetchDailySales(supabase, restaurantId, startDateStr, endDateStr);
   const { days } = dailySales;
-
-  // Find best and worst days
-  let bestDay: DailySalesDay | null = null;
-  let worstDay: DailySalesDay | null = null;
-  for (const day of days) {
-    if (!bestDay || day.revenue > bestDay.revenue) bestDay = day;
-    if (!worstDay || day.revenue < worstDay.revenue) worstDay = day;
-  }
+  const { days_count, average_daily_revenue, best_day, worst_day } = summarizeSalesDayStats(dailySales);
 
   return {
     ok: true,
@@ -2759,19 +2752,19 @@ async function executeGetDailySalesTotals(
       period,
       start_date: startDateStr,
       end_date: endDateStr,
-      days_count: days.length,
+      days_count,
       daily_totals: days,
       summary: {
         total_revenue: dailySales.total_revenue,
         total_orders: dailySales.total_orders,
         total_line_items: dailySales.total_line_items,
-        average_daily_revenue: days.length > 0 ? dailySales.total_revenue / days.length : 0,
-        best_day: bestDay ? { date: bestDay.date, revenue: bestDay.revenue } : null,
-        worst_day: worstDay ? { date: worstDay.date, revenue: worstDay.revenue } : null,
+        average_daily_revenue,
+        best_day,
+        worst_day,
       },
     },
     evidence: [
-      { table: 'unified_sales', summary: `Daily sales totals for ${days.length} days from ${startDateStr} to ${endDateStr}` },
+      { table: 'unified_sales', summary: `Daily sales totals for ${days_count} days from ${startDateStr} to ${endDateStr}` },
     ],
   };
 }
@@ -3006,11 +2999,9 @@ async function executeGetBreakEvenProgress(
     salesByDate[row.sale_date] = Number(row.total_revenue || 0);
   }
 
-  // Calculate average daily sales for percentage-based costs
-  const allSales = Object.values(salesByDate) as number[];
-  const avgDailySales = allSales.length > 0
-    ? allSales.reduce((sum, v) => sum + v, 0) / allSales.length
-    : 0;
+  // Calculate average daily sales for percentage-based costs.
+  // A day with discounts only changes the total, but it is not a sales day.
+  const avgDailySales = summarizeSalesDayStats(summarizeDailySales(salesData)).average_daily_revenue;
 
   // Calculate daily break-even from operating costs
   let dailyBreakEven = 0;

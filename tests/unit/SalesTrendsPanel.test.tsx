@@ -41,16 +41,16 @@ function fixtureData(overrides: Partial<SalesTrendsData> = {}): SalesTrendsData 
   return {
     pos_systems: ['toast', 'square'],
     by_day: [
-      { sale_date: '2026-07-01', pos_system: 'toast', revenue: 300, orders: 10 },
-      { sale_date: '2026-07-01', pos_system: 'square', revenue: 100, orders: 4 },
-      { sale_date: '2026-07-02', pos_system: 'toast', revenue: 200, orders: 8 },
-      { sale_date: '2026-07-02', pos_system: 'square', revenue: 150, orders: 5 },
+      { sale_date: '2026-07-01', pos_system: 'toast', revenue: 300, discounts: 0, orders: 10 },
+      { sale_date: '2026-07-01', pos_system: 'square', revenue: 100, discounts: 0, orders: 4 },
+      { sale_date: '2026-07-02', pos_system: 'toast', revenue: 200, discounts: 0, orders: 8 },
+      { sale_date: '2026-07-02', pos_system: 'square', revenue: 150, discounts: 0, orders: 5 },
     ],
     by_hour: [
-      { hour: 12, pos_system: 'toast', revenue: 200, day_count: 2 },
-      { hour: 12, pos_system: 'square', revenue: 80, day_count: 2 },
-      { hour: 18, pos_system: 'toast', revenue: 300, day_count: 2 },
-      { hour: 18, pos_system: 'square', revenue: 170, day_count: 2 },
+      { hour: 12, pos_system: 'toast', revenue: 200, discounts: 0, day_count: 2 },
+      { hour: 12, pos_system: 'square', revenue: 80, discounts: 0, day_count: 2 },
+      { hour: 18, pos_system: 'toast', revenue: 300, discounts: 0, day_count: 2 },
+      { hour: 18, pos_system: 'square', revenue: 170, discounts: 0, day_count: 2 },
     ],
     by_weekday: [
       { dow: 3, pos_system: 'toast', revenue: 300 },
@@ -154,7 +154,7 @@ describe('SalesTrendsPanel — stale POS filter reset', () => {
     // pos_systems.length <= 1.
     const squareOnly: SalesTrendsData = {
       pos_systems: ['square'],
-      by_day: [{ sale_date: '2026-08-01', pos_system: 'square', revenue: 90, orders: 3 }],
+      by_day: [{ sale_date: '2026-08-01', pos_system: 'square', revenue: 90, discounts: 0, orders: 3 }],
       by_hour: [],
       by_weekday: [],
       by_product: [],

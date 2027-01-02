@@ -17,8 +17,8 @@ vi.mock('@/integrations/supabase/client', () => ({
 
 const RAW_PAYLOAD = {
   pos_systems: ['toast', 'square'],
-  by_day: [{ sale_date: '2026-07-01', pos_system: 'toast', revenue: 120, orders: 4 }],
-  by_hour: [{ hour: 12, pos_system: 'toast', revenue: 60, day_count: 1 }],
+  by_day: [{ sale_date: '2026-07-01', pos_system: 'toast', revenue: 120, discounts: 0, orders: 4 }],
+  by_hour: [{ hour: 12, pos_system: 'toast', revenue: 60, discounts: 0, day_count: 1 }],
   by_weekday: [{ dow: 3, pos_system: 'toast', revenue: 120 }],
   by_product: [{ item_name: 'Burger', pos_system: 'toast', revenue: 80, quantity: 2 }],
 };
@@ -153,8 +153,8 @@ describe('useSalesTrends', () => {
 
     expect(result.current.data).toEqual({
       pos_systems: ['toast', 'square'],
-      by_day: [{ sale_date: '2026-07-01', pos_system: 'toast', revenue: 120, orders: 4 }],
-      by_hour: [{ hour: 12, pos_system: 'toast', revenue: 60, day_count: 1 }],
+      by_day: [{ sale_date: '2026-07-01', pos_system: 'toast', revenue: 120, discounts: 0, orders: 4 }],
+      by_hour: [{ hour: 12, pos_system: 'toast', revenue: 60, discounts: 0, day_count: 1 }],
       by_weekday: [{ dow: 3, pos_system: 'toast', revenue: 120 }],
       by_product: [{ item_name: 'Burger', pos_system: 'toast', revenue: 80, quantity: 2 }],
     });

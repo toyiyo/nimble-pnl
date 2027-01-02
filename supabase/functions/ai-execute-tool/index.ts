@@ -63,7 +63,7 @@ import {
   redactTimePunchShifts,
 } from "../_shared/payHidden.ts";
 import { fetchNetSales, sumMonthlyFoodCost, type NetSalesTotals } from "../_shared/financialAggregates.ts";
-import { fetchDailySales, orderChange, summarizeSalesDayStats, type DailySales } from "../_shared/dailySales.ts";
+import { fetchDailySales, orderChange, summarizeDailySales, summarizeSalesDayStats, type DailySales } from "../_shared/dailySales.ts";
 import { RECIPE_SALES_HIDDEN_REASON, redactKpiSales, redactRecipeSales, redactStockUseSale, roundPrice, salesHidden, STOCK_USE_SALES_HIDDEN_REASON } from "../_shared/salesHidden.ts";
 import { addTransactionSegments, runSegmentIncomeStatementTool } from "../_shared/accounting/segments.ts";
 import { LABOR_CAPABILITY_REASON } from "../_shared/periodMetrics.ts";
@@ -2999,11 +2999,9 @@ async function executeGetBreakEvenProgress(
     salesByDate[row.sale_date] = Number(row.total_revenue || 0);
   }
 
-  // Calculate average daily sales for percentage-based costs
-  const allSales = Object.values(salesByDate) as number[];
-  const avgDailySales = allSales.length > 0
-    ? allSales.reduce((sum, v) => sum + v, 0) / allSales.length
-    : 0;
+  // Calculate average daily sales for percentage-based costs.
+  // A day with discounts only changes the total, but it is not a sales day.
+  const avgDailySales = summarizeSalesDayStats(summarizeDailySales(salesData)).average_daily_revenue;
 
   // Calculate daily break-even from operating costs
   let dailyBreakEven = 0;

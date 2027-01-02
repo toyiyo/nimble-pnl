@@ -349,6 +349,31 @@ describe('computeKpis', () => {
   });
 });
 
+describe('discount-only days and hours', () => {
+  const salesDay = { sale_date: '2024-08-01', pos_system: 'toast', revenue: 100, discounts: 0, orders: 4 };
+  const discountDay = { sale_date: '2024-08-02', pos_system: 'toast', revenue: -10, discounts: 10, orders: 0 };
+  const discountHour = { hour: 23, pos_system: 'toast', revenue: -7, discounts: 7, day_count: 0 };
+
+  it('does not pick a busiest day or a peak hour without a sale', () => {
+    const kpis = computeKpis({ ...EMPTY, pos_systems: ['toast'], by_day: [discountDay], by_hour: [discountHour] });
+    expect(kpis.netSales).toBe(-10);
+    expect(kpis.busiestDay).toBeNull();
+    expect(kpis.peakHour).toBeNull();
+  });
+
+  it('keeps a day with sales on one POS and only discounts on a different POS', () => {
+    const squareDiscount = { ...salesDay, pos_system: 'square', revenue: -5, discounts: 5, orders: 0 };
+    const kpis = computeKpis({ ...EMPTY, pos_systems: ['toast', 'square'], by_day: [squareDiscount, salesDay] });
+    expect(kpis.busiestDay).toEqual({ date: '2024-08-01', revenue: 95 });
+  });
+
+  it('counts only sales days in the daily average', () => {
+    const insights = deriveInsights({ ...EMPTY, pos_systems: ['toast'], by_day: [salesDay, discountDay] });
+    // The average is 90 / 1 sales day. The busiest day is 100.
+    expect(insights.daily).toContain('1.1× the daily average');
+  });
+});
+
 describe('deriveInsights', () => {
   it('returns a non-empty, distinct callout for each of the four charts', () => {
     const insights = deriveInsights(FIXTURE);

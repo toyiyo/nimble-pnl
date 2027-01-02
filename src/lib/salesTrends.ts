@@ -489,6 +489,11 @@ export interface SalesTrendsKpis {
   posSplit: PosSplitEntry[];
 }
 
+/** A date with discounts only has no orders. It is not a sales day. */
+function datesWithSales(rows: SalesTrendsDayRow[]): Set<string> {
+  return new Set(rows.filter((r) => r.orders > 0).map((r) => r.sale_date));
+}
+
 export function computeKpis(data: SalesTrendsData): SalesTrendsKpis {
   const netSales = data.by_day.reduce((sum, r) => sum + r.revenue, 0);
   const orders = data.by_day.reduce((sum, r) => sum + r.orders, 0);
@@ -498,8 +503,10 @@ export function computeKpis(data: SalesTrendsData): SalesTrendsKpis {
   for (const row of data.by_day) {
     dayTotals.set(row.sale_date, (dayTotals.get(row.sale_date) ?? 0) + row.revenue);
   }
+  const salesDates = datesWithSales(data.by_day);
   let busiestDay: { date: string; revenue: number } | null = null;
   for (const [date, revenue] of dayTotals) {
+    if (!salesDates.has(date)) continue;
     if (!busiestDay || revenue > busiestDay.revenue) busiestDay = { date, revenue };
   }
 
@@ -507,8 +514,10 @@ export function computeKpis(data: SalesTrendsData): SalesTrendsKpis {
   for (const row of data.by_hour) {
     hourTotals.set(row.hour, (hourTotals.get(row.hour) ?? 0) + row.revenue);
   }
+  const salesHours = new Set(data.by_hour.filter((r) => r.day_count > 0).map((r) => r.hour));
   let peakHour: { hour: number; revenue: number } | null = null;
   for (const [hour, revenue] of hourTotals) {
+    if (!salesHours.has(hour)) continue;
     if (!peakHour || revenue > peakHour.revenue) peakHour = { hour, revenue };
   }
 
@@ -603,7 +612,7 @@ export function deriveInsights(data: SalesTrendsData): SalesTrendsInsights {
 
   const daily = kpis.busiestDay
     ? (() => {
-        const numDays = new Set(data.by_day.map((r) => r.sale_date)).size;
+        const numDays = datesWithSales(data.by_day).size;
         const avgDay = numDays > 0 ? kpis.netSales / numDays : 0;
         const multiple = avgDay > 0 ? kpis.busiestDay!.revenue / avgDay : 0;
         const multipleSuffix = multiple > 0 ? `, ${multiple.toFixed(1)}× the daily average` : '';

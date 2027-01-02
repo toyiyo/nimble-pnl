@@ -86,7 +86,10 @@ discounts. If the base is net, a share is too large and can go above 100%.
 - `hourCoverage` (line 639) uses `revenue + discounts` for the hour total and for the day total. It measures the part
   of the sales that has a usable hour. With net values, a discount without a time decreases only the day total. The
   cap at 1 (line 645) can then hide sales that have no hour.
-- `buildHourlySeries` and `computeKpis` need no change. They read net values from `by_hour` and `by_day`.
+- `buildHourlySeries` needs no change. It reads net values from `by_hour`.
+- `computeKpis` reads net values. It selects the busiest day only from dates with `orders > 0`. It selects the peak
+  hour only from hours with `day_count > 0`. `deriveInsights` counts only sales dates in the daily average. The PR
+  review added this rule.
 
 No component changes. The label "Net sales" (`src/components/pos-sales/SalesTrendsPanel.tsx`, `TrendKpiRow.tsx:29`)
 becomes correct.
@@ -108,6 +111,7 @@ A day with discounts only is now a row with zero counts. `executeGetDailySalesTo
   `line_items > 0`.
 - `total_revenue` and `daily_totals` use all rows.
 - The calculation goes into a pure function in `supabase/functions/_shared/dailySales.ts`, so a unit test can reach it.
+- The break-even tool uses the same function for its average daily sales. The PR review added this rule.
 
 ## 4. Effects
 

@@ -405,7 +405,7 @@ export function buildWeekdaySeries(rows: SalesTrendsWeekdayRow[]): WeekdaySeries
 // item_name, pos_system). A true per-item daily trend isn't available from
 // this contract, so the sparkline approximates each item's day-by-day shape
 // by scaling the daily curve of sales before discounts by the item's share:
-// value[d] = item.revenue * (dayTotal[d] / grandTotal).
+// value[d] = item.revenue * (dayTotal[d] / dayGrandTotal).
 // This shows the sales rhythm of the restaurant at the magnitude of the item.
 // The RPC contract gives no better signal.
 // ---------------------------------------------------------------------------

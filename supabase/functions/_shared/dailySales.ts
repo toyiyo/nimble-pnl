@@ -47,7 +47,7 @@ export function summarizeDailySales(rows: DailySalesRow[] | null): DailySales {
   return { days, total_revenue: sum('revenue'), total_orders: sum('orders'), total_line_items: sum('line_items') };
 }
 
-export interface SalesDaysSummary {
+export interface SalesDayStats {
   days_count: number;
   average_daily_revenue: number;
   best_day: Pick<DailySalesDay, 'date' | 'revenue'> | null;
@@ -55,7 +55,7 @@ export interface SalesDaysSummary {
 }
 
 // A day with discounts only has no order lines. It changes the total, but it is not a sales day.
-export function summarizeSalesDayStats({ days, total_revenue }: DailySales): SalesDaysSummary {
+export function summarizeSalesDayStats({ days, total_revenue }: DailySales): SalesDayStats {
   const salesDays = days.filter((day) => day.line_items > 0);
   let best: DailySalesDay | null = null;
   let worst: DailySalesDay | null = null;

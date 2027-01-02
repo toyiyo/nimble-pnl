@@ -133,7 +133,7 @@ BEGIN
         OR us.adjustment_type = 'discount'
       )
       -- v_start_date and v_end_date are never NULL here (see the clamp above).
-      -- A direct date range lets the planner use idx_unified_sales_restaurant_date.
+      -- A direct date range lets the planner use idx_unified_sales_restaurant_keyset.
       AND us.sale_date >= v_start_date
       AND us.sale_date <= v_end_date
   )

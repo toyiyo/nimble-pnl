@@ -28,7 +28,7 @@ export interface SalesTrendsDayRow {
   pos_system: string;
   /** Sales after discounts. */
   revenue: number;
-  /** Discounts as a positive amount. `revenue + discounts` is the sales before discounts. */
+  /** Discounts as a positive amount. */
   discounts: number;
   orders: number;
 }
@@ -96,6 +96,10 @@ function asFiniteNumber(v: unknown, path: string): number {
 /** The RPC does not return `discounts` before the migration, so an absent key is 0. */
 function asDiscounts(v: unknown, path: string): number {
   return v === undefined ? 0 : asFiniteNumber(v, path);
+}
+
+function salesBeforeDiscounts(row: { revenue: number; discounts: number }): number {
+  return row.revenue + row.discounts;
 }
 
 function asArray(v: unknown, path: string): unknown[] {
@@ -440,7 +444,7 @@ export function buildTopProducts(
   // Product revenue is before discounts, so the day base must also be before discounts.
   const dailyTotals = new Map<string, number>();
   for (const row of dayRows) {
-    dailyTotals.set(row.sale_date, (dailyTotals.get(row.sale_date) ?? 0) + row.revenue + row.discounts);
+    dailyTotals.set(row.sale_date, (dailyTotals.get(row.sale_date) ?? 0) + salesBeforeDiscounts(row));
   }
   const sortedDates = Array.from(dailyTotals.keys()).sort((a, b) => a.localeCompare(b));
   const dayGrandTotal = Array.from(dailyTotals.values()).reduce((sum, v) => sum + v, 0);
@@ -652,8 +656,8 @@ export function deriveInsights(data: SalesTrendsData): SalesTrendsInsights {
 
 export function hourCoverage(data: SalesTrendsData): number {
   // Use sales before discounts. A discount with no time must not hide sales with no hour.
-  const dayTotal = data.by_day.reduce((sum, r) => sum + r.revenue + r.discounts, 0);
+  const dayTotal = data.by_day.reduce((sum, r) => sum + salesBeforeDiscounts(r), 0);
   if (dayTotal <= 0) return 1;
-  const hourTotal = data.by_hour.reduce((sum, r) => sum + r.revenue + r.discounts, 0);
+  const hourTotal = data.by_hour.reduce((sum, r) => sum + salesBeforeDiscounts(r), 0);
   return Math.min(1, hourTotal / dayTotal);
 }

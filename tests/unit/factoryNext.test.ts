@@ -6,11 +6,8 @@ import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { nextStep } from '../../dev-tools/factory-next.mjs';
 
 const PLAN_PATH = 'docs/plan.md';
-const RELEASE_PATH = 'docs/factory/releases/reminders.json';
 const PLAN = [
   '# Plan',
-  '',
-  `The release file is \`${RELEASE_PATH}\`.`,
   '',
   '```markdown',
   '### Task 9: an example in a code fence',
@@ -24,8 +21,8 @@ const HEADER = `# SDD ledger — plan: ${PLAN_PATH}`;
 const done = (task: number, head = 'bbbbbbb', end = 'review clean') =>
   `Task ${task}: complete (commits aaaaaaa..${head}, ${end})`;
 const ledger = (...lines: string[]) => [HEADER, ...lines].join('\n');
-const next = (lines: string[], extra: { commits?: string[]; release?: object | null } = {}) =>
-  nextStep({ plan: PLAN, ledger: ledger(...lines), commits: [], release: null, ...extra });
+const next = (lines: string[], extra: { commits?: string[] } = {}) =>
+  nextStep({ plan: PLAN, ledger: ledger(...lines), commits: [], ...extra });
 const allDone = [done(1), done(2), done(3, 'ccccccc', '2 parked')];
 
 describe('nextStep', () => {
@@ -57,27 +54,11 @@ describe('nextStep', () => {
     expect(result.text).not.toMatch(/Task 2 is complete/);
   });
 
-  it('gives the release step when all tasks are complete', () => {
-    const release = { step: 'record', started_at: '2027-01-01T00:00:00Z' };
-    const result = next(allDone, { release, commits: ['1234567 chore: release'] });
-    expect(result).toMatchObject({ kind: 'release', id: 'record' });
-    expect(result.text).toContain(RELEASE_PATH);
-    expect(result.text).toContain('2027-01-01T00:00:00Z');
-  });
-
-  it('says that a release step with a null start time did not start', () => {
-    const result = next(allDone, { release: { step: 'demo', started_at: null } });
-    expect(result.text).toContain('no start time');
-  });
-
-  it('gives the release step and says that the release file is missing', () => {
-    const result = next(allDone);
-    expect(result).toMatchObject({ kind: 'release', id: 'missing' });
-    expect(result.text).toContain(`${RELEASE_PATH} is missing`);
-  });
-
-  it('gives done when the release step is done', () => {
-    expect(next(allDone, { release: { step: 'done', started_at: null } })).toMatchObject({ kind: 'done' });
+  it('sends a run with no open task to the database of the install', () => {
+    const result = next(allDone, { commits: ['1234567 chore: release'] });
+    expect(result).toMatchObject({ kind: 'release', id: 'database' });
+    expect(result.text).toContain('feature_gate');
+    expect(result.text).toContain('docs/FEATURE_RELEASES.md');
   });
 });
 
@@ -143,11 +124,10 @@ describe('the command', () => {
     expect(run().stdout).toContain('next: task 1');
   });
 
-  it('reads the release file that the plan names', () => {
+  it('gives the release step when each task is complete', () => {
     const head = commit('all tasks');
     writeLedger(done(1, head), done(2, head), done(3, head));
-    write(RELEASE_PATH, JSON.stringify({ step: 'done', started_at: null }));
-    expect(run().stdout).toContain('next: done');
+    expect(run().stdout).toContain('next: release database');
   });
 
   it.each([`./${PLAN_PATH}`, 'absolute'])('accepts the plan path %s in the ledger', (form) => {
@@ -190,13 +170,6 @@ describe('the command', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('git does not know commit fffffff');
     expect(result.stdout).toBe('');
-  });
-
-  it('exits 1 when the release file is not JSON', () => {
-    const head = commit('all tasks');
-    writeLedger(done(1, head), done(2, head), done(3, head));
-    write(RELEASE_PATH, '{');
-    expect(run().status).toBe(1);
   });
 
   it('continues in a clone with no ledger from the records in git', () => {

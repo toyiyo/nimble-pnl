@@ -4183,3 +4183,15 @@
 - **Correction:** The inner query returns the sort value as a column, and both sorts use it (64 ms).
 - **Rule:** Measure a "sort first, filter later" query with a realistic number of rows.
 
+
+## Category: Release modes of each install (2026-12-31)
+
+### [2026-12-31] A migration must not hold a row of one install
+- **Mistake:** The release tools put the ids of two restaurants in migrations, release files and the gate. The product is open source, so each other install got rows that are not its own.
+- **Correction:** Each install keeps its trial restaurants and modes in its own database. The gate refuses a UUID in a new migration.
+- **Rule:** Before you write a value in a migration, ask if it is correct in an empty database of a different person. If not, it is data of the operator.
+
+### [2026-12-31] Put a check where the state changes
+- **Mistake:** The proof for a mode change was a file in a pull request. It could be 48 hours old, and a person had to copy the start time.
+- **Correction:** `set_feature_mode` reads the counts and changes the mode in one transaction.
+- **Rule:** When a rule protects a change of state, check it in the transaction that makes the change.

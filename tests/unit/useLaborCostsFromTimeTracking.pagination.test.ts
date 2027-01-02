@@ -24,7 +24,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { keysetAfterFilter } from '../../supabase/functions/_shared/labor/fetchAllRows';
 
-const RESTAURANT = '7c0c76e3-e770-401b-a2a9-c1edd407efed';
+const RESTAURANT = '11111111-1111-4111-8111-111111111111';
 
 const EMP_IDS = [
   '0a385d92-df60-4c6e-9dfc-78f15bb8c31b', '0f1a7667-f7af-4f86-a500-701f69bf42e8',

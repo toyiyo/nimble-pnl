@@ -145,11 +145,10 @@ describe('factory skill', () => {
       expect(rules).toContain(sentence);
     });
 
-    it('compares the release file with production before a release merge', () => {
-      expect(rules).toContain('`started_at`');
-      expect(rules).toContain('`mode_since`');
-      expect(rules).toContain('`factory-gate-report`');
-      expect(rules).toMatch(/If they are different, do not merge/);
+    it('gives the release migration to the owner, with the gate results', () => {
+      expect(rules).toContain('`release_feature_to_all`');
+      expect(rules).toContain('Open it only after `on` for all passed its gate in this install.');
+      expect(rules).toContain('counts and times only');
     });
 
     it('asks for a rollback before all other work and names the immediate stop', () => {
@@ -224,52 +223,46 @@ describe('factory skill', () => {
   });
 
   describe('gates', () => {
-    const source = read('dev-tools/factory-gate.mjs');
-    const limit = (name: string) => source.match(new RegExp(`^const ${name} = (\\d+);$`, 'm'))![1];
+    const source = read('supabase/migrations/20270101110000_feature_modes_per_install.sql');
+    /** A limit of `feature_gate`: the number in the problem text. */
+    const limit = (problem: string) => source.match(new RegExp(`${problem} (\\d+)`))![1];
     let gates = '';
     beforeAll(() => {
       gates = flat(section(skill, 'Stage 6'));
     });
 
-    it('gives the same age limit and demo count as the gate script', () => {
-      expect(gates.match(/more than (\d+) hours old/)?.[1]).toBe(limit('MAX_AGE_HOURS'));
-      expect(gates.match(/exactly (\d+) records/)?.[1]).toBe(limit('DEMO_RECORDS'));
+    it('gives the same demo count as the database', () => {
+      expect(gates.match(/exactly (\d+) records/)?.[1]).toBe(limit('records is not'));
     });
 
     it('changes no mode on a tool error', () => {
       const row = gates.match(/\| Any other failure[^|]*\|[^|]*\|/)?.[0] ?? '';
-      for (const cause of ['exit code 2', '`no file written`', 'HTTP error', 'no Grafana data']) {
+      for (const cause of ['HTTP error', 'missing field', 'no Grafana data']) {
         expect(row).toContain(cause);
       }
       expect(row).toContain('Change no mode');
       expect(row).not.toMatch(/roll back/i);
     });
 
-    it('continues the daily check in the step all and after done', () => {
-      expect(gates).not.toContain('The procedure stops');
+    it('continues the daily check when the feature is on for all', () => {
       const check = gates.match(/\*\*Daily check\.\*\*.*?(?=\| Result \|)/)?.[0] ?? '';
-      expect(check).toContain('In the step `all` and after `done`, ask the endpoint for the step `all`');
-      expect(check).toContain('24 hours or more and 31 days or less');
-      expect(check).toContain('not before `mode_since`');
-      expect(check).toContain('`health_percent` from Grafana for the same window');
-      expect(check).toContain('Write no gate file');
-      expect(check).toContain('do not run the script: `--step all` gives exit code 2');
+      expect(check).toContain('ask the endpoint for the step `all`');
+      expect(check).toContain(`the last ${source.match(/'all' THEN interval '(\d+ hours)'/)![1]}`);
     });
 
-    it('rolls back on a failed daily check, with the limits of the gate script', () => {
+    it('rolls back on a failed daily check, with the limits of the database', () => {
       const row = gates.match(/\| The daily check gives[^|]*\|[^|]*\|/)?.[0] ?? '';
       expect(row).toContain('`wrong` more than 0');
-      expect(row.match(/`max_rows_in_run` more than (\d+)/)?.[1]).toBe(limit('MAX_ROWS_IN_RUN'));
-      expect(row.match(/`health_percent` less than (\d+)/)?.[1]).toBe(limit('MIN_HEALTH_PERCENT'));
+      expect(row.match(/`max_rows_in_run` more than (\d+)/)?.[1]).toBe(limit('max_rows_in_run is more than'));
+      expect(row.match(/`health_percent` less than (\d+)/)?.[1]).toBe(limit('health_percent is missing or less than'));
       expect(row).toContain('`secrets_ok` `false`');
       expect(row.split('|')[2].trim()).toMatch(/^Roll back\b/i);
     });
 
-    it('uses the step all of the endpoint, not an id of zeros', () => {
-      const readme = read('docs/factory/releases/README.md');
-      expect(skill + readme).not.toContain('00000000-0000');
-      expect(flat(readme)).toContain('| `step` | `record`, `demo`, `first` or `all`. |');
-      expect(flat(readme)).toContain('Necessary for `demo` and `first`. Not permitted for `all`.');
+    it('writes no restaurant id, and says so', () => {
+      const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-/;
+      expect(skill + read('docs/factory/README.md')).not.toMatch(uuid);
+      expect(flat(skill)).toContain('Never write the id of a restaurant in the repository.');
     });
 
     it('hides no other failure of a demo with 0 to 2 records', () => {
@@ -280,7 +273,6 @@ describe('factory skill', () => {
         'wrong',
         'no_channel',
         'max_rows_in_run',
-        'health_percent',
         'secrets_ok',
       ]);
       expect(demo).toContain('If `sent` is less than `records`, a message did not go out or is in progress');
@@ -292,33 +284,14 @@ describe('factory skill', () => {
       expect(row).toContain('Do not roll back');
     });
 
-    it('clears the start time in a rollback, and names the rollback in step 1', () => {
-      const row = gates.match(/\| A written file fails[^|]*\|[^|]*\|/)?.[0] ?? '';
-      expect(row).toContain('`started_at: null`');
-      expect(row).toContain('](../../../docs/factory/releases/README.md#rollback)');
-      expect(gates).toMatch(/1\. Read the step[^|]*After a rollback[^|]*2\. Read the counts/);
-    });
-
-    it('goes back to record when record fails while demo is the present step', () => {
-      const row = gates.match(/\| A written file fails[^|]*\|[^|]*\|/)?.[0] ?? '';
-      expect(row).toContain(
-        'When `record` fails while `demo` is the present step, set `step` to `record` and add `demo` to `history`',
-      );
-    });
-
-    it('goes back to an earlier step in a rollback from all or after done, as the gate does', () => {
-      const row = gates.match(/\| A written file fails[^|]*\|[^|]*\|/)?.[0] ?? '';
-      expect(row).toContain(
-        'From `all` or `done`, also set `step` to `first`, or to `record` when `wrong` is more than 0.',
-      );
-      const rollback = flat(section(read('docs/factory/releases/README.md'), 'Rollback'));
-      expect(rollback).toContain('Set `step` to `first`. If a reminder was wrong, set it to `record`.');
-      expect(rollback).toContain('Make `all` the last entry of `history`.');
-      expect(rollback).not.toContain('makes `all` the present step again');
+    it('starts the record again after a rollback for all', () => {
+      const row = gates.match(/\| A problem with[^|]*\|[^|]*\|/)?.[0] ?? '';
+      expect(row).toContain('`set_feature_mode` with `off`');
+      expect(gates).toContain('After a rollback for all, start `record` again in the first restaurant, then the demo.');
     });
   });
 
-  it('sets done only with a green check now, and keeps the daily session', () => {
+  it('ends only with a green check now, and keeps the daily session', () => {
     const lessons = flat(section(skill, 'Stage 7'));
     expect(lessons).toContain('the mode `on` for all restaurants');
     expect(lessons).toContain('`health_percent` after the change is 99 or more');

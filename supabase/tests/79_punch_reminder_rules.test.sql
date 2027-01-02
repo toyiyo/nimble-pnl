@@ -84,7 +84,7 @@ SELECT columns_are('public', 'punch_reminders',
   ARRAY['id','restaurant_id','shift_id','employee_id','kind','mode','due_at','claimed_at','outcome','finished_at'],
   'punch_reminders has the columns of spec 6.1');
 SELECT columns_are('public', 'feature_releases',
-  ARRAY['feature_key','restaurant_id','mode','updated_at'], 'feature_releases has the columns of spec 6.1');
+  ARRAY['feature_key','restaurant_id','mode','updated_at','stopped_by_product'], 'feature_releases has its columns');
 SELECT is(
   (SELECT count(*)::int FROM pg_class WHERE oid IN ('public.punch_reminders'::regclass, 'public.feature_releases'::regclass) AND relrowsecurity),
   2, 'both tables have RLS');

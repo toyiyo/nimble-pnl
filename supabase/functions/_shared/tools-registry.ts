@@ -394,7 +394,7 @@ export function getTools(
     // Daily sales totals - available to all users
     {
       name: 'get_daily_sales_totals',
-      description: 'Get the sales revenue, the number of orders, and the number of order lines (line_items) of each day in a date range. The order count is not reliable for sales that have no order number: a typed sale or a file with no order column counts as one order for each line, and a daily total from the POS counts as one order for the day. Covers daily, weekly, or monthly sales performance, revenue trends, and order volume.',
+      description: 'Get the sales revenue, the number of orders, and the number of order lines (line_items) of each day in a date range. The revenue is after discounts. The order count is not reliable for sales that have no order number: a typed sale or a file with no order column counts as one order for each line, and a daily total from the POS counts as one order for the day. Covers daily, weekly, or monthly sales performance, revenue trends, and order volume.',
       parameters: {
         type: 'object',
         properties: {

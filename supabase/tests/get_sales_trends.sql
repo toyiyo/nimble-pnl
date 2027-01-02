@@ -4,9 +4,12 @@
 -- Fixture restaurant 00000000-0000-0000-0000-000000000099, tz America/Chicago
 -- (CDT = UTC-5 for the Aug-2024 fixture dates, so hour math below is exact).
 --
--- Revenue predicate under test: parent_sale_id IS NULL AND adjustment_type IS NULL
--- AND item_type = 'sale'. Fixture rows R9-R13 (tip/tax/void/discount/child-split)
--- must never contribute to any bucket.
+-- Revenue rule under test (net sales): each row has parent_sale_id IS NULL.
+-- A sale row (adjustment_type IS NULL AND item_type = 'sale') adds total_price.
+-- A discount row (adjustment_type = 'discount') subtracts ABS(total_price).
+-- Fixture rows tip/tax/void/child-split must never change a bucket.
+-- orders, day_count and by_product use sale rows only.
+-- Design: docs/superpowers/specs/2027-01-01-net-sales-discounts-design.md §3.3
 --
 -- NOTE on the plan's "manual row with NULL external_order_id still counted in
 -- orders" case: unified_sales.external_order_id is `TEXT NOT NULL` (base migration
@@ -17,7 +20,7 @@
 -- via the behavior it actually protects: COUNT(DISTINCT external_order_id) collapsing
 -- a multi-line-item order (R1+R2 share external_order_id 't-1') into a single order.
 BEGIN;
-SELECT plan(23);
+SELECT plan(33);
 
 SET LOCAL role TO postgres;
 SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-000000000001"}';
@@ -104,25 +107,25 @@ SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-000000000001
 -- Tests 2-18: main 2024-08-01..2024-08-03 range
 -- ============================================================
 
--- Test 2: total revenue for 2024-08-01 across POS = 43.00 (excludes tip/tax/void/discount/child-split)
+-- Test 2: net revenue for 2024-08-01 across POS = 41.00 (43.00 of sales minus 2.00 of discount)
 SELECT is(
   (SELECT COALESCE(SUM((e->>'revenue')::numeric), 0)
    FROM jsonb_array_elements(
      get_sales_trends('00000000-0000-0000-0000-000000000099'::uuid,'2024-08-01','2024-08-03')->'by_day'
    ) e
    WHERE e->>'sale_date' = '2024-08-01'),
-  43.00::numeric,
-  '2024-08-01 total revenue excludes tip/tax/void/discount/child-split rows'
+  41.00::numeric,
+  '2024-08-01 net revenue subtracts the discount and excludes tip/tax/void/child-split rows'
 );
 
--- Test 3: toast revenue for 2024-08-01 = 35.00
+-- Test 3: toast net revenue for 2024-08-01 = 33.00
 SELECT is(
   (SELECT (e->>'revenue')::numeric
    FROM jsonb_array_elements(
      get_sales_trends('00000000-0000-0000-0000-000000000099'::uuid,'2024-08-01','2024-08-03')->'by_day'
    ) e
    WHERE e->>'sale_date' = '2024-08-01' AND e->>'pos_system' = 'toast'),
-  35.00::numeric,
+  33.00::numeric,
   'toast revenue for 2024-08-01 groups separately from square'
 );
 
@@ -255,14 +258,14 @@ SELECT is(
   'by_day day-boundary case buckets on sale_date, not sold_at-derived local date'
 );
 
--- Test 16: by_weekday dow=4 (Thursday, 2024-08-01) toast revenue = 35.00
+-- Test 16: by_weekday dow=4 (Thursday, 2024-08-01) toast net revenue = 33.00
 SELECT is(
   (SELECT (e->>'revenue')::numeric
    FROM jsonb_array_elements(
      get_sales_trends('00000000-0000-0000-0000-000000000099'::uuid,'2024-08-01','2024-08-03')->'by_weekday'
    ) e
    WHERE (e->>'dow')::int = 4 AND e->>'pos_system' = 'toast'),
-  35.00::numeric,
+  33.00::numeric,
   'by_weekday dow via EXTRACT(DOW FROM sale_date) — Thursday'
 );
 
@@ -361,6 +364,96 @@ SELECT is(
      AND (e->>'sale_date')::date IN ((CURRENT_DATE - 200), (CURRENT_DATE - 5))),
   2,
   'NULL end_date with supplied start_date still clamps to CURRENT_DATE, including both rows'
+);
+
+-- ============================================================
+-- Tests 24-33: discounts (2024-08-10, outside the ranges above)
+-- Sale 50.00 (hour 14). Discounts: -5.00 and +3.00 (hour 14), -4.00 (hour 20).
+-- A void of -20.00 must stay excluded. Net = 38.00.
+-- ============================================================
+INSERT INTO unified_sales (
+  id, restaurant_id, pos_system, external_order_id, item_name, quantity, total_price,
+  sale_date, sold_at, item_type, adjustment_type
+) VALUES
+  ('00000000-0000-0000-0000-000000000a01'::uuid,'00000000-0000-0000-0000-000000000099'::uuid,'toast','t-10','Burger',1,50.00,'2024-08-10','2024-08-10T19:00:00+00','sale',NULL),
+  ('00000000-0000-0000-0000-000000000a02'::uuid,'00000000-0000-0000-0000-000000000099'::uuid,'toast','t-11','Discount - Happy Hour',1,-5.00,'2024-08-10','2024-08-10T19:10:00+00','discount','discount'),
+  ('00000000-0000-0000-0000-000000000a03'::uuid,'00000000-0000-0000-0000-000000000099'::uuid,'toast','t-10','Manual Discount',1,3.00,'2024-08-10','2024-08-10T19:20:00+00','discount','discount'),
+  ('00000000-0000-0000-0000-000000000a04'::uuid,'00000000-0000-0000-0000-000000000099'::uuid,'toast','t-10','Void - Burger',1,-20.00,'2024-08-10','2024-08-10T19:00:00+00','discount','void'),
+  ('00000000-0000-0000-0000-000000000a05'::uuid,'00000000-0000-0000-0000-000000000099'::uuid,'toast','t-12','Discount - Late',1,-4.00,'2024-08-10','2024-08-11T01:00:00+00','discount','discount');
+
+CREATE TEMP TABLE trends_disc AS
+  SELECT get_sales_trends('00000000-0000-0000-0000-000000000099'::uuid,'2024-08-10','2024-08-10') AS j;
+
+-- Test 24: by_day revenue is net. A positive discount row subtracts, and the void stays excluded.
+SELECT is((SELECT (j->'by_day'->0->>'revenue')::numeric FROM trends_disc), 38.00::numeric,
+  'by_day revenue subtracts discounts of both signs and excludes the void');
+
+-- Test 25: by_day discounts is a positive amount
+SELECT is((SELECT (j->'by_day'->0->>'discounts')::numeric FROM trends_disc), 12.00::numeric,
+  'by_day discounts is positive');
+
+-- Test 26: orders ignores discount rows (t-11 and t-12 have discounts only)
+SELECT is((SELECT (j->'by_day'->0->>'orders')::int FROM trends_disc), 1,
+  'orders counts sale rows only');
+
+-- Test 27: a discount with a time decreases by_hour
+SELECT is(
+  (SELECT jsonb_build_object('revenue', e->>'revenue', 'discounts', e->>'discounts', 'day_count', e->>'day_count')
+   FROM trends_disc, jsonb_array_elements(j->'by_hour') e WHERE (e->>'hour')::int = 14),
+  jsonb_build_object('revenue', '42.00', 'discounts', '8.00', 'day_count', '1'),
+  'a discount with a time decreases by_hour, and by_hour discounts is positive');
+
+-- Test 28: an hour with a discount only has no sales day
+SELECT is(
+  (SELECT jsonb_build_object('revenue', e->>'revenue', 'discounts', e->>'discounts', 'day_count', e->>'day_count')
+   FROM trends_disc, jsonb_array_elements(j->'by_hour') e WHERE (e->>'hour')::int = 20),
+  jsonb_build_object('revenue', '-4.00', 'discounts', '4.00', 'day_count', '0'),
+  'day_count ignores discount rows');
+
+-- Test 29: by_weekday is net
+SELECT is((SELECT (j->'by_weekday'->0->>'revenue')::numeric FROM trends_disc), 38.00::numeric,
+  'by_weekday revenue is net');
+
+-- Test 30: by_product has sale rows only
+SELECT is(
+  (SELECT jsonb_agg(jsonb_build_object('item_name', e->>'item_name', 'revenue', e->>'revenue'))
+   FROM trends_disc, jsonb_array_elements(j->'by_product') e),
+  '[{"item_name": "Burger", "revenue": "50.00"}]'::jsonb,
+  'by_product has no discount item and stays before discounts');
+
+-- Test 31: a day without discounts returns 0
+SELECT is(
+  (SELECT (e->>'discounts')::numeric
+   FROM jsonb_array_elements(
+     get_sales_trends('00000000-0000-0000-0000-000000000099'::uuid,'2024-08-02','2024-08-02')->'by_day') e),
+  0::numeric,
+  'a day without discounts returns discounts 0');
+
+-- Test 32: a POS system with discounts only is still a row with zero orders
+INSERT INTO unified_sales (
+  id, restaurant_id, pos_system, external_order_id, item_name, quantity, total_price,
+  sale_date, item_type, adjustment_type
+) VALUES
+  ('00000000-0000-0000-0000-000000000a06'::uuid,'00000000-0000-0000-0000-000000000099'::uuid,'toast','t-13','Discount - Day',1,-7.00,'2024-08-12','discount','discount');
+SELECT is(
+  (SELECT jsonb_build_object('revenue', e->>'revenue', 'orders', e->>'orders')
+   FROM jsonb_array_elements(
+     get_sales_trends('00000000-0000-0000-0000-000000000099'::uuid,'2024-08-12','2024-08-12')->'by_day') e),
+  jsonb_build_object('revenue', '-7.00', 'orders', '0'),
+  'a day with discounts only has negative revenue and zero orders');
+
+-- Test 33: a tax preparer is refused
+INSERT INTO auth.users (id, email) VALUES
+  ('00000000-0000-0000-0000-000000000003'::uuid, 'trends-preparer@example.com')
+ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email;
+INSERT INTO user_restaurants (user_id, restaurant_id, role) VALUES
+  ('00000000-0000-0000-0000-000000000003'::uuid, '00000000-0000-0000-0000-000000000099'::uuid, 'collaborator_tax_preparer');
+SET LOCAL "request.jwt.claims" TO '{"sub": "00000000-0000-0000-0000-000000000003"}';
+SELECT throws_ok(
+  $$ SELECT get_sales_trends('00000000-0000-0000-0000-000000000099'::uuid,'2024-08-10','2024-08-10') $$,
+  '42501',
+  'Unauthorized: a tax preparer cannot use this function',
+  'a tax preparer is refused'
 );
 
 SELECT * FROM finish();
